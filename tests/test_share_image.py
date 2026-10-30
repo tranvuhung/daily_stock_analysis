@@ -7,8 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from src.share_image import (
-    DEFAULT_XIAOHONGSHU_HANDLE,
-    DEFAULT_XIAOHONGSHU_QR_PATH,
     PROJECT_DISPLAY_NAME,
     PROJECT_REPOSITORY,
     ShareImageBranding,
@@ -63,22 +61,20 @@ def test_stock_share_image_omits_unconfigured_social_account():
     assert 'class="footer-brand full"' in html
 
 
-def test_runtime_branding_defaults_to_bundled_xiaohongshu_qr():
+def test_runtime_branding_is_empty_when_unconfigured():
     branding = share_image_branding_from_config(object())
 
-    assert branding.xiaohongshu_handle == DEFAULT_XIAOHONGSHU_HANDLE
-    assert branding.xiaohongshu_id == ""
-    assert branding.xiaohongshu_qr_path == DEFAULT_XIAOHONGSHU_QR_PATH
+    assert branding == ShareImageBranding()
+    assert not branding.has_xiaohongshu
     html = build_share_image_html(
         "# 贵州茅台 600519 分析报告\n\n## 核心判断\n\n- 趋势偏多\n",
         generated_on=date(2026, 7, 31),
         branding=branding,
     )
 
-    assert html.count('class="qr-frame"') == 1
-    assert html.count("data:image/jpeg;base64,") == 1
-    assert f"<b>Xiaohongshu</b>{DEFAULT_XIAOHONGSHU_HANDLE}" in html
-    assert " ID " not in html
+    assert 'class="qr-frame"' not in html
+    assert "data:image/jpeg;base64," not in html
+    assert "Xiaohongshu" not in html
 
 
 def test_runtime_branding_does_not_mix_default_qr_with_custom_identity():
@@ -102,7 +98,6 @@ def test_runtime_branding_does_not_mix_default_qr_with_custom_identity():
     assert "<b>Xiaohongshu</b>@自定义账号" in html
     assert "custom-id" not in html
     assert "data:image/jpeg;base64," not in html
-    assert DEFAULT_XIAOHONGSHU_HANDLE not in html
 
 
 def test_runtime_branding_does_not_mix_default_pair_with_custom_handle_or_url():
@@ -126,7 +121,6 @@ def test_runtime_branding_does_not_mix_default_pair_with_custom_handle_or_url():
     assert "@自定义账号" in html
     assert 'href="https://example.com/custom"' in html
     assert "data:image/jpeg;base64," not in html
-    assert DEFAULT_XIAOHONGSHU_HANDLE not in html
 
 
 def test_runtime_branding_does_not_mix_default_handle_with_custom_qr():
@@ -148,7 +142,6 @@ def test_runtime_branding_does_not_mix_default_handle_with_custom_qr():
     )
 
     assert html.count("data:image/jpeg;base64,") == 1
-    assert DEFAULT_XIAOHONGSHU_HANDLE not in html
 
 
 def test_runtime_branding_treats_whitespace_only_values_as_unconfigured():
@@ -161,9 +154,8 @@ def test_runtime_branding_treats_whitespace_only_values_as_unconfigured():
         )
     )
 
-    assert branding.xiaohongshu_handle == DEFAULT_XIAOHONGSHU_HANDLE
-    assert branding.xiaohongshu_id == ""
-    assert branding.xiaohongshu_qr_path == DEFAULT_XIAOHONGSHU_QR_PATH
+    assert branding == ShareImageBranding()
+    assert not branding.has_xiaohongshu
 
 
 def test_stock_share_image_does_not_link_unsafe_social_url():
@@ -236,7 +228,7 @@ def test_stock_share_image_prefers_structured_json_and_compacts_trade_points():
     assert 'class="signal-trend negative"' in html
     assert "Độ tin cậy 中" in html
     assert 'class="metric red"><span>Biến động</span><strong>+2.29%</strong>' in html
-    assert "等待企稳" in html
+    assert "Chờ ổn định" in html
     assert "Điểm mua xác nhận" in html
     assert "Điểm mua xác nhận</span><strong>55.13" in html
     assert "47.47" in html

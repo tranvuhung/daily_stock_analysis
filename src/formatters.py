@@ -12,7 +12,7 @@ from typing import Callable, List, Optional
 
 import markdown2
 
-TRUNCATION_SUFFIX = "\n\n...(本段内容过长已截断)"
+TRUNCATION_SUFFIX = "\n\n...(Quá dài, đã rút gọn)"
 PAGE_MARKER_PREFIX = f"\n\n📄"
 PAGE_MARKER_SAFE_BYTES = 16 # "\n\n📄 9999/9999"
 PAGE_MARKER_SAFE_LEN = 13   # "\n\n📄 9999/9999"
@@ -531,7 +531,7 @@ def _flush_table_as_key_value_rows(buffer: List[str], output: List[str], *, bull
 
         pairs = []
         for idx, cell in enumerate(row):
-            key = _strip_inline_markdown(header[idx]) if idx < len(header) else f"列{idx + 1}"
+            key = _strip_inline_markdown(header[idx]) if idx < len(header) else f"Cột {idx + 1}"
             pairs.append(f"{key}：{_strip_inline_markdown(cell)}")
         output.append(f"{bullet} {' | '.join(pairs)}")
 

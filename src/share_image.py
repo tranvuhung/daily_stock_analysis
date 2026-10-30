@@ -27,8 +27,6 @@ PROJECT_URL = "https://github.com/ZhuLinsen/daily_stock_analysis"
 PROJECT_REPOSITORY = "ZhuLinsen/daily_stock_analysis"
 # Tên hiển thị trên poster (tiếng Việt). / Poster display name (Vietnamese).
 PROJECT_DISPLAY_NAME = "Hệ thống phân tích cổ phiếu thông minh"
-DEFAULT_XIAOHONGSHU_QR_PATH = "src/assets/share_image/xiaohongshu_qr.jpg"
-DEFAULT_XIAOHONGSHU_HANDLE = "@霸天土小豆"
 # Chỉ còn tiêu đề điểm lại thị trường Việt Nam (vi/en).
 # Only Vietnam market recap titles remain (vi/en).
 _MARKET_RE = re.compile(
@@ -103,6 +101,12 @@ _POSTER_LABELS = {
         "行动窗口": "Khung hành động", "下次检查": "Lần kiểm tra tới", "上涨": "Tăng giá", "下跌": "Giảm giá",
         "涨停": "Trần", "跌停": "Sàn", "成交额": "Giá trị giao dịch", "赚钱效应": "Điểm độ rộng",
         "指数强度": "Độ mạnh chỉ số", "涨停结构": "Cấu trúc giá trần",
+        # Mẫu câu gợi ý vị thế rút gọn trên poster
+        "wait_stabilize": "Chờ ổn định", "wait_stabilize_at": "Chờ ổn định quanh {levels}",
+        "wait_right_side": "Chờ tín hiệu ổn định bên phải", "no_entry": "Tạm chưa mở vị thế",
+        "reduce_on_rebound_at": "Hồi lên quanh {price} thì giảm tỷ trọng",
+        "reduce_on_rebound": "Hồi lên thì giảm tỷ trọng", "stop_below": "Thủng {price} thì cắt lỗ",
+        "parts_joiner": "; ",
     },
     "en": {
         "当前/收盘": "Current/Close", "现价": "Current", "涨跌幅": "Change", "涨跌": "Change",
@@ -112,6 +116,11 @@ _POSTER_LABELS = {
         "行动窗口": "Action Window", "下次检查": "Next Check", "上涨": "Advancers", "下跌": "Decliners",
         "涨停": "Limit-up", "跌停": "Limit-down", "成交额": "Turnover", "赚钱效应": "Breadth Score",
         "指数强度": "Index Strength", "涨停结构": "Limit Structure",
+        "wait_stabilize": "Wait to stabilize", "wait_stabilize_at": "Wait to stabilize near {levels}",
+        "wait_right_side": "Wait for right-side confirmation", "no_entry": "No entry for now",
+        "reduce_on_rebound_at": "Trim on rebound near {price}",
+        "reduce_on_rebound": "Trim on rebound", "stop_below": "Stop loss below {price}",
+        "parts_joiner": "; ",
     },
 }
 
@@ -144,16 +153,12 @@ class ShareImageBranding:
 
 
 def share_image_branding_from_config(config: object) -> ShareImageBranding:
-    """Build poster branding with bundled defaults applied only as an atomic pair."""
+    """Build poster branding from deployment config; empty config means no branding block."""
 
     url = str(getattr(config, "share_image_xiaohongshu_url", None) or "").strip()
     handle = str(getattr(config, "share_image_xiaohongshu_handle", None) or "").strip()
     account_id = str(getattr(config, "share_image_xiaohongshu_id", None) or "").strip()
     qr_path = str(getattr(config, "share_image_xiaohongshu_qr_path", None) or "").strip()
-
-    if not any((url, handle, qr_path)):
-        handle = DEFAULT_XIAOHONGSHU_HANDLE
-        qr_path = DEFAULT_XIAOHONGSHU_QR_PATH
 
     return ShareImageBranding(
         xiaohongshu_url=url,
@@ -502,12 +507,12 @@ def _price_tokens(value: object) -> list[str]:
     return re.findall(r"(?<![A-Za-z\d])(\d+(?:\.\d+)?)(?!\d|%)", text)
 
 
-def _compact_sniper_value(key: str, value: object) -> str:
+def _compact_sniper_value(key: str, value: object, language: str = "vi") -> str:
     text = _clean_value(value, limit=120)
     if not text:
         return ""
     if key == "ideal_buy" and any(token in text for token in ("暂无", "暂不", "不满足")):
-        return "等待企稳"
+        return _poster_label(language, "wait_stabilize")
     prices = _price_tokens(text)
     if not prices:
         return _compact_text(text, limit=18)
@@ -516,7 +521,7 @@ def _compact_sniper_value(key: str, value: object) -> str:
     return prices[0]
 
 
-def _compact_position(value: object, *, holding: bool) -> str:
+def _compact_position(value: object, *, holding: bool, language: str = "vi") -> str:
     text = _clean_value(value, limit=150)
     if not text:
         return ""
@@ -526,17 +531,23 @@ def _compact_position(value: object, *, holding: bool) -> str:
         reduce_at = next((price for price in prices if price != (stop_match.group(1) if stop_match else "")), "")
         parts = []
         if "减仓" in text:
-            parts.append(f"反弹至 {reduce_at} 附近减仓" if reduce_at else "反弹减仓")
+            parts.append(
+                _poster_label(language, "reduce_on_rebound_at").format(price=reduce_at)
+                if reduce_at
+                else _poster_label(language, "reduce_on_rebound")
+            )
         if stop_match:
-            parts.append(f"跌破 {stop_match.group(1)} 止损")
+            parts.append(_poster_label(language, "stop_below").format(price=stop_match.group(1)))
         if parts:
-            return "；".join(parts)
+            return _poster_label(language, "parts_joiner").join(parts)
     if not holding:
         if "等待" in text or "企稳" in text:
             levels = " / ".join(prices[:2])
-            return f"等待 {levels} 附近企稳" if levels else "等待右侧企稳信号"
+            if levels:
+                return _poster_label(language, "wait_stabilize_at").format(levels=levels)
+            return _poster_label(language, "wait_right_side")
         if "不" in text and any(term in text for term in ("建仓", "接", "买入")):
-            return "暂不建仓"
+            return _poster_label(language, "no_entry")
     return _compact_text(text, limit=40)
 
 
@@ -922,7 +933,7 @@ def _stock_data(markdown_text: str, generated_on: date) -> StockPoster:
             "止损": "stop_loss",
             "目标": "take_profit",
         }[display]
-        value = _compact_sniper_value(key, raw_value)
+        value = _compact_sniper_value(key, raw_value, poster.language)
         if value:
             poster.sniper.append(("确认买入" if display == "次优买入" else display, value, tone))
 
@@ -953,8 +964,8 @@ def _stock_data(markdown_text: str, generated_on: date) -> StockPoster:
         poster.no_position = _labeled_value(position_section, "空仓者", "no position", limit=90)
     if not poster.has_position:
         poster.has_position = _labeled_value(position_section, "持仓者", "holding", limit=90)
-    poster.no_position = _compact_position(poster.no_position, holding=False)
-    poster.has_position = _compact_position(poster.has_position, holding=True)
+    poster.no_position = _compact_position(poster.no_position, holding=False, language=poster.language)
+    poster.has_position = _compact_position(poster.has_position, holding=True, language=poster.language)
     return poster
 
 
@@ -1073,7 +1084,7 @@ def _stock_data_from_payload(
         ("stop_loss", "止损", "stop"),
         ("take_profit", "目标", "target"),
     ):
-        value = _compact_sniper_value(key, sniper.get(key))
+        value = _compact_sniper_value(key, sniper.get(key), poster.language)
         if value:
             payload_sniper.append((label, value, tone))
     poster.sniper = _merge_metrics(poster.sniper, payload_sniper)
@@ -1102,11 +1113,15 @@ def _stock_data_from_payload(
         poster.watch_items = payload_watch_items
 
     poster.no_position = (
-        _compact_position(position_advice.get("no_position"), holding=False)
+        _compact_position(
+            position_advice.get("no_position"), holding=False, language=poster.language
+        )
         or poster.no_position
     )
     poster.has_position = (
-        _compact_position(position_advice.get("has_position"), holding=True)
+        _compact_position(
+            position_advice.get("has_position"), holding=True, language=poster.language
+        )
         or poster.has_position
     )
     # The full report keeps sizing, entry and risk-control prose.  The share
@@ -1774,8 +1789,6 @@ def build_share_image_html(
 
 
 __all__ = [
-    "DEFAULT_XIAOHONGSHU_HANDLE",
-    "DEFAULT_XIAOHONGSHU_QR_PATH",
     "PROJECT_REPOSITORY",
     "PROJECT_DISPLAY_NAME",
     "PROJECT_URL",

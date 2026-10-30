@@ -1,6 +1,6 @@
 # Mẫu ảnh chia sẻ và cách điền dữ liệu
 
-Ảnh chia sẻ dùng để chuyển phân tích cổ phiếu và tổng kết thị trường thành ảnh dài 1080px phù hợp lan truyền trên mạng xã hội. Cổ phiếu và thị trường chung dùng hai cấu trúc thông tin độc lập, nhưng dùng chung thương hiệu DSA, định danh repo `ZhuLinsen/daily_stock_analysis` và tuyên bố rủi ro. Khu vực GitHub không đặt mã QR; ảnh chia sẻ trên Web và desktop mặc định hiển thị mã QR Xiaohongshu tích hợp sẵn trong repo cùng biệt danh `@霸天土小豆`, cấu hình triển khai có thể thay mã QR và thông tin tài khoản.
+Ảnh chia sẻ dùng để chuyển phân tích cổ phiếu và tổng kết thị trường thành ảnh dài 1080px phù hợp lan truyền trên mạng xã hội. Cổ phiếu và thị trường chung dùng hai cấu trúc thông tin độc lập, nhưng dùng chung thương hiệu DSA, định danh repo `ZhuLinsen/daily_stock_analysis` và tuyên bố rủi ro. Khu vực GitHub không đặt mã QR; mặc định ảnh chia sẻ trên Web và desktop không có khối thương hiệu Xiaohongshu, chỉ hiển thị khi cấu hình triển khai cung cấp mã QR hoặc thông tin tài khoản.
 
 ## Cách điền dữ liệu khi chạy
 
@@ -25,7 +25,7 @@ MarketOverview thị trường chung + market_light + tổng kết LLM
 Ảnh chia sẻ cần môi trường chạy có phông chữ của ngôn ngữ tương ứng. Docker image chính thức đã tích hợp sẵn phông Noto CJK; khi triển khai từ mã nguồn trên Debian/Ubuntu và dùng engine mặc định `wkhtmltoimage`, cần cài `wkhtmltopdf fonts-noto-cjk`. Nếu chỉ cài công cụ chuyển ảnh mà thiếu phông CJK, các ký tự CJK (ví dụ tên gốc tiếng Trung trong dữ liệu cũ) có thể biến mất trong PNG, chỉ còn lại số, chữ Anh và khung viền.
 `fonts-noto-cjk` là tên gói phông của Debian, không có nghĩa là bổ sung ngôn ngữ báo cáo mới. `REPORT_LANGUAGE` hiện chỉ cho chọn `vi` (giá trị cũ không còn hỗ trợ quy về `vi`); khung poster chỉ có hai bộ nhãn `vi` và `en`, chọn theo `report_language` của payload, ngôn ngữ khác quy về `vi`. Ngôn ngữ trang (`<html lang>`) theo ngôn ngữ báo cáo, không theo mã cổ phiếu hay khu vực thị trường.
 
-Thương hiệu Xiaohongshu dùng các cấu hình tùy chọn dưới đây. Khi để trống toàn bộ thì hiển thị mã QR tích hợp sẵn trong repo cùng biệt danh `@霸天土小豆`; khi cấu hình bất kỳ giá trị tùy chỉnh nào thì chỉ dùng bộ thông tin thương hiệu tùy chỉnh này, tránh trộn tài khoản tùy chỉnh với mã QR mặc định:
+Thương hiệu Xiaohongshu dùng các cấu hình tùy chọn dưới đây. Khi để trống toàn bộ thì ảnh chia sẻ không có khối thương hiệu Xiaohongshu; khi cấu hình bất kỳ giá trị nào thì chỉ hiển thị đúng những giá trị đã cấu hình, không tự bổ sung mã QR hay biệt danh mặc định:
 
 ```dotenv
 SHARE_IMAGE_XIAOHONGSHU_URL=https://example.com/my-xiaohongshu
@@ -33,7 +33,7 @@ SHARE_IMAGE_XIAOHONGSHU_HANDLE=@tai_khoan_cua_toi
 SHARE_IMAGE_XIAOHONGSHU_QR_PATH=assets/my-xiaohongshu-qr.png
 ```
 
-Đường dẫn mã QR hỗ trợ đường dẫn tuyệt đối hoặc đường dẫn tương đối so với thư mục gốc dự án; backend desktop đã đóng băng (frozen) cũng phân giải đường dẫn tương đối từ thư mục tài nguyên của PyInstaller. URL tài khoản chỉ chấp nhận `http://` hoặc `https://`. Khi chuyển ảnh, mã QR được render dưới dạng Data URI nhúng sẵn, không phụ thuộc mạng lúc chạy. Khi chưa cấu hình `SHARE_IMAGE_XIAOHONGSHU_QR_PATH`, thống nhất fallback về `src/assets/share_image/xiaohongshu_qr.jpg` được phân phối kèm mã nguồn và gói desktop, vì vậy cả PNG trên Web lẫn PNG Electron trên desktop đều giữ mã QR. Phía dưới mã QR luôn hiển thị biệt danh Xiaohongshu, ví dụ `Xiaohongshu@霸天土小豆`; ID dạng số trong cấu hình cũ không tham gia render ảnh chia sẻ.
+Đường dẫn mã QR hỗ trợ đường dẫn tuyệt đối hoặc đường dẫn tương đối so với thư mục gốc dự án; backend desktop đã đóng băng (frozen) cũng phân giải đường dẫn tương đối từ thư mục tài nguyên của PyInstaller. URL tài khoản chỉ chấp nhận `http://` hoặc `https://`. Khi chuyển ảnh, mã QR được render dưới dạng Data URI nhúng sẵn, không phụ thuộc mạng lúc chạy. Khi chưa cấu hình `SHARE_IMAGE_XIAOHONGSHU_QR_PATH` thì ảnh không có mã QR (không còn fallback về mã QR đi kèm repo). Phía dưới mã QR hiển thị biệt danh Xiaohongshu đã cấu hình, ví dụ `Xiaohongshu@tai_khoan_cua_toi`; ID dạng số trong cấu hình cũ không tham gia render ảnh chia sẻ.
 
 ## Chia sẻ một chạm trên Web
 
@@ -151,8 +151,8 @@ Báo cáo thị trường nên tiếp tục dùng các chương "tín hiệu th�
 ## Ranh giới về hình ảnh và nội dung
 
 - Màu tăng/giảm ưu tiên dùng `color_scheme` được lưu bền trong payload có cấu trúc, bản ghi cũ thì khôi phục từ dấu màu trong báo cáo cuối cùng; mẫu không hardcode màu tăng/giảm theo khu vực thị trường.
-- Mức mua, cắt lỗ và mục tiêu trong ảnh chia sẻ chỉ giữ giá có thể đọc lướt hoặc `等待企稳` (chờ ổn định); điều kiện đầy đủ luôn được giữ trong báo cáo gốc.
+- Mức mua, cắt lỗ và mục tiêu trong ảnh chia sẻ chỉ giữ giá có thể đọc lướt hoặc nhãn `Chờ ổn định` (bản `en`: `Wait to stabilize`); điều kiện đầy đủ luôn được giữ trong báo cáo gốc.
 - Khi không có chuỗi giá thật thì không vẽ nến giả; phần trên cùng chỉ giữ hiệu ứng hào quang thương hiệu không mang tính dữ liệu.
-- URL, biệt danh và đường dẫn mã QR Xiaohongshu có thể được ghi đè bằng cấu hình runtime; dưới mã QR chỉ hiển thị biệt danh, không hiển thị ID dạng số. Khi để trống toàn bộ thì dùng biệt danh tích hợp sẵn `@霸天土小豆` và mã QR tích hợp sẵn trong repo. GitHub luôn hiển thị định danh repo `ZhuLinsen/daily_stock_analysis`, không tạo mã QR.
+- URL, biệt danh và đường dẫn mã QR Xiaohongshu có thể được ghi đè bằng cấu hình runtime; dưới mã QR chỉ hiển thị biệt danh, không hiển thị ID dạng số. Khi để trống toàn bộ thì không hiển thị khối thương hiệu Xiaohongshu. GitHub luôn hiển thị định danh repo `ZhuLinsen/daily_stock_analysis`, không tạo mã QR.
 - Khi báo cáo thị trường đã trích xuất thành công các mô-đun cốt lõi thì không đính kèm lặp lại toàn bộ Markdown; các chương chi tiết bổ sung được giữ trong báo cáo gốc, ảnh chia sẻ chỉ trình bày bản tóm tắt có cấu trúc.
 - Phần cuối ảnh luôn ghi chú "Nội dung do AI tạo, chỉ phục vụ nghiên cứu, không phải khuyến nghị đầu tư. Thị trường luôn có rủi ro."
