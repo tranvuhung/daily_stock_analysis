@@ -49,10 +49,6 @@ Click the `Fork` button in the upper right corner.
 
 Go to your forked repo → `Settings` → `Secrets and variables` → `Actions` → `New repository secret`
 
-<div align="center">
-  <img src="assets/secret_config.png" alt="GitHub Secrets Configuration" width="600">
-</div>
-
 #### AI Model Configuration (Configure at Least One)
 
 | Secret Name | Description | Required |
