@@ -61,12 +61,12 @@ def test_decision_signal_topic_references_live_api_schema_and_docs() -> None:
     assert "trigger_source=web:decision_profile_reassess" in topic
     assert "scoring_breakdown" in topic
     assert "persist_status=created" in topic
-    assert "`existing` item 原样保留" in topic
-    assert "active relaxed dimension-fill 只补齐缺失的 horizon/market phase" in topic
+    assert "Item `existing` giữ nguyên" in topic
+    assert "active relaxed dimension-fill chỉ bổ sung horizon/market phase còn thiếu" in topic
     assert "HTTP 422" in topic
     assert "profile_calibration.minimum_completed_sample_size" in topic
     assert "completed >= 30" in topic
-    assert "样本不足，仅供观察。" in topic
+    assert "Cỡ mẫu chưa đủ; chỉ để tham khảo." in topic
     assert "max_adverse_excursion_pct" in topic
     assert "decision-signals.md" in full_guide_en
     assert "decision-signals.md" in index

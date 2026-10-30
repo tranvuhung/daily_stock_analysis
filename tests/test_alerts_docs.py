@@ -19,7 +19,7 @@ def test_alerts_doc_exists_and_links_p0_scope() -> None:
     assert "AGENT_EVENT_ALERT_RULES_JSON" in doc
     assert "EventMonitor" in doc
     assert "P1 Alert API MVP" in doc
-    assert "P0 不做" in doc
+    assert "P0 không làm" in doc
 
 
 def test_alerts_doc_covers_legacy_runtime_rules() -> None:
@@ -64,13 +64,13 @@ def test_alerts_doc_covers_storage_evaluation_and_rollback() -> None:
     assert (PROJECT_ROOT / "src" / "storage.py").is_file()
 
     for token in (
-        "## 存储方案评估",
+        "## Đánh giá phương án lưu trữ",
         "src/storage.py",
         "src/repositories/",
         "src/services/",
         "data/stock_analysis.db",
-        "幂等初始化",
-        "回滚说明",
+        "Khởi tạo idempotent",
+        "Hướng dẫn rollback",
     ):
         assert token in doc
 
@@ -79,12 +79,12 @@ def test_alerts_doc_keeps_p0_non_goals_explicit() -> None:
     doc = _read_doc()
 
     for token in (
-        "P0 阶段不新增 `api/v1/schemas/alerts.py`",
-        "P0 阶段不新增 Web 告警中心页面",
-        "P0 阶段不新增数据库表",
-        "P0 阶段不实现触发历史",
-        "P0 阶段不自动迁移、删除或覆盖 `AGENT_EVENT_ALERT_RULES_JSON`",
-        "P0 阶段不重写 `NotificationService`",
+        "Giai đoạn P0 không thêm `api/v1/schemas/alerts.py`",
+        "Giai đoạn P0 không thêm trang, route hay mục sidebar Trung tâm cảnh báo trên Web",
+        "Giai đoạn P0 không thêm bảng cơ sở dữ liệu",
+        "Giai đoạn P0 không triển khai ghi lịch sử kích hoạt",
+        "Giai đoạn P0 không tự động di chuyển, xoá hay ghi đè `AGENT_EVENT_ALERT_RULES_JSON`",
+        "Giai đoạn P0 không viết lại `NotificationService`",
     ):
         assert token in doc
 
@@ -109,9 +109,9 @@ def test_alerts_doc_defines_p1_api_mvp_scope() -> None:
         "price_change_percent",
         "volume_spike",
         "unsupported",
-        "脱敏",
-        "保留字段",
-        "不执行冷却或自定义通知语义",
+        "che dữ liệu nhạy cảm",
+        "trường dự trữ",
+        "không thực thi ngữ nghĩa cooldown hay thông báo tuỳ chỉnh",
     ):
         assert token in doc
 
@@ -120,12 +120,12 @@ def test_alerts_doc_keeps_p1_non_goals_explicit() -> None:
     doc = _read_doc()
 
     for token in (
-        "不新增 Web 告警中心页面",
-        "不让 schedule worker 加载持久化 active rules",
-        "不实现真实 `alert_trigger` / `alert_notification` 写入",
-        "不实现 `alert_cooldown` 执行语义",
-        "不实现 MACD、KDJ、CCI、RSI",
-        "不自动迁移、删除、覆盖或改写 legacy 配置",
+        "Không thêm trang, route hay mục sidebar Trung tâm cảnh báo trên Web",
+        "Không để worker schedule nạp active rules lưu bền vững",
+        "Không triển khai ghi `alert_trigger` / `alert_notification` thật",
+        "Không triển khai ngữ nghĩa thực thi `alert_cooldown`",
+        "Không triển khai rule cảnh báo MACD, KDJ, CCI, RSI",
+        "không tự động di chuyển, xoá, ghi đè hay sửa cấu hình legacy",
     ):
         assert token in doc
 
@@ -134,14 +134,14 @@ def test_alerts_doc_defines_p2_worker_scope() -> None:
     doc = _read_doc()
 
     for token in (
-        "## P2 告警评估 Worker",
+        "## P2 Worker đánh giá cảnh báo",
         "src/services/alert_worker.py",
         "agent_event_monitor",
-        "持久化 active rules",
-        "legacy JSON",
-        "`triggered`、`skipped`、`degraded`、`failed`",
-        "不写 `alert_notifications`",
-        "不执行 `cooldown_policy`",
+        "active rules đã lưu bền vững",
+        "JSON legacy",
+        "`triggered`, `skipped`, `degraded`, `failed`",
+        "không ghi `alert_notifications`",
+        "không thực thi `cooldown_policy`",
     ):
         assert token in doc
 
@@ -150,11 +150,11 @@ def test_alerts_doc_describes_p1_rollback_for_created_tables() -> None:
     doc = _read_doc()
 
     for token in (
-        "P1 新增 Alert API 代码",
-        "`alert_rules` / `alert_triggers` / `alert_notifications` SQLite 表",
+        "P1 thêm code Alert API",
+        "các bảng SQLite `alert_rules` / `alert_triggers` / `alert_notifications`",
         "Base.metadata.create_all()",
-        "SQLite 表与数据不会自动删除",
-        "手动删除相关表",
+        "các bảng SQLite cùng dữ liệu đã được tạo bởi `Base.metadata.create_all()` sẽ không tự động bị xoá",
+        "xoá thủ công các bảng liên quan",
     ):
         assert token in doc
 
@@ -163,21 +163,21 @@ def test_alerts_doc_defines_p4_notification_and_cooldown_scope() -> None:
     doc = _read_doc()
 
     for token in (
-        "## P4 通知结果与持久化冷却",
+        "## P4 Kết quả thông báo và cooldown lưu bền vững",
         "`alert_cooldowns`",
         "`alert_notifications`",
         "`rule_id + target + data_source + data_timestamp`",
-        "同一数据点去重",
-        "`data_timestamp` 缺失时不做去重",
+        "khử trùng theo cùng một điểm dữ liệu",
+        "khi thiếu `data_timestamp` thì không khử trùng",
         "`__cooldown__`",
         "`__cooldown_read_failed__`",
         "`__noise_suppressed__`",
         "notification_noise.py",
-        "DB 持久化规则正常路径使用 `alert_cooldowns`",
-        "读取持久化冷却状态失败",
-        "legacy `AGENT_EVENT_ALERT_RULES_JSON` 规则继续使用 worker 进程内 fingerprint",
-        "不会写入或延长 `alert_cooldowns`",
-        "最小回滚方式是 revert P4 PR",
+        "Đường xử lý bình thường của rule lưu bền vững trong DB dùng `alert_cooldowns`",
+        "đọc trạng thái cooldown lưu bền vững thất bại",
+        "Rule legacy `AGENT_EVENT_ALERT_RULES_JSON` tiếp tục dùng fingerprint trong process của worker",
+        "không ghi hay kéo dài `alert_cooldowns`",
+        "Cách rollback tối thiểu là revert PR P4",
     ):
         assert token in doc
 
@@ -186,7 +186,7 @@ def test_alerts_doc_defines_p5_indicator_scope() -> None:
     doc = _read_doc()
 
     for token in (
-        "## P5 技术指标规则",
+        "## P5 Rule chỉ báo kỹ thuật",
         "ma_price_cross",
         "rsi_threshold",
         "macd_cross",
@@ -195,7 +195,7 @@ def test_alerts_doc_defines_p5_indicator_scope() -> None:
         "compute_required_bars",
         "requested_days",
         "required_bars > 365",
-        "最近两根已收盘日线",
+        "hai nến ngày đã đóng gần nhất",
         "prev <= threshold < current",
         "Wilder",
         "SMMA",
@@ -203,19 +203,19 @@ def test_alerts_doc_defines_p5_indicator_scope() -> None:
         "EMA(fast_period)",
         "alpha=1/k_period",
         "0.015 * mean_deviation",
-        "服务器本地时区启发式",
+        "heuristic theo múi giờ local của server",
         "16:00",
-        "日期不可判定都会保守丢弃",
-        "legacy JSON 路径",
-        "不扩展 `src/agent/events.py`",
+        "không xác định được ngày đều bị loại bỏ một cách thận trọng",
+        "đường JSON legacy",
+        "Không mở rộng `AlertType` legacy hay `_RUNTIME_SUPPORTED_ALERT_TYPES` của `src/agent/events.py`",
         "HTTP 400 + `validation_error`",
         "HTTP 400 + `unsupported_alert_type`",
-        "不支持 MACD 柱体放大/收缩",
-        "不支持 KDJ 超买/超卖区规则",
-        "不支持 MA 与 MA 双均线交叉",
-        "不支持分钟线",
-        "revert P5 PR",
-        "skip unsupported `alert_type`",
+        "Không hỗ trợ histogram MACD mở rộng/thu hẹp",
+        "Không hỗ trợ rule vùng quá mua/quá bán của KDJ",
+        "Không hỗ trợ giao cắt hai đường MA với nhau",
+        "Không hỗ trợ dữ liệu phút",
+        "revert PR P5",
+        "skip `alert_type` unsupported",
     ):
         assert token in doc
 
@@ -224,8 +224,8 @@ def test_alerts_doc_defines_p6_portfolio_and_watchlist_scope() -> None:
     doc = _read_doc()
 
     for token in (
-        "## P6 持仓与自选股联动",
-        "P6 scope/type 矩阵",
+        "## P6 Liên kết danh mục và cổ phiếu theo dõi",
+        "Ma trận scope/type của P6",
         "`watchlist`",
         "`portfolio_holdings`",
         "`portfolio_account`",
@@ -241,10 +241,10 @@ def test_alerts_doc_defines_p6_portfolio_and_watchlist_scope() -> None:
         "`degraded_count`",
         "soft cap",
         "cooldown_active",
-        "父规则摘要",
-        "legacy `AGENT_EVENT_ALERT_RULES_JSON` 不支持 watchlist、portfolio",
-        "sector 级集中度",
-        "P6 PR",
+        "tóm tắt của rule cha",
+        "Legacy `AGENT_EVENT_ALERT_RULES_JSON` không hỗ trợ mở rộng watchlist, portfolio",
+        "mức tập trung cấp ngành (sector)",
+        "PR P6",
     ):
         assert token in doc
 
@@ -253,7 +253,7 @@ def test_alerts_doc_defines_p7_market_light_scope() -> None:
     doc = _read_doc()
 
     for token in (
-        "## P7 大盘红绿灯结构化告警",
+        "## P7 Cảnh báo có cấu trúc đèn tín hiệu thị trường",
         "MarketLightSnapshot",
         "`target_scope=market`",
         "`market_light_status`",
@@ -261,7 +261,7 @@ def test_alerts_doc_defines_p7_market_light_scope() -> None:
         "`statuses=[\"red\",\"yellow\"]`",
         "`min_drop > 0`",
         "`cn` / `hk` / `us`",
-        "双向约束",
+        "ràng buộc hai chiều",
         "`context_snapshot.market_light_snapshots`",
         "`data_quality=unavailable`",
         "`partial_comparison=true`",
@@ -269,29 +269,29 @@ def test_alerts_doc_defines_p7_market_light_scope() -> None:
         "canonical scorer",
         "thin wrapper",
         "`load_previous_snapshot(region, before_trade_date)`",
-        "最大 `snapshot.trade_date`",
-        "旧交易日 backfill",
+        "`snapshot.trade_date` lớn nhất",
+        "backfill của ngày giao dịch cũ",
         "`TRADING_DAY_CHECK_ENABLED`",
         "`data_source=market_light`",
-        "legacy `AGENT_EVENT_ALERT_RULES_JSON` 不支持 market 规则",
-        "revert P7 PR",
+        "Legacy `AGENT_EVENT_ALERT_RULES_JSON` không hỗ trợ market rule",
+        "revert PR P7",
     ):
         assert token in doc
 
 
 def test_alerts_doc_covers_issue_1386_p7_user_visibility_boundary() -> None:
     doc = _read_doc()
-    p7_section = doc.split("#1386 P7 的用户边界：", 1)[1].split(
-        "\n\n回滚本联动",
+    p7_section = doc.split("Ranh giới người dùng của #1386 P7: ", 1)[1].split(
+        "\n\nRollback liên kết này",
         1,
     )[0]
 
     for token in (
-        "触发时已经可公开的阶段和数据质量摘要",
-        "不会自动发起轻量 LLM 盘中分析",
-        "不会新增告警表、规则类型、环境变量或 migration",
-        "分析 API / Web 手动分析入口",
-        "告警通知只保留阶段标签、trigger source、partial-bar warning、数据质量等级和前两条 limitations",
+        "tóm tắt giai đoạn và chất lượng dữ liệu đã có thể công khai tại thời điểm kích hoạt",
+        "không tự động khởi chạy phân tích LLM nhẹ trong phiên",
+        "không thêm bảng cảnh báo, loại rule, biến môi trường hay migration",
+        "API phân tích / điểm vào phân tích thủ công trên Web",
+        "thông báo cảnh báo chỉ giữ nhãn giai đoạn, trigger source, partial-bar warning, mức chất lượng dữ liệu và hai limitations đầu tiên",
     ):
         assert token in p7_section
 
@@ -300,27 +300,27 @@ def test_alerts_doc_defines_p8_user_and_deployment_boundaries() -> None:
     doc = _read_doc()
 
     for token in (
-        "## P8 用户配置与部署边界",
+        "## P8 Cấu hình người dùng và ranh giới triển khai",
         "`AGENT_EVENT_MONITOR_ENABLED`",
         "`AGENT_EVENT_MONITOR_INTERVAL_MINUTES`",
         "`NOTIFICATION_ALERT_CHANNELS`",
         "`route_type=alert`",
-        "Alert API / Web 告警中心持久化规则",
+        "Rule lưu bền vững qua Alert API / Web Trung tâm cảnh báo",
         "legacy `AGENT_EVENT_ALERT_RULES_JSON`",
-        "只兼容 `single_symbol`",
-        "P5 技术指标、P6 watchlist/portfolio 或 P7 market light",
+        "chỉ tương thích ba loại rule cơ bản `price_cross`, `price_change_percent`, `volume_spike` của `single_symbol`",
+        "chỉ báo kỹ thuật P5, watchlist/portfolio P6 hay market light P7",
         "docker/Dockerfile",
         "`python main.py --schedule`",
-        "保留 `data/` 数据库卷",
+        "giữ volume cơ sở dữ liệu `data/`",
         ".github/workflows/00-daily-analysis.yml",
-        "一次性分析 workflow",
-        "不运行 `--schedule` 后台 alert worker",
-        "没有映射 `AGENT_EVENT_*`",
+        "workflow phân tích một lần",
+        "không chạy alert worker nền `--schedule`",
+        "không ánh xạ các biến `AGENT_EVENT_*`",
         "`/alerts`",
-        "Desktop 不新增原生告警管理界面",
-        "`triggered`、`skipped`、`degraded`、`failed`",
+        "Desktop không thêm giao diện quản lý cảnh báo native",
+        "`triggered`, `skipped`, `degraded`, `failed`",
         "`rule_id + target + data_source + data_timestamp`",
-        "回滚 P8 只需 revert 文档、配置说明和 Web 文案改动",
+        "Rollback P8 chỉ cần revert các thay đổi về tài liệu, hướng dẫn cấu hình và văn bản trên Web",
     ):
         assert token in doc
 
@@ -329,16 +329,16 @@ def test_changelog_mentions_alert_p6_release_note() -> None:
     changelog = (PROJECT_ROOT / "docs" / "CHANGELOG.md").read_text(encoding="utf-8")
 
     assert "P6" in changelog
-    assert "自选股" in changelog
-    assert "持仓" in changelog
-    assert "账户联动规则" in changelog
+    assert "danh sách theo dõi" in changelog
+    assert "danh mục" in changelog
+    assert "quy tắc liên kết danh sách theo dõi / danh mục / tài khoản" in changelog
 
 
 def test_changelog_mentions_alert_p8_docs_closeout() -> None:
     changelog = (PROJECT_ROOT / "docs" / "CHANGELOG.md").read_text(encoding="utf-8")
 
-    assert "补齐告警中心 P8 文档与配置收口说明" in changelog
-    assert "GitHub Actions 与 Desktop 边界" in changelog
+    assert "Bổ sung tài liệu trung tâm cảnh báo P8 và mô tả thu gọn cấu hình" in changelog
+    assert "GitHub Actions và Desktop" in changelog
 
 
 def test_changelog_unreleased_keeps_flat_entries() -> None:

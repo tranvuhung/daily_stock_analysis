@@ -44,7 +44,7 @@ git pull --ff-only
 - Ưu tiên tái sử dụng module, điểm vào cấu hình, script và test hiện có
 - Giữ hành vi mặc định tương thích ngược, tránh phá vỡ fallback / fail-open
 - Nếu bản sửa ảnh hưởng tới hành vi người dùng thấy được, ngữ nghĩa cấu hình, CLI/API, triển khai, thông báo, cấu trúc báo cáo: phải đồng bộ cập nhật tài liệu liên quan, `docs/CHANGELOG.md`, `.env.example`
-- Khi ghi mục vào `docs/CHANGELOG.md`, thêm một dòng vào phần `[Unreleased]`, theo định dạng `- [类型] 描述`, trong đó `[类型]` chọn từ `[新功能]/[改进]/[修复]/[文档]/[测试]/[chore]` tuỳ theo nội dung thay đổi lần này; chỉ dùng `[修复]` khi thực sự sửa bug; **không** được thêm `### 类目标题` bên trong `[Unreleased]`
+- Khi ghi mục vào `docs/CHANGELOG.md`, thêm một dòng vào phần `[Unreleased]`, theo định dạng `- [loại] mô tả`, trong đó `[loại]` chọn từ `[feat]/[improve]/[fix]/[docs]/[test]/[chore]` tuỳ theo nội dung thay đổi lần này; chỉ dùng `[fix]` khi thực sự sửa bug; **không** được thêm `### tiêu đề phân loại` bên trong `[Unreleased]`
 - `README.md` chỉ chứa thông tin cấp trang chủ: định vị dự án, năng lực cốt lõi, hướng dẫn bắt đầu nhanh, các lối vào chính, tài trợ/hợp tác; không cần thiết thì không cập nhật README để tránh phình to liên tục
 - Các nội dung chi tiết hơn như hành vi module, tương tác trang, cấu hình chuyên đề, hướng dẫn xử lý sự cố, hợp đồng trường dữ liệu, ngữ nghĩa triển khai và điều kiện biên: ưu tiên cập nhật vào `docs/*.md` tương ứng
 

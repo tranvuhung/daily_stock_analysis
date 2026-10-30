@@ -23,25 +23,25 @@ def test_analysis_context_pack_doc_has_required_sections() -> None:
     doc = _read_doc()
 
     for heading in (
-        "## 术语与边界",
-        "## P0 范围与非目标",
-        "## P1 内部契约",
-        "## P2 Builder 契约",
+        "## Thuật ngữ và ranh giới",
+        "## Phạm vi và phi mục tiêu của P0",
+        "## Hợp đồng nội bộ P1",
+        "## Hợp đồng Builder P2",
         "## P3 Runtime Consumption",
-        "## P4 历史记录、任务状态与 Web 可见性",
-        "## P5 数据质量评分与 Prompt 数据限制",
-        "## P6 文档、迁移与回滚",
-        "## 字段质量状态",
-        "## 现有状态映射",
-        "## 七路径盘点",
-        "## 源码锚点",
-        "## 兼容与安全边界",
+        "## P4: bản ghi lịch sử, trạng thái tác vụ và khả năng hiển thị trên Web",
+        "## P5: chấm điểm chất lượng dữ liệu và giới hạn dữ liệu trong Prompt",
+        "## P6: tài liệu, di chuyển và rollback",
+        "## Trạng thái chất lượng trường",
+        "## Ánh xạ trạng thái hiện có",
+        "## Kiểm kê bảy đường",
+        "## Mốc mã nguồn",
+        "## Ranh giới tương thích và bảo mật",
     ):
         assert heading in doc
 
 
 def test_analysis_context_pack_doc_disambiguates_context_surfaces() -> None:
-    section = _section(_read_doc(), "术语与边界")
+    section = _section(_read_doc(), "Thuật ngữ và ranh giới")
 
     for token in (
         "`storage.get_analysis_context()`",
@@ -56,7 +56,7 @@ def test_analysis_context_pack_doc_disambiguates_context_surfaces() -> None:
 
 
 def test_analysis_context_pack_doc_defines_p0_quality_states() -> None:
-    section = _section(_read_doc(), "字段质量状态")
+    section = _section(_read_doc(), "Trạng thái chất lượng trường")
 
     for state in (
         "`available`",
@@ -69,34 +69,34 @@ def test_analysis_context_pack_doc_defines_p0_quality_states() -> None:
         "`fetch_failed`",
     ):
         assert state in section
-    assert "P0 先固定七词" in section
-    assert "P5 在同一 1.0 umbrella 内追加 `fetch_failed`" in section
+    assert "được P0 cố định bảy từ trước" in section
+    assert "P5 bổ sung `fetch_failed` trong cùng umbrella 1.0" in section
 
 
 def test_analysis_context_pack_doc_covers_seven_paths() -> None:
-    section = _section(_read_doc(), "七路径盘点")
+    section = _section(_read_doc(), "Kiểm kê bảy đường")
 
     for heading in (
-        "### 普通分析",
+        "### Phân tích thông thường",
         "### Agent",
-        "### 告警",
-        "### 持仓",
-        "### 回测",
-        "### 历史",
-        "### 通知",
+        "### Cảnh báo",
+        "### Danh mục",
+        "### Backtest",
+        "### Lịch sử",
+        "### Thông báo",
     ):
         assert heading in section
 
 
 def test_analysis_context_pack_doc_records_agent_context_visibility() -> None:
-    section = _section(_read_doc(), "七路径盘点")
+    section = _section(_read_doc(), "Kiểm kê bảy đường")
 
     for token in (
         "`initial_context`",
         "`fundamental_context`",
-        "不显式注入 `fundamental_context` 或 `trend_result`",
+        "không chèn tường minh `fundamental_context` hay `trend_result`",
         "pre-fetched data",
-        "不预注入 `fundamental_context`",
+        "không chèn sẵn `fundamental_context`",
     ):
         assert token in section
 
@@ -105,26 +105,26 @@ def test_analysis_context_pack_doc_records_non_goals_and_safety_boundaries() -> 
     doc = _read_doc()
 
     for token in (
-        "P1 已新增 `AnalysisContextPack` 内部 schema",
-        "不新增 builder",
-        "不接入 runtime",
-        "不公开完整 pack",
-        "不 pack 化 `market_review`",
+        "P1 đã thêm schema nội bộ `AnalysisContextPack`",
+        "không thêm builder",
+        "không nối vào runtime",
+        "không công khai pack đầy đủ",
+        "không pack hoá `market_review`",
         "`market_light`",
-        "P5 已在同一 1.0 umbrella 内追加该状态",
+        "P5 đã bổ sung trạng thái này trong cùng umbrella 1.0",
         "`analysis_history.context_snapshot.enhanced_context.date`",
-        "完整 pack 不默认公开",
+        "Pack đầy đủ không mặc định công khai",
         "API key",
         "token",
         "cookie",
-        "完整 webhook URL",
-        "邮箱密码",
+        "webhook URL đầy đủ",
+        "mật khẩu email",
     ):
         assert token in doc
 
 
 def test_analysis_context_pack_doc_defines_p1_schema_contract() -> None:
-    section = _section(_read_doc(), "P1 内部契约")
+    section = _section(_read_doc(), "Hợp đồng nội bộ P1")
 
     for token in (
         "`src/schemas/analysis_context_pack.py`",
@@ -141,7 +141,7 @@ def test_analysis_context_pack_doc_defines_p1_schema_contract() -> None:
 
 
 def test_analysis_context_pack_doc_records_p1_block_catalog() -> None:
-    section = _section(_read_doc(), "P1 内部契约")
+    section = _section(_read_doc(), "Hợp đồng nội bộ P1")
 
     for token in (
         "P1 Block Catalog",
@@ -153,31 +153,31 @@ def test_analysis_context_pack_doc_records_p1_block_catalog() -> None:
         "`portfolio`",
         "`chip` / `capital_flow`",
         "`events` / `market_context`",
-        "不重复新增 `identity` block",
+        "cũng không thêm lặp block `identity`",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_doc_records_p1_time_and_status_semantics() -> None:
-    section = _section(_read_doc(), "P1 内部契约")
+    section = _section(_read_doc(), "Hợp đồng nội bộ P1")
 
     for token in (
-        "`AnalysisContextPack.created_at` 使用 `datetime`",
-        "`model_dump(mode=\"json\")` 输出 ISO 8601",
+        "`AnalysisContextPack.created_at` dùng `datetime`",
+        "`model_dump(mode=\"json\")` xuất thành chuỗi ISO 8601",
         "`AnalysisContextItem.timestamp`",
         "`AnalysisContextBlock.timestamp`",
         "Optional[str]",
-        "构造时校验",
+        "kiểm tra định dạng này khi khởi tạo",
         "date-only",
-        "`block.status` 表示整块可用性",
-        "`item.status` 表示字段级质量",
-        "不实现 `item.status` 到 `block.status` 的自动聚合推导",
+        "`block.status` biểu thị khả năng dùng được của cả khối",
+        "`item.status` biểu thị chất lượng cấp trường",
+        "không triển khai suy ra tự động tổng hợp từ `item.status` lên `block.status`",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_doc_records_p1_redaction_contract() -> None:
-    section = _section(_read_doc(), "P1 内部契约")
+    section = _section(_read_doc(), "Hợp đồng nội bộ P1")
 
     for token in (
         "`AnalysisContextPack.to_safe_dict()`",
@@ -189,50 +189,50 @@ def test_analysis_context_pack_doc_records_p1_redaction_contract() -> None:
         "`license_key`",
         "[REDACTED]",
         "`data_api`",
-        "不扫描普通字符串值",
-        "不做 URL 正则脱敏",
+        "không quét giá trị chuỗi thông thường",
+        "không che giấu URL bằng regex",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_doc_keeps_later_phases_out_of_p1() -> None:
-    section = _section(_read_doc(), "P1 内部契约")
+    section = _section(_read_doc(), "Hợp đồng nội bộ P1")
 
     for token in (
-        "不填充运行时数据",
-        "不新增 fetcher",
-        "不改变 Prompt",
-        "不写入 history/task/report metadata",
-        "不把完整 pack 暴露到 API、Web、Bot、Desktop 或通知",
-        "P2 builder",
-        "P3 runtime",
+        "không điền dữ liệu runtime",
+        "không thêm fetcher",
+        "không thay đổi Prompt",
+        "không ghi vào history/task/report metadata",
+        "không lộ pack đầy đủ ra API, Web, Bot, Desktop hay thông báo",
+        "builder P2",
+        "runtime P3",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_doc_defines_p2_builder_boundaries() -> None:
-    section = _section(_read_doc(), "P2 Builder 契约")
+    section = _section(_read_doc(), "Hợp đồng Builder P2")
 
     for token in (
         "`AnalysisContextBuilder`",
         "assembler",
-        "pipeline 已 fetch",
+        "artifact pipeline đã fetch",
         "zero-fetch",
         "`PipelineAnalysisArtifacts`",
-        "`code`、`stock_name`、`market`",
+        "`code`, `stock_name`, `market`",
         "`price_stale`",
         "`quote_stale`",
         "`intraday_realtime_overlay`",
         "`fetch_failed`",
-        "P3 runtime",
-        "不改变 Prompt",
-        "不写入 history/task/report metadata",
+        "runtime ở P3",
+        "không thay đổi Prompt",
+        "không ghi vào history/task/report metadata",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_docs_record_issue_1386_p3_quality_boundaries() -> None:
-    section = _section(_read_doc(), "P2 Builder 契约")
+    section = _section(_read_doc(), "Hợp đồng Builder P2")
 
     for token in (
         "`fetched_at`",
@@ -241,9 +241,9 @@ def test_analysis_context_pack_docs_record_issue_1386_p3_quality_boundaries() ->
         "`stale_seconds`",
         "`fallback_from`",
         "`STALE > FALLBACK > AVAILABLE`",
-        "builder 只映射上游 artifact，不做质量评分",
-        "`is_partial_bar`、`is_estimated`、`estimated_fields`",
-        "`daily_bars` 不承载 partial/estimated",
+        "Builder chỉ ánh xạ artifact upstream, không chấm điểm chất lượng",
+        "`is_partial_bar`, `is_estimated`, `estimated_fields`",
+        "`daily_bars` không mang partial/estimated",
     ):
         assert token in section
 
@@ -256,25 +256,25 @@ def test_analysis_context_pack_doc_defines_p3_runtime_consumption_boundaries() -
     section = _section(_read_doc(), "P3 Runtime Consumption")
 
     for token in (
-        "`StockAnalysisPipeline` 是 summary 的唯一生产者",
+        "`StockAnalysisPipeline` là bên sản xuất duy nhất của summary",
         "`PipelineAnalysisArtifacts` -> `AnalysisContextBuilder.build()`",
         "`format_analysis_context_pack_prompt_section()`",
         "`analysis_context_pack_summary`",
-        "基础信息 -> #1386 `market_phase_context` 渲染区块 -> `analysis_context_pack_summary`",
-        "`news.content`、`trend_result`、`chip`、`fundamental_context` 等原始 payload",
+        "thông tin cơ bản -> khối render `market_phase_context` của #1386 -> `analysis_context_pack_summary`",
+        "raw payload như `news.content`, `trend_result`, `chip`, `fundamental_context`",
         "`AgentExecutor._build_user_message()`",
         "`AgentOrchestrator._build_context()`",
         "`ctx.meta[\"analysis_context_pack_summary\"]`",
-        "禁止写入 `ctx.data`",
+        "cấm ghi vào `ctx.data`",
         "`BaseAgent._build_messages()`",
         "`_inject_cached_data()`",
-        "`news` block 为 `missing` 是当前 P3 的预期状态",
+        "block `news` là `missing` là trạng thái dự kiến của P3 hiện tại",
         "`analysis_history.context_snapshot`",
         "`analysis_context_pack`",
         "`analysis_context_pack_summary`",
-        "Agent 工具级 pack cache 复用",
-        "P4 在此基础上新增低敏 overview",
-        "P5 继续复用 summary 消费路径",
+        "dùng lại pack cache ở cấp công cụ Agent",
+        "P4 trên nền đó thêm overview ít nhạy cảm",
+        "P5 tiếp tục dùng lại đường tiêu thụ summary",
     ):
         assert token in section
 
@@ -282,43 +282,43 @@ def test_analysis_context_pack_doc_defines_p3_runtime_consumption_boundaries() -
 
 
 def test_analysis_context_pack_doc_defines_p4_visibility_contract() -> None:
-    section = _section(_read_doc(), "P4 历史记录、任务状态与 Web 可见性")
+    section = _section(_read_doc(), "P4: bản ghi lịch sử, trạng thái tác vụ và khả năng hiển thị trên Web")
 
     for token in (
         "`analysis_context_pack_overview`",
-        "专用 renderer",
+        "renderer chuyên dụng",
         "`AnalysisContextPack.to_safe_dict()`",
         "`report.details.analysis_context_pack_overview`",
         "`analysisContextPackOverview`",
         "`GET /api/v1/history/{record_id}`",
-        "同步 `POST /api/v1/analysis/analyze`",
-        "overview 依赖已持久化的 `analysis_history.context_snapshot`",
-        "completed `GET /api/v1/analysis/status/{task_id}`",
+        "`POST /api/v1/analysis/analyze` đồng bộ",
+        "overview phụ thuộc vào `analysis_history.context_snapshot` đã được lưu",
+        "`GET /api/v1/analysis/status/{task_id}` ở trạng thái completed",
         "`sanitize_context_snapshot_for_api()`",
         "`extract_analysis_context_pack_overview()`",
         "`items.value`",
         "`trend_result`",
         "`fundamental_context`",
         "`SAVE_CONTEXT_SNAPSHOT=false`",
-        "不持久化整份 `analysis_history.context_snapshot`",
+        "không lưu toàn bộ `analysis_history.context_snapshot`",
         "`market_phase_summary`",
         "`enhanced_context`",
         "`AnalysisContextSummary`",
-        "位置在策略点位和资讯之后、运行诊断之前",
-        "默认折叠",
-        "非零的其他状态计数",
-        "不覆盖 pending/processing TaskPanel",
-        "不改通知摘要",
-        "质量分/等级",
-        "`fetch_failed` 状态",
+        "vị trí sau các mốc giá chiến lược và tin tức, trước chẩn đoán vận hành",
+        "mặc định thu gọn",
+        "số đếm các trạng thái khác khác 0",
+        "không bao phủ tóm tắt chất lượng dữ liệu AnalysisContextPack của TaskPanel ở trạng thái pending/processing",
+        "không sửa tóm tắt thông báo",
+        "điểm/mức chất lượng",
+        "trạng thái `fetch_failed`",
     ):
         assert token in section
 
-    assert "运行诊断之后、策略点位之前" not in section
+    assert "sau chẩn đoán vận hành, trước các mốc giá chiến lược" not in section
 
 
 def test_analysis_context_pack_doc_defines_p5_data_quality_contract() -> None:
-    section = _section(_read_doc(), "P5 数据质量评分与 Prompt 数据限制")
+    section = _section(_read_doc(), "P5: chấm điểm chất lượng dữ liệu và giới hạn dữ liệu trong Prompt")
 
     for token in (
         "`PACK_VERSION`",
@@ -330,44 +330,44 @@ def test_analysis_context_pack_doc_defines_p5_data_quality_contract() -> None:
         "`limitations`",
         "`quote=25`",
         "`fetch_failed=25`",
-        "`Data Limitations`",
-        "`confidence_level` 不得为 `高` / `High`",
+        "`## Data Limitations`",
+        "`confidence_level` của JSON cuối cùng không được là `High`",
         "`phase × degraded data`",
         "fail-open",
-        "不替代 P5 的 confidence/safety 规则",
+        "không thay thế quy tắc confidence/safety của P5",
         "`analysis_context_pack_overview.data_quality`",
         "`details.context_snapshot`",
-        "不新增 fetcher",
-        "不改变 LLM 输出 JSON schema",
+        "không thêm fetcher",
+        "không thay đổi JSON schema đầu ra của LLM",
         "`dashboard.phase_decision`",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_doc_defines_p6_migration_and_rollback_contract() -> None:
-    section = _section(_read_doc(), "P6 文档、迁移与回滚")
+    section = _section(_read_doc(), "P6: tài liệu, di chuyển và rollback")
 
     for token in (
-        "四个数据面",
-        "内部完整 pack",
+        "Bốn bề mặt dữ liệu",
+        "Pack đầy đủ nội bộ",
         "`analysis_context_pack_summary`",
         "`analysis_context_pack_overview`",
         "`analysis_history.context_snapshot`",
-        "摘要可见性矩阵",
+        "Ma trận khả năng hiển thị của tóm tắt",
         "`SAVE_CONTEXT_SNAPSHOT=true`",
         "`SAVE_CONTEXT_SNAPSHOT=false`",
         "`--no-context-snapshot`",
-        "不持久化整份 `analysis_history.context_snapshot`",
-        "本次历史已持久化 `analysis_history.context_snapshot`",
+        "không lưu toàn bộ `analysis_history.context_snapshot`",
+        "lịch sử lần này đã lưu `analysis_history.context_snapshot`",
         "`enhanced_context`",
         "`market_phase_summary`",
         "`diagnostics`",
         "`realtime_quote_raw`",
-        "不影响当次 `AnalysisContextPack` 构建",
-        "不影响内存中的 `result.diagnostic_context_snapshot`",
-        "当前不存在",
-        "运行时 pack 总开关",
-        "发布或代码回滚",
+        "không ảnh hưởng việc xây `AnalysisContextPack` của lần đó",
+        "không ảnh hưởng `result.diagnostic_context_snapshot` trong bộ nhớ",
+        "Hiện không tồn tại",
+        "Công tắc tổng của pack ở runtime",
+        "Rollback phát hành hoặc code",
         "secret",
         "token",
         "webhook",
@@ -376,7 +376,7 @@ def test_analysis_context_pack_doc_defines_p6_migration_and_rollback_contract() 
 
 
 def test_analysis_context_pack_doc_maps_existing_status_terms() -> None:
-    section = _section(_read_doc(), "现有状态映射")
+    section = _section(_read_doc(), "Ánh xạ trạng thái hiện có")
 
     for token in (
         "`degraded`",
@@ -385,13 +385,13 @@ def test_analysis_context_pack_doc_maps_existing_status_terms() -> None:
         "`data_missing`",
         "`price_stale`",
         "`data_quality=ok/partial/unavailable`",
-        "不映射",
+        "Không ánh xạ",
     ):
         assert token in section
 
 
 def test_analysis_context_pack_doc_lists_source_anchors() -> None:
-    section = _section(_read_doc(), "源码锚点")
+    section = _section(_read_doc(), "Mốc mã nguồn")
 
     for path in (
         "src/core/pipeline.py",
@@ -429,16 +429,16 @@ def test_analysis_context_pack_doc_updates_indexes_and_changelog() -> None:
     ) in index_en
     assert "P1/P2 internal contracts, P3 prompt-summary consumption, P4 history/API/Web low-sensitivity visibility, P5 data-quality scoring, and P6 migration/rollback notes" in index_en
     assert "#1386 market-phase analysis, migration, and rollback entry points" in index_en
-    assert "新增 AnalysisContextPack P0 上下文盘点" in changelog
-    assert "新增 AnalysisContextPack P1 内部契约与脱敏序列化测试" in changelog
-    assert "新增 AnalysisContextPack P2 builder" in changelog
-    assert "普通分析与 Agent 运行时 Prompt 接入 AnalysisContextPack 低敏摘要" in changelog
-    assert "AnalysisContextPack P4 低敏 overview 接入历史详情" in changelog
-    assert "AnalysisContextPack P5 增加数据质量评分" in changelog
-    assert "明确 AnalysisContextPack P6 文档、迁移与回滚边界" in changelog
-    assert "#1386 P7 盘前/盘中/盘后分析的入口、迁移、回滚和用户可见说明" in changelog
-    assert "#1386 P5 为个股分析报告新增 `dashboard.phase_decision`" in changelog
-    assert "优化 Web 报告详情页信息层级" in changelog
+    assert "Thêm bản kiểm kê ngữ cảnh AnalysisContextPack P0" in changelog
+    assert "Thêm hợp đồng nội bộ AnalysisContextPack P1 và test tuần tự hoá có che nhạy cảm" in changelog
+    assert "Thêm builder AnalysisContextPack P2" in changelog
+    assert "Prompt runtime của phân tích thông thường và Agent được tích hợp tóm tắt ít nhạy cảm của AnalysisContextPack" in changelog
+    assert "Overview ít nhạy cảm của AnalysisContextPack P4 được tích hợp vào chi tiết lịch sử" in changelog
+    assert "AnalysisContextPack P5 thêm chấm điểm chất lượng dữ liệu" in changelog
+    assert "Nêu rõ tài liệu, ranh giới di chuyển và rollback của AnalysisContextPack P6" in changelog
+    assert "lối vào, di chuyển, rollback và mô tả hiển thị cho người dùng của phân tích trước phiên/trong phiên/sau phiên #1386 P7" in changelog
+    assert "#1386 P5 thêm hàng rào quyết định trong phiên `dashboard.phase_decision` cho báo cáo phân tích cổ phiếu" in changelog
+    assert "Tối ưu phân cấp thông tin ở trang chi tiết báo cáo Web" in changelog
 
 
 def test_full_guides_cover_issue_1386_p7_user_migration_closeout() -> None:

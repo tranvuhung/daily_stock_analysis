@@ -52,8 +52,8 @@ def test_changelog_mentions_searxng_actions_variable_mapping() -> None:
     changelog = (ROOT_DIR / "docs" / "CHANGELOG.md").read_text(encoding="utf-8")
 
     assert (
-        "- [修复] GitHub Actions 每日分析工作流读取 SearXNG 自建实例地址时"
-        "支持 Variables 优先、Secrets 回退，修复仅配置 Variables 时 URL 不生效的问题。"
+        "- [fix] Workflow phân tích hằng ngày trên GitHub Actions khi đọc địa chỉ instance SearXNG tự triển khai "
+        "hỗ trợ ưu tiên Variables, dự phòng bằng Secrets; sửa lỗi URL không có hiệu lực khi chỉ cấu hình Variables."
     ) in changelog
 
 
@@ -103,13 +103,12 @@ def test_workflow_reports_disabled_when_variable_unset() -> None:
 
 
 def test_docs_describe_public_searxng_discovery_as_opt_in() -> None:
-    # Bản tiếng Trung full-guide.md / DEPLOY.md đã bị loại bỏ (báo cáo chỉ còn vi/en);
-    # chỉ còn hướng dẫn Zeabur tiếng Trung.
-    # The Chinese full-guide.md / DEPLOY.md were removed; only the Zeabur guide remains.
-    chinese_docs = [
+    # Bản tiếng Trung full-guide.md / DEPLOY.md đã bị loại bỏ; hướng dẫn Zeabur nay là tiếng Việt.
+    # The Chinese full-guide.md / DEPLOY.md were removed; the Zeabur guide is now Vietnamese.
+    vietnamese_docs = [
         ROOT_DIR / "docs" / "docker" / "zeabur-deployment.md",
     ]
-    for path in chinese_docs:
+    for path in vietnamese_docs:
         content = path.read_text(encoding="utf-8")
         base_url_lines = [
             line for line in content.splitlines() if "`SEARXNG_BASE_URLS`" in line
@@ -121,8 +120,8 @@ def test_docs_describe_public_searxng_discovery_as_opt_in() -> None:
         ]
         assert base_url_lines
         assert public_toggle_lines
-        assert all("留空时默认自动发现公共实例" not in line for line in base_url_lines)
-        assert all("默认 `false`" in line for line in public_toggle_lines)
+        assert all("khi để trống, mặc định tự động phát hiện instance công khai" not in line for line in base_url_lines)
+        assert all("mặc định `false`" in line for line in public_toggle_lines)
 
     english_guide = (ROOT_DIR / "docs" / "full-guide_EN.md").read_text(
         encoding="utf-8"
