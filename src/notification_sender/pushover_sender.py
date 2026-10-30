@@ -12,6 +12,7 @@ import requests
 
 from src.config import Config
 from src.formatters import markdown_to_plain_text
+from src.report_language import get_report_labels
 
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,9 @@ class PushoverSender:
             'user_key': getattr(config, 'pushover_user_key', None),
             'api_token': getattr(config, 'pushover_api_token', None),
         }
+        # Nhãn theo ngôn ngữ báo cáo cho tiêu đề/tên mặc định của kênh.
+        # Report-language labels for default channel titles/names.
+        self._sender_labels = get_report_labels(getattr(config, "report_language", None))
         
     def _is_pushover_configured(self) -> bool:
         """Check whether the Pushover configuration is complete"""
@@ -80,7 +84,7 @@ class PushoverSender:
         # Resolve the message title
         if title is None:
             date_str = datetime.now().strftime('%Y-%m-%d')
-            title = f"📈 股票分析报告 - {date_str}"
+            title = f"📈 {self._sender_labels['report_title']} - {date_str}"
         
         # Pushover message limit is 1024 characters
         max_length = 1024
@@ -142,7 +146,7 @@ class PushoverSender:
                     logger.info("Pushover message sent successfully")
                     return True
                 else:
-                    errors = result.get('errors', ['未知错误'])
+                    errors = result.get('errors', ['Lỗi không xác định'])
                     logger.error(f"Pushover returned an error: {errors}")
                     return False
             else:

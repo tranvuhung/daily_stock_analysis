@@ -335,16 +335,16 @@ class ChannelDetector:
         """Get the channel's display name"""
         names = {
             NotificationChannel.TELEGRAM: "Telegram",
-            NotificationChannel.EMAIL: "邮件",
+            NotificationChannel.EMAIL: "Email",
             NotificationChannel.PUSHOVER: "Pushover",
             NotificationChannel.NTFY: "ntfy",
             NotificationChannel.GOTIFY: "Gotify",
-            NotificationChannel.CUSTOM: "自定义Webhook",
-            NotificationChannel.DISCORD: "Discord机器人",
+            NotificationChannel.CUSTOM: "Webhook tuỳ chỉnh",
+            NotificationChannel.DISCORD: "Discord bot",
             NotificationChannel.SLACK: "Slack",
-            NotificationChannel.UNKNOWN: "未知渠道",
+            NotificationChannel.UNKNOWN: "Kênh không xác định",
         }
-        return names.get(channel, "未知渠道")
+        return names.get(channel, "Kênh không xác định")
 
 
 class NotificationService(
@@ -824,7 +824,7 @@ class NotificationService(
         report_lines.extend([
             f"## 📊 {labels['summary_heading']}",
             "",
-            "| 指标 | 数值 |",
+            f"| {labels['metric_label']} | {labels['value_label']} |",
             "|------|------|",
             f"| 🟢 {labels['buy_label']} | **{buy_count}** {labels['stock_unit_compact']} |",
             f"| 🟡 {labels['watch_label']} | **{hold_count}** {labels['stock_unit_compact']} |",
@@ -862,7 +862,7 @@ class NotificationService(
                     f"**{labels['action_advice_label']}{label_sep}{signal_text}** | "
                     f"**{labels['score_label']}{label_sep}{result.sentiment_score}** | "
                     f"**{labels['trend_label']}{label_sep}{localize_trend_prediction(result.trend_prediction, report_language)}** | "
-                    f"**Confidence：{confidence_stars}**",
+                    f"**{labels['confidence_label']}{label_sep}{confidence_stars}**",
                     "",
                 ])
                 self._append_market_snapshot(report_lines, result)
@@ -870,21 +870,21 @@ class NotificationService(
                 # Key highlights
                 if hasattr(result, 'key_points') and result.key_points:
                     report_lines.extend([
-                        f"**🎯 核心看点**：{result.key_points}",
+                        f"**🎯 {labels['key_points_label']}**{label_sep}{result.key_points}",
                         "",
                     ])
 
                 # Buy/sell rationale
                 if hasattr(result, 'buy_reason') and result.buy_reason:
                     report_lines.extend([
-                        f"**💡 操作理由**：{result.buy_reason}",
+                        f"**💡 {labels['buy_reason_label']}**{label_sep}{result.buy_reason}",
                         "",
                     ])
 
                 # Trend analysis
                 if hasattr(result, 'trend_analysis') and result.trend_analysis:
                     report_lines.extend([
-                        "#### 📉 走势分析",
+                        f"#### 📉 {labels['trend_analysis_label']}",
                         f"{result.trend_analysis}",
                         "",
                     ])
@@ -892,12 +892,12 @@ class NotificationService(
                 # Short/medium-term outlook
                 outlook_lines = []
                 if hasattr(result, 'short_term_outlook') and result.short_term_outlook:
-                    outlook_lines.append(f"- **短期（1-3日）**：{result.short_term_outlook}")
+                    outlook_lines.append(f"- **{labels['short_term_outlook_label']}**{label_sep}{result.short_term_outlook}")
                 if hasattr(result, 'medium_term_outlook') and result.medium_term_outlook:
-                    outlook_lines.append(f"- **中期（1-2周）**：{result.medium_term_outlook}")
+                    outlook_lines.append(f"- **{labels['medium_term_outlook_label']}**{label_sep}{result.medium_term_outlook}")
                 if outlook_lines:
                     report_lines.extend([
-                        "#### 🔮 市场展望",
+                        f"#### 🔮 {labels['outlook_heading']}",
                         *outlook_lines,
                         "",
                     ])
@@ -905,16 +905,16 @@ class NotificationService(
                 # Technical analysis
                 tech_lines = []
                 if result.technical_analysis:
-                    tech_lines.append(f"**综合**：{result.technical_analysis}")
+                    tech_lines.append(f"**{labels['technical_analysis_label']}**{label_sep}{result.technical_analysis}")
                 if hasattr(result, 'ma_analysis') and result.ma_analysis:
-                    tech_lines.append(f"**均线**：{result.ma_analysis}")
+                    tech_lines.append(f"**{labels['ma_analysis_label']}**{label_sep}{result.ma_analysis}")
                 if hasattr(result, 'volume_analysis') and result.volume_analysis:
-                    tech_lines.append(f"**量能**：{result.volume_analysis}")
+                    tech_lines.append(f"**{labels['volume_analysis_label']}**{label_sep}{result.volume_analysis}")
                 if hasattr(result, 'pattern_analysis') and result.pattern_analysis:
-                    tech_lines.append(f"**形态**：{result.pattern_analysis}")
+                    tech_lines.append(f"**{labels['pattern_analysis_label']}**{label_sep}{result.pattern_analysis}")
                 if tech_lines:
                     report_lines.extend([
-                        "#### 📊 技术面分析",
+                        f"#### 📊 {labels['technical_heading']}",
                         *tech_lines,
                         "",
                     ])
@@ -924,12 +924,12 @@ class NotificationService(
                 if hasattr(result, 'fundamental_analysis') and result.fundamental_analysis:
                     fund_lines.append(result.fundamental_analysis)
                 if hasattr(result, 'sector_position') and result.sector_position:
-                    fund_lines.append(f"**板块地位**：{result.sector_position}")
+                    fund_lines.append(f"**{labels['sector_position_label']}**{label_sep}{result.sector_position}")
                 if hasattr(result, 'company_highlights') and result.company_highlights:
-                    fund_lines.append(f"**公司亮点**：{result.company_highlights}")
+                    fund_lines.append(f"**{labels['company_highlights_label']}**{label_sep}{result.company_highlights}")
                 if fund_lines:
                     report_lines.extend([
-                        "#### 🏢 基本面分析",
+                        f"#### 🏢 {labels['fundamental_heading']}",
                         *fund_lines,
                         "",
                     ])
@@ -937,14 +937,14 @@ class NotificationService(
                 # News/sentiment
                 news_lines = []
                 if result.news_summary:
-                    news_lines.append(f"**新闻摘要**：{result.news_summary}")
+                    news_lines.append(f"**{labels['news_summary_label']}**{label_sep}{result.news_summary}")
                 if hasattr(result, 'market_sentiment') and result.market_sentiment:
-                    news_lines.append(f"**市场情绪**：{result.market_sentiment}")
+                    news_lines.append(f"**{labels['market_sentiment_label']}**{label_sep}{result.market_sentiment}")
                 if hasattr(result, 'hot_topics') and result.hot_topics:
-                    news_lines.append(f"**相关热点**：{result.hot_topics}")
+                    news_lines.append(f"**{labels['hot_topics_label']}**{label_sep}{result.hot_topics}")
                 news_disclosure = self._empty_news_disclosure(result, report_language)
                 if news_lines or news_disclosure:
-                    report_lines.append("#### 📰 消息面/情绪面")
+                    report_lines.append(f"#### 📰 {labels['news_heading']}")
                     if news_disclosure:
                         report_lines.append(news_disclosure)
                     report_lines.extend(news_lines)
@@ -953,7 +953,7 @@ class NotificationService(
                 # Overall analysis
                 if result.analysis_summary:
                     report_lines.extend([
-                        "#### 📝 综合分析",
+                        f"#### 📝 {labels['analysis_summary_label']}",
                         result.analysis_summary,
                         "",
                     ])
@@ -961,20 +961,20 @@ class NotificationService(
                 # Risk warnings
                 if hasattr(result, 'risk_warning') and result.risk_warning:
                     report_lines.extend([
-                        f"⚠️ **风险提示**：{result.risk_warning}",
+                        f"⚠️ **{labels['risk_warning_label']}**{label_sep}{result.risk_warning}",
                         "",
                     ])
 
                 # Data source notes
                 if hasattr(result, 'search_performed') and result.search_performed:
-                    report_lines.append("*🔍 已执行联网搜索*")
+                    report_lines.append(f"*🔍 {labels['web_search_performed']}*")
                 self._append_data_sources_line(report_lines, result, labels, label_sep)
 
                 # Error message (if any)
                 if not result.success and result.error_message:
                     report_lines.extend([
                         "",
-                        f"❌ **分析异常**：{result.error_message[:100]}",
+                        f"❌ **{labels['analysis_error_label']}**{label_sep}{result.error_message[:100]}",
                     ])
 
                 report_lines.extend([
@@ -1565,18 +1565,18 @@ class NotificationService(
         signal_attr = dashboard.get('signal_attribution', {}) if dashboard else {}
         if signal_attribution_has_content(signal_attr):
             lines.extend([
-                f"### 🎯 {labels.get('signal_attribution_heading', '信号归因分析')}",
+                f"### 🎯 {labels['signal_attribution_heading']}",
                 "",
             ])
             # Attribution weights
             weight_items = signal_attribution_weight_items(signal_attr)
             if weight_items:
-                lines.append(f"**{labels.get('attribution_weights_label', '归因权重')}**:")
+                lines.append(f"**{labels['attribution_weights_label']}**:")
                 weight_labels = {
-                    "technical_indicators": ("📈", labels.get('technical_indicators_label', '技术指标')),
-                    "news_sentiment": ("📰", labels.get('news_sentiment_label', '新闻舆情')),
-                    "fundamentals": ("📊", labels.get('fundamentals_label', '基本面')),
-                    "market_conditions": ("🌐", labels.get('market_conditions_label', '市场环境')),
+                    "technical_indicators": ("📈", labels['technical_indicators_label']),
+                    "news_sentiment": ("📰", labels['news_sentiment_label']),
+                    "fundamentals": ("📊", labels['fundamentals_label']),
+                    "market_conditions": ("🌐", labels['market_conditions_label']),
                 }
                 for key, value in weight_items:
                     icon, label = weight_labels[key]
@@ -1587,9 +1587,9 @@ class NotificationService(
             bullish = signal_attr.get('strongest_bullish_signal')
             bearish = signal_attr.get('strongest_bearish_signal')
             if bullish:
-                lines.append(f"**🐂 {labels.get('strongest_bullish_signal_label', '最强看多信号')}**: {bullish}")
+                lines.append(f"**🐂 {labels['strongest_bullish_signal_label']}**: {bullish}")
             if bearish:
-                lines.append(f"**🐻 {labels.get('strongest_bearish_signal_label', '最强看空信号')}**: {bearish}")
+                lines.append(f"**🐻 {labels['strongest_bearish_signal_label']}**: {bearish}")
             lines.append("")
 
         # Position advice
@@ -1620,20 +1620,20 @@ class NotificationService(
 
     # Display name mapping for realtime data sources
     _SOURCE_DISPLAY_NAMES = {
-        "vci": {"vi": "VCI (Vietcap)", "zh": "VCI (Vietcap)", "en": "VCI (Vietcap)"},
-        "ssi": {"vi": "SSI iBoard", "zh": "SSI iBoard", "en": "SSI iBoard"},
-        "vnstock": {"vi": "vnstock", "zh": "vnstock", "en": "vnstock"},
-        "fiintrade": {"vi": "FiinTrade", "zh": "FiinTrade", "en": "FiinTrade"},
-        "tencent": {"zh": "腾讯财经", "en": "Tencent Finance"},
-        "akshare_em": {"zh": "东方财富", "en": "Eastmoney"},
-        "akshare_sina": {"zh": "新浪财经", "en": "Sina Finance"},
-        "akshare_qq": {"zh": "腾讯财经", "en": "Tencent Finance"},
-        "efinance": {"zh": "东方财富(efinance)", "en": "Eastmoney (efinance)"},
-        "tushare": {"zh": "Tushare Pro", "en": "Tushare Pro"},
-        "sina": {"zh": "新浪财经", "en": "Sina Finance"},
-        "stooq": {"zh": "Stooq", "en": "Stooq"},
-        "longbridge": {"zh": "长桥", "en": "Longbridge"},
-        "fallback": {"zh": "降级兜底", "en": "Fallback"},
+        "vci": {"vi": "VCI (Vietcap)", "en": "VCI (Vietcap)"},
+        "ssi": {"vi": "SSI iBoard", "en": "SSI iBoard"},
+        "vnstock": {"vi": "vnstock", "en": "vnstock"},
+        "fiintrade": {"vi": "FiinTrade", "en": "FiinTrade"},
+        "tencent": {"vi": "Tencent Finance", "en": "Tencent Finance"},
+        "akshare_em": {"vi": "Eastmoney", "en": "Eastmoney"},
+        "akshare_sina": {"vi": "Sina Finance", "en": "Sina Finance"},
+        "akshare_qq": {"vi": "Tencent Finance", "en": "Tencent Finance"},
+        "efinance": {"vi": "Eastmoney (efinance)", "en": "Eastmoney (efinance)"},
+        "tushare": {"vi": "Tushare Pro", "en": "Tushare Pro"},
+        "sina": {"vi": "Sina Finance", "en": "Sina Finance"},
+        "stooq": {"vi": "Stooq", "en": "Stooq"},
+        "longbridge": {"vi": "Longbridge", "en": "Longbridge"},
+        "fallback": {"vi": "Nguồn dự phòng", "en": "Fallback"},
     }
 
     def _get_source_display_name(self, source: Any, language: Optional[str]) -> str:
@@ -2313,34 +2313,34 @@ if __name__ == "__main__":
     # Mock analysis results
     test_results = [
         AnalysisResult(
-            code='600519',
-            name='贵州茅台',
+            code='FPT',
+            name='FPT',
             sentiment_score=75,
-            trend_prediction='看多',
-            analysis_summary='技术面强势，消息面利好',
-            operation_advice='买入',
-            technical_analysis='放量突破 MA20，MACD 金叉',
-            news_summary='公司发布分红公告，业绩超预期',
+            trend_prediction='Tăng',
+            analysis_summary='Kỹ thuật mạnh, tin tức tích cực',
+            operation_advice='Mua',
+            technical_analysis='Bứt phá MA20 kèm khối lượng lớn, MACD cắt lên',
+            news_summary='Công ty công bố chia cổ tức, lợi nhuận vượt kỳ vọng',
         ),
         AnalysisResult(
-            code='000001',
-            name='平安银行',
+            code='VCB',
+            name='Vietcombank',
             sentiment_score=45,
-            trend_prediction='震荡',
-            analysis_summary='横盘整理，等待方向',
-            operation_advice='持有',
-            technical_analysis='均线粘合，成交量萎缩',
-            news_summary='近期无重大消息',
+            trend_prediction='Đi ngang',
+            analysis_summary='Tích luỹ đi ngang, chờ xác định xu hướng',
+            operation_advice='Nắm giữ',
+            technical_analysis='Các đường MA hội tụ, khối lượng giảm',
+            news_summary='Chưa có tin tức quan trọng gần đây',
         ),
         AnalysisResult(
-            code='300750',
-            name='宁德时代',
+            code='HPG',
+            name='Hòa Phát',
             sentiment_score=35,
-            trend_prediction='看空',
-            analysis_summary='技术面走弱，注意风险',
-            operation_advice='卖出',
-            technical_analysis='跌破 MA10 支撑，量能不足',
-            news_summary='行业竞争加剧，毛利率承压',
+            trend_prediction='Giảm',
+            analysis_summary='Kỹ thuật suy yếu, cần lưu ý rủi ro',
+            operation_advice='Bán',
+            technical_analysis='Thủng hỗ trợ MA10, khối lượng yếu',
+            news_summary='Cạnh tranh ngành gia tăng, biên lợi nhuận chịu áp lực',
         ),
     ]
 

@@ -17,6 +17,7 @@ from src.formatters import (
     chunk_content_by_max_words,
     strip_hidden_markdown_metadata,
 )
+from src.report_language import get_report_labels
 
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,9 @@ class DiscordSender:
             getattr(config, 'discord_max_words', DISCORD_MAX_CONTENT_LENGTH)
         )
         self._webhook_verify_ssl = getattr(config, 'webhook_verify_ssl', True)
+        # Nhãn theo ngôn ngữ báo cáo cho tên bot mặc định.
+        # Report-language labels for the default bot name.
+        self._sender_labels = get_report_labels(getattr(config, "report_language", None))
 
     @staticmethod
     def _normalize_max_words(value) -> int:
@@ -162,7 +166,7 @@ class DiscordSender:
         """
         payload = {
             'content': content,
-            'username': 'A股分析机器人',
+            'username': self._sender_labels['bot_name'],
             'avatar_url': 'https://picsum.photos/200'
         }
 

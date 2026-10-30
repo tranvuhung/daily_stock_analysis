@@ -15,6 +15,7 @@ import requests
 
 from src.config import Config
 from src.formatters import strip_hidden_markdown_metadata
+from src.report_language import get_report_labels
 
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,9 @@ class CustomWebhookSender:
         self._custom_webhook_bearer_token = getattr(config, 'custom_webhook_bearer_token', None)
         self._custom_webhook_body_template = getattr(config, 'custom_webhook_body_template', None)
         self._webhook_verify_ssl = getattr(config, 'webhook_verify_ssl', True)
+        # Nhãn theo ngôn ngữ báo cáo cho tiêu đề/tên mặc định của kênh.
+        # Report-language labels for default channel titles/names.
+        self._sender_labels = get_report_labels(getattr(config, "report_language", None))
  
     def send_to_custom(self, content: str) -> bool:
         """
@@ -91,7 +95,7 @@ class CustomWebhookSender:
             try:
                 if self._is_discord_webhook(url):
                     files = {"file": ("report.png", image_bytes, "image/png")}
-                    data = {"content": "📈 股票智能分析报告"}
+                    data = {"content": f"📈 {self._sender_labels['report_title']}"}
                     headers = {"User-Agent": "StockAnalysis/1.0"}
                     if self._custom_webhook_bearer_token:
                         headers["Authorization"] = (
@@ -159,7 +163,7 @@ class CustomWebhookSender:
                 attempts.append({
                     "channel": "custom",
                     "success": False,
-                    "message": f"自定义 Webhook {index + 1} 测试异常: {exc}",
+                    "message": f"Webhook tuỳ chỉnh {index + 1}: lỗi khi gửi thử: {exc}",
                     "target": url,
                     "error_code": self._classify_custom_webhook_exception(exc)[0],
                     "stage": "notification_send",
@@ -199,7 +203,7 @@ class CustomWebhookSender:
             return {
                 "channel": "custom",
                 "success": False,
-                "message": f"自定义 Webhook {index + 1} 测试失败: {exc}",
+                "message": f"Webhook tuỳ chỉnh {index + 1}: gửi thử thất bại: {exc}",
                 "target": url,
                 "error_code": error_code,
                 "stage": "notification_send",
@@ -213,7 +217,7 @@ class CustomWebhookSender:
             return {
                 "channel": "custom",
                 "success": True,
-                "message": f"自定义 Webhook {index + 1} 测试发送成功",
+                "message": f"Webhook tuỳ chỉnh {index + 1}: gửi thử thành công",
                 "target": url,
                 "error_code": None,
                 "stage": "notification_send",
@@ -226,7 +230,7 @@ class CustomWebhookSender:
         return {
             "channel": "custom",
             "success": False,
-            "message": f"自定义 Webhook {index + 1} 测试失败: HTTP {response.status_code}",
+            "message": f"Webhook tuỳ chỉnh {index + 1}: gửi thử thất bại: HTTP {response.status_code}",
             "target": url,
             "error_code": "http_error",
             "stage": "notification_send",
@@ -280,7 +284,7 @@ class CustomWebhookSender:
         # Bark (iOS push)
         if 'api.day.app' in url_lower:
             return {
-                "title": "股票分析报告",
+                "title": self._sender_labels["report_title"],
                 "body": sanitized_content[:4000],  # Bark limit
                 "group": "stock"
             }
@@ -300,7 +304,7 @@ class CustomWebhookSender:
         if not template:
             return None
 
-        title = "股票分析报告"
+        title = self._sender_labels["report_title"]
         variables = {
             "title": title,
             "title_json": json.dumps(title, ensure_ascii=False),

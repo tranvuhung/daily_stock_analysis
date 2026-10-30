@@ -12,6 +12,7 @@ import requests
 
 from src.config import Config
 from src.formatters import strip_hidden_markdown_metadata
+from src.report_language import get_report_labels
 
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,9 @@ class GotifySender:
         self._gotify_url = getattr(config, "gotify_url", None)
         self._gotify_token = getattr(config, "gotify_token", None)
         self._webhook_verify_ssl = getattr(config, "webhook_verify_ssl", True)
+        # Nhãn theo ngôn ngữ báo cáo cho tiêu đề/tên mặc định của kênh.
+        # Report-language labels for default channel titles/names.
+        self._sender_labels = get_report_labels(getattr(config, "report_language", None))
 
     def _is_gotify_configured(self) -> bool:
         return bool((self._gotify_url or "").strip() and (self._gotify_token or "").strip())
@@ -77,7 +81,7 @@ class GotifySender:
 
         if title is None:
             date_str = datetime.now().strftime("%Y-%m-%d")
-            title = f"📈 股票分析报告 - {date_str}"
+            title = f"📈 {self._sender_labels['report_title']} - {date_str}"
         sanitized_content = strip_hidden_markdown_metadata(content).strip()
 
         headers = {

@@ -776,6 +776,52 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         )
 
     @mock.patch("src.notification.get_config")
+    def test_generate_daily_report_body_has_no_chinese_labels(
+        self, mock_get_config: mock.MagicMock
+    ):
+        # Thân báo cáo hằng ngày phải lấy nhãn từ bảng vi, không còn chữ Trung ghi cứng.
+        # The daily report body must use vi labels, with no hardcoded Chinese text.
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        service = NotificationService()
+        result = AnalysisResult(
+            code="FPT",
+            name="FPT",
+            sentiment_score=70,
+            trend_prediction="Tăng",
+            operation_advice="Mua",
+            report_language="vi",
+            key_points="Điểm chính",
+            buy_reason="Lý do",
+            trend_analysis="Cấu trúc",
+            short_term_outlook="Ngắn",
+            medium_term_outlook="Trung",
+            technical_analysis="Kỹ thuật",
+            ma_analysis="MA",
+            volume_analysis="KL",
+            pattern_analysis="Mẫu",
+            fundamental_analysis="Cơ bản",
+            sector_position="Ngành",
+            company_highlights="Nổi bật",
+            news_summary="Tin",
+            market_sentiment="Tâm lý",
+            hot_topics="Chủ đề",
+            analysis_summary="Tổng quan",
+            risk_warning="Rủi ro",
+            search_performed=True,
+            success=False,
+            error_message="lỗi",
+        )
+
+        out = service.generate_daily_report([result], report_date="2026-08-27")
+
+        self.assertNotRegex(out, r"[一-鿿]")
+        self.assertIn("| Chỉ số | Giá trị |", out)
+        self.assertIn("**Độ tin cậy: ", out)
+        self.assertIn("**🎯 Điểm chính**: Điểm chính", out)
+        self.assertIn("⚠️ **Lưu ý rủi ro**: Rủi ro", out)
+        self.assertIn("❌ **Lỗi phân tích**: lỗi", out)
+
+    @mock.patch("src.notification.get_config")
     def test_generate_single_stock_report_keeps_legacy_simple_format(self, mock_get_config: mock.MagicMock):
         mock_get_config.return_value = _make_config(report_renderer_enabled=True)
         service = NotificationService()

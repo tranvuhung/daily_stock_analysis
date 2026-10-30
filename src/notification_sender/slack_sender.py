@@ -14,6 +14,7 @@ import requests
 
 from src.config import Config
 from src.formatters import chunk_content_by_max_bytes, strip_hidden_markdown_metadata
+from src.report_language import get_report_labels
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,9 @@ class SlackSender:
         self._slack_bot_token = getattr(config, 'slack_bot_token', None)
         self._slack_channel_id = getattr(config, 'slack_channel_id', None)
         self._webhook_verify_ssl = getattr(config, 'webhook_verify_ssl', True)
+        # Nhãn theo ngôn ngữ báo cáo cho tiêu đề/tên mặc định của kênh.
+        # Report-language labels for default channel titles/names.
+        self._sender_labels = get_report_labels(getattr(config, "report_language", None))
 
     @property
     def _use_bot(self) -> bool:
@@ -222,7 +226,7 @@ class SlackSender:
                     'https://slack.com/api/files.completeUploadExternal',
                     headers={**headers, 'Content-Type': 'application/json'},
                     json={
-                        'files': [{'id': file_id, 'title': '股票分析报告'}],
+                        'files': [{'id': file_id, 'title': self._sender_labels['report_title']}],
                         'channel_id': self._slack_channel_id,
                     },
                     timeout=30,

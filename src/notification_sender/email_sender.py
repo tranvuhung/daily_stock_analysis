@@ -5,6 +5,7 @@ Email notification service
 Responsibilities:
 1. Send email messages via SMTP
 """
+import html
 import logging
 from typing import Optional, List
 from datetime import datetime
@@ -18,6 +19,7 @@ import smtplib
 from data_provider.base import normalize_stock_code
 from src.config import Config
 from src.formatters import markdown_to_html_document, strip_hidden_markdown_metadata
+from src.report_language import get_report_labels
 
 
 logger = logging.getLogger(__name__)
@@ -59,11 +61,14 @@ class EmailSender:
         """
         self._email_config = {
             'sender': config.email_sender,
-            'sender_name': getattr(config, 'email_sender_name', 'daily_stock_analysis股票分析助手'),
+            'sender_name': getattr(config, 'email_sender_name', None),
             'password': config.email_password,
             'receivers': config.email_receivers or ([config.email_sender] if config.email_sender else []),
         }
         self._stock_email_groups = getattr(config, 'stock_email_groups', None) or []
+        # Nhãn theo ngôn ngữ báo cáo cho tiêu đề/tên mặc định của kênh.
+        # Report-language labels for default channel titles/names.
+        self._sender_labels = get_report_labels(getattr(config, "report_language", None))
         
     def _is_email_configured(self) -> bool:
         """Check whether the email configuration is complete (only address and auth code required)"""
@@ -111,7 +116,7 @@ class EmailSender:
 
     def _format_sender_address(self, sender: str) -> str:
         """Encode display name safely so non-ASCII sender names work across SMTP providers."""
-        sender_name = self._email_config.get('sender_name') or '股票分析助手'
+        sender_name = self._email_config.get('sender_name') or self._sender_labels['email_sender_name']
         return formataddr((str(Header(str(sender_name), 'utf-8')), sender))
 
     @staticmethod
@@ -163,7 +168,7 @@ class EmailSender:
             # Build the subject
             if subject is None:
                 date_str = datetime.now().strftime('%Y-%m-%d')
-                subject = f"📈 股票智能分析报告 - {date_str}"
+                subject = f"📈 {self._sender_labels['report_title']} - {date_str}"
 
             sanitized_content = strip_hidden_markdown_metadata(content).strip()
             
@@ -237,17 +242,19 @@ class EmailSender:
         server: Optional[smtplib.SMTP] = None
         try:
             date_str = datetime.now().strftime('%Y-%m-%d')
-            subject = f"📈 股票智能分析报告 - {date_str}"
+            subject = f"📈 {self._sender_labels['report_title']} - {date_str}"
             msg = MIMEMultipart('related')
             msg['Subject'] = Header(subject, 'utf-8')
             msg['From'] = self._format_sender_address(sender)
             msg['To'] = ', '.join(receivers)
 
             alt = MIMEMultipart('alternative')
-            alt.attach(MIMEText('报告已生成，详见下方图片。', 'plain', 'utf-8'))
+            labels = self._sender_labels
+            alt.attach(MIMEText(labels['report_image_email_text'], 'plain', 'utf-8'))
             html_body = (
-                '<p>报告已生成，详见下方图片（点击可查看大图）：</p>'
-                '<p><img src="cid:report-image" alt="股票分析报告" style="max-width:100%%;" /></p>'
+                f"<p>{html.escape(labels['report_image_email_html_hint'])}</p>"
+                f'<p><img src="cid:report-image" alt="{html.escape(labels["report_title"])}" '
+                'style="max-width:100%%;" /></p>'
             )
             alt.attach(MIMEText(html_body, 'html', 'utf-8'))
             msg.attach(alt)

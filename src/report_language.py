@@ -619,6 +619,21 @@ _REPORT_LABELS: Dict[str, Dict[str, str]] = {
         "strategy_supporting_skills_label": "Chiến lược ủng hộ",
         "strategy_opposing_skills_label": "Chiến lược phản đối",
         "strategy_invalid_opinions_label": "Có {count} chiến lược khác không tạo được tín hiệu hợp lệ",
+        # Bảng tóm tắt và thân báo cáo hằng ngày (notification.generate_daily_report).
+        # Daily report summary table and body (notification.generate_daily_report).
+        "metric_label": "Chỉ số",
+        "value_label": "Giá trị",
+        "confidence_label": "Độ tin cậy",
+        "web_search_performed": "Đã tìm kiếm thông tin trực tuyến",
+        "analysis_error_label": "Lỗi phân tích",
+        # Tiêu đề và tên người gửi mặc định của các kênh thông báo.
+        # Default titles and sender names of notification channels.
+        # Tiêu đề thông báo dùng lại "report_title".
+        # Notification titles reuse "report_title".
+        "email_sender_name": "daily_stock_analysis - Trợ lý phân tích cổ phiếu",
+        "bot_name": "Bot phân tích cổ phiếu",
+        "report_image_email_text": "Báo cáo đã được tạo, xem ảnh bên dưới.",
+        "report_image_email_html_hint": "Báo cáo đã được tạo, xem ảnh bên dưới (nhấp để xem ảnh lớn):",
     },
     "en": {
         "dashboard_title": "Decision Dashboard",
@@ -775,6 +790,15 @@ _REPORT_LABELS: Dict[str, Dict[str, str]] = {
         "strategy_supporting_skills_label": "Supporting Strategies",
         "strategy_opposing_skills_label": "Opposing Strategies",
         "strategy_invalid_opinions_label": "{count} additional strategies failed to produce valid signals",
+        "metric_label": "Metric",
+        "value_label": "Value",
+        "confidence_label": "Confidence",
+        "web_search_performed": "Web search performed",
+        "analysis_error_label": "Analysis error",
+        "email_sender_name": "daily_stock_analysis - Stock Analysis Assistant",
+        "bot_name": "Stock Analysis Bot",
+        "report_image_email_text": "The report is ready; see the image below.",
+        "report_image_email_html_hint": "The report is ready; see the image below (click to enlarge):",
     },
 }
 

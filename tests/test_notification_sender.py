@@ -292,7 +292,7 @@ class TestEmailSender(unittest.TestCase):
             email_sender="a@qq.com",
             email_password="p",
             email_receivers=["b@qq.com"],
-            email_sender_name="daily_stock_analysis股票分析助手",
+            email_sender_name="daily_stock_analysis - Trợ lý phân tích cổ phiếu",
         )
         sender = EmailSender(cfg)
 
@@ -306,7 +306,7 @@ class TestEmailSender(unittest.TestCase):
         self.assertEqual(addr, "a@qq.com")
         self.assertEqual(
             str(make_header(decode_header(realname))),
-            "daily_stock_analysis股票分析助手",
+            "daily_stock_analysis - Trợ lý phân tích cổ phiếu",
         )
         server.quit.assert_called_once()
 
@@ -333,7 +333,7 @@ class TestEmailSender(unittest.TestCase):
             email_sender="a@qq.com",
             email_password="p",
             email_receivers=["b@qq.com"],
-            email_sender_name="daily_stock_analysis股票分析助手",
+            email_sender_name="daily_stock_analysis - Trợ lý phân tích cổ phiếu",
         )
         sender = EmailSender(cfg)
 
@@ -347,7 +347,7 @@ class TestEmailSender(unittest.TestCase):
         self.assertEqual(addr, "a@qq.com")
         self.assertEqual(
             str(make_header(decode_header(realname))),
-            "daily_stock_analysis股票分析助手",
+            "daily_stock_analysis - Trợ lý phân tích cổ phiếu",
         )
         server.quit.assert_called_once()
 
@@ -637,7 +637,7 @@ class TestCustomWebhookSender(unittest.TestCase):
         self.assertEqual(
             payload,
             {
-                "title": "股票分析报告",
+                "title": "Báo cáo phân tích cổ phiếu",
                 "body": "hello",
                 "group": "stock",
             },
@@ -664,7 +664,7 @@ class TestCustomWebhookSender(unittest.TestCase):
         self.assertEqual(
             payload,
             {
-                "title": "股票分析报告",
+                "title": "Báo cáo phân tích cổ phiếu",
                 "body": "hello",
                 "sound": "bell",
             },
@@ -687,7 +687,7 @@ class TestCustomWebhookSender(unittest.TestCase):
         self.assertEqual(
             payload,
             {
-                "title": "股票分析报告",
+                "title": "Báo cáo phân tích cổ phiếu",
                 "content": 'line 1\nline "2"',
             },
         )
