@@ -1,133 +1,133 @@
-# 实时告警中心
+# Trung tâm cảnh báo thời gian thực
 
-本文档记录 Issue #1202 告警中心的运行基线、数据契约、分阶段实现范围和兼容边界。
+Tài liệu này ghi lại baseline vận hành, hợp đồng dữ liệu, phạm vi triển khai theo từng giai đoạn và ranh giới tương thích của Trung tâm cảnh báo thuộc Issue #1202.
 
-## 当前基线
+## Baseline hiện tại
 
-当前运行时告警由 `src/services/alert_worker.py` 中的后台 worker 统一调度，底层规则评估复用 `src/services/alert_service.py` 与 `src/agent/events.py` 中的 EventMonitor 规则模型。
+Cảnh báo lúc chạy hiện được điều phối thống nhất bởi worker nền trong `src/services/alert_worker.py`; phần đánh giá rule bên dưới tái sử dụng mô hình rule EventMonitor trong `src/services/alert_service.py` và `src/agent/events.py`.
 
-- 配置入口：`AGENT_EVENT_MONITOR_ENABLED`、`AGENT_EVENT_MONITOR_INTERVAL_MINUTES`、`AGENT_EVENT_ALERT_RULES_JSON`。
-- 运行入口：`main.py` 在 schedule 模式中注册 `agent_event_monitor` 后台任务（Web/API 进程中由 runtime scheduler 注册；未开启 `SCHEDULE_ENABLED` 时也以“仅后台任务”模式运行）；后台 worker 每轮读取持久化 active rules，并继续兼容 legacy `AGENT_EVENT_ALERT_RULES_JSON`。
-- 通知投递：触发后复用 `NotificationService.send(..., route_type="alert")`，继续遵守通知网关的 alert 路由配置。
-- Web/System 配置校验：`src/services/system_config_service.py` 会对 `AGENT_EVENT_ALERT_RULES_JSON` 做 JSON 与规则语义校验。
+- Điểm vào cấu hình: `AGENT_EVENT_MONITOR_ENABLED`, `AGENT_EVENT_MONITOR_INTERVAL_MINUTES`, `AGENT_EVENT_ALERT_RULES_JSON`.
+- Điểm vào chạy: `main.py` đăng ký tác vụ nền `agent_event_monitor` ở chế độ schedule (trong process Web/API thì do runtime scheduler đăng ký; khi chưa bật `SCHEDULE_ENABLED` vẫn chạy ở chế độ "chỉ tác vụ nền"); mỗi lượt, worker nền đọc các active rules đã lưu bền vững, đồng thời vẫn tương thích legacy `AGENT_EVENT_ALERT_RULES_JSON`.
+- Gửi thông báo: sau khi kích hoạt, tái sử dụng `NotificationService.send(..., route_type="alert")`, tiếp tục tuân theo cấu hình định tuyến alert của gateway thông báo.
+- Kiểm tra cấu hình Web/System: `src/services/system_config_service.py` kiểm tra JSON và ngữ nghĩa rule của `AGENT_EVENT_ALERT_RULES_JSON`.
 
-当前 runtime 支持三类规则：
+Runtime hiện hỗ trợ ba loại rule:
 
-| `alert_type` | 方向字段 | 阈值字段 | 当前语义 |
+| `alert_type` | Trường hướng | Trường ngưỡng | Ngữ nghĩa hiện tại |
 | --- | --- | --- | --- |
-| `price_cross` | `direction`: `above` / `below` | `price` | 实时价格上破或下破固定价格 |
-| `price_change_percent` | `direction`: `up` / `down` | `change_pct` | 实时涨跌幅达到指定百分比 |
-| `volume_spike` | - | `multiplier` | 最新成交量超过近 20 日均量的指定倍数 |
+| `price_cross` | `direction`: `above` / `below` | `price` | Giá realtime vượt lên hoặc thủng xuống một mức giá cố định |
+| `price_change_percent` | `direction`: `up` / `down` | `change_pct` | Mức tăng/giảm realtime đạt tỷ lệ phần trăm chỉ định |
+| `volume_spike` | - | `multiplier` | Khối lượng mới nhất vượt bội số chỉ định so với khối lượng trung bình 20 phiên gần nhất |
 
-`sentiment_shift`、`risk_flag`、`custom` 等类型只作为未来扩展占位；当前运行时不接受这些类型作为可执行规则。
+Các loại như `sentiment_shift`, `risk_flag`, `custom` chỉ là chỗ giữ chỗ cho mở rộng trong tương lai; runtime hiện tại không chấp nhận các loại này làm rule có thể thực thi.
 
-## Legacy 配置兼容
+## Tương thích cấu hình legacy
 
-`AGENT_EVENT_ALERT_RULES_JSON` 作为 legacy 运行时规则来源继续保留，不自动迁移、删除、覆盖或改写用户已有 `.env` / Web 配置。
+`AGENT_EVENT_ALERT_RULES_JSON` tiếp tục được giữ lại làm nguồn rule runtime legacy; không tự động di chuyển, xoá, ghi đè hay sửa cấu hình `.env` / Web sẵn có của người dùng.
 
-- 空字符串或空数组表示未配置 legacy 规则；schedule 模式仍会注册后台 worker，以便后续 API 创建的持久化 active rules 无需重启即可被评估。
-- Web/System 配置保存时执行严格校验，JSON 无效、字段缺失、方向非法、阈值非法或 unsupported rule type 都应返回配置错误。
-- 运行时加载时允许跳过单条无效规则，剩余有效规则继续工作，避免单条配置破坏整个 schedule 进程。
-- 当前 worker 使用进程内 fingerprint 避免持续触发条件重复推送；这不是告警中心冷却模型，也不提供跨进程或重启后的冷却状态。
+- Chuỗi rỗng hoặc mảng rỗng nghĩa là chưa cấu hình rule legacy; chế độ schedule vẫn đăng ký worker nền để các active rules lưu bền vững do API tạo về sau được đánh giá mà không cần khởi động lại.
+- Khi lưu cấu hình Web/System sẽ kiểm tra nghiêm ngặt: JSON không hợp lệ, thiếu trường, hướng không hợp lệ, ngưỡng không hợp lệ hoặc unsupported rule type đều phải trả lỗi cấu hình.
+- Khi nạp lúc chạy, cho phép bỏ qua từng rule không hợp lệ, các rule hợp lệ còn lại tiếp tục hoạt động, tránh để một cấu hình đơn lẻ làm hỏng toàn bộ process schedule.
+- Worker hiện dùng fingerprint trong process để tránh thông báo lặp khi điều kiện kích hoạt kéo dài; đây không phải mô hình cooldown của Trung tâm cảnh báo, và không cung cấp trạng thái cooldown liên process hay sau khi khởi động lại.
 
-## 数据契约
+## Hợp đồng dữ liệu
 
-以下契约用于后续 P1+ API、worker、Web 和存储实现对齐。P0 只定义字段和语义边界，不代表当前已经存在这些持久化实体。
+Các hợp đồng dưới đây dùng để căn chỉnh triển khai API, worker, Web và lưu trữ từ P1 trở đi. P0 chỉ định nghĩa trường và ranh giới ngữ nghĩa, không có nghĩa là các thực thể lưu bền vững này đã tồn tại.
 
 ### `alert_rule`
 
-可管理的告警规则。
+Rule cảnh báo có thể quản lý.
 
-| 字段 | 说明 |
+| Trường | Mô tả |
 | --- | --- |
-| `id` | 规则 ID；legacy JSON 规则在 P0 中没有持久化 ID |
-| `name` | 用户可读名称；没有提供时可由规则类型和目标生成 |
-| `target_scope` | 目标范围，例如 single symbol、watchlist、portfolio、market |
-| `target` | 目标标的或目标引用，例如股票代码、watchlist ID、portfolio ID |
-| `alert_type` | 规则类型；P1 初始只允许 `price_cross`、`price_change_percent`、`volume_spike` |
-| `parameters` | 规则参数，例如 `direction`、`price`、`change_pct`、`multiplier` |
-| `severity` | 告警等级，例如 info、warning、critical |
-| `enabled` | 是否启用 |
-| `cooldown_policy` | 冷却策略；P0 只定义字段，P4 才实现执行语义 |
-| `notification_policy` | 通知策略；默认复用 `NotificationService` 的 alert 路由 |
-| `source` | 创建来源，例如 legacy_env、web、api、import |
-| `created_at` / `updated_at` | 创建和更新时间 |
+| `id` | ID rule; rule JSON legacy ở P0 không có ID lưu bền vững |
+| `name` | Tên dễ đọc cho người dùng; nếu không cung cấp có thể sinh từ loại rule và mục tiêu |
+| `target_scope` | Phạm vi mục tiêu, ví dụ single symbol, watchlist, portfolio, market |
+| `target` | Mã mục tiêu hoặc tham chiếu mục tiêu, ví dụ mã cổ phiếu, watchlist ID, portfolio ID |
+| `alert_type` | Loại rule; P1 ban đầu chỉ cho phép `price_cross`, `price_change_percent`, `volume_spike` |
+| `parameters` | Tham số rule, ví dụ `direction`, `price`, `change_pct`, `multiplier` |
+| `severity` | Mức độ cảnh báo, ví dụ info, warning, critical |
+| `enabled` | Có bật hay không |
+| `cooldown_policy` | Chính sách cooldown; P0 chỉ định nghĩa trường, đến P4 mới triển khai ngữ nghĩa thực thi |
+| `notification_policy` | Chính sách thông báo; mặc định tái sử dụng định tuyến alert của `NotificationService` |
+| `source` | Nguồn tạo, ví dụ legacy_env, web, api, import |
+| `created_at` / `updated_at` | Thời điểm tạo và cập nhật |
 
 ### `alert_trigger`
 
-一次真实或可记录的规则触发。
+Một lần kích hoạt rule thực tế hoặc có thể ghi nhận.
 
-| 字段 | 说明 |
+| Trường | Mô tả |
 | --- | --- |
-| `id` | 触发记录 ID |
-| `rule_id` | 对应规则 ID；legacy env 规则可记录临时引用 |
-| `target` | 实际触发目标 |
-| `observed_value` | 观察值，例如现价、涨跌幅、成交量倍数 |
-| `threshold` | 触发阈值 |
-| `reason` | 可读触发原因 |
-| `data_source` | 数据源或 provider |
-| `data_timestamp` | 数据时间；缺失时不得伪造为当前时间 |
-| `triggered_at` | 触发时间 |
-| `status` | 触发状态，例如 triggered、skipped、degraded、failed |
-| `diagnostics` | 脱敏后的诊断信息 |
+| `id` | ID bản ghi kích hoạt |
+| `rule_id` | ID rule tương ứng; rule legacy env có thể ghi tham chiếu tạm |
+| `target` | Mục tiêu thực tế được kích hoạt |
+| `observed_value` | Giá trị quan sát, ví dụ giá hiện tại, % tăng/giảm, bội số khối lượng |
+| `threshold` | Ngưỡng kích hoạt |
+| `reason` | Lý do kích hoạt dễ đọc |
+| `data_source` | Nguồn dữ liệu hoặc provider |
+| `data_timestamp` | Thời điểm của dữ liệu; nếu thiếu thì không được giả mạo thành thời điểm hiện tại |
+| `triggered_at` | Thời điểm kích hoạt |
+| `status` | Trạng thái kích hoạt, ví dụ triggered, skipped, degraded, failed |
+| `diagnostics` | Thông tin chẩn đoán đã được che dữ liệu nhạy cảm |
 
 ### `alert_notification`
 
-一次触发对应的通知尝试。
+Một lần thử gửi thông báo tương ứng với một lần kích hoạt.
 
-| 字段 | 说明 |
+| Trường | Mô tả |
 | --- | --- |
-| `id` | 通知尝试 ID |
-| `trigger_id` | 对应触发记录 ID |
-| `channel` | 通知渠道 |
-| `attempt` | 第几次尝试 |
-| `success` | 是否成功 |
-| `error_code` | 结构化错误码 |
-| `retryable` | 是否建议重试 |
-| `latency_ms` | 耗时 |
-| `diagnostics` | 脱敏后的发送诊断，不得包含 token、完整 webhook URL、邮箱密码或 bot secret |
-| `created_at` | 尝试时间 |
+| `id` | ID lần thử gửi thông báo |
+| `trigger_id` | ID bản ghi kích hoạt tương ứng |
+| `channel` | Kênh thông báo |
+| `attempt` | Lần thử thứ mấy |
+| `success` | Có thành công hay không |
+| `error_code` | Mã lỗi có cấu trúc |
+| `retryable` | Có nên thử lại hay không |
+| `latency_ms` | Thời gian xử lý |
+| `diagnostics` | Chẩn đoán gửi đã che dữ liệu nhạy cảm, không được chứa token, URL webhook đầy đủ, mật khẩu email hay bot secret |
+| `created_at` | Thời điểm thử |
 
 ### `alert_cooldown`
 
-规则或目标维度的冷却状态。
+Trạng thái cooldown theo chiều rule hoặc mục tiêu.
 
-| 字段 | 说明 |
+| Trường | Mô tả |
 | --- | --- |
-| `rule_id` | 对应规则 ID |
-| `target` | 冷却目标 |
-| `severity` | 可选等级维度 |
-| `last_triggered_at` | 最近触发时间 |
-| `cooldown_until` | 冷却截止时间 |
-| `reason` | 冷却原因 |
-| `state` | 当前状态，例如 active、expired |
-| `updated_at` | 更新时间 |
+| `rule_id` | ID rule tương ứng |
+| `target` | Mục tiêu cooldown |
+| `severity` | Chiều mức độ (tuỳ chọn) |
+| `last_triggered_at` | Thời điểm kích hoạt gần nhất |
+| `cooldown_until` | Thời điểm hết cooldown |
+| `reason` | Lý do cooldown |
+| `state` | Trạng thái hiện tại, ví dụ active, expired |
+| `updated_at` | Thời điểm cập nhật |
 
-## 存储方案评估
+## Đánh giá phương án lưu trữ
 
-当前仓库已有 SQLite 存储层和 repository/service 分层：
+Repository hiện đã có tầng lưu trữ SQLite và phân tầng repository/service:
 
-- `src/storage.py` 管理 SQLite 连接、SQLAlchemy ORM 模型和 `DatabaseManager`。
-- `src/repositories/` 放置数据访问层，例如 `PortfolioRepository`。
-- `src/services/` 放置业务服务层，例如 `PortfolioService`、`PortfolioRiskService`。
-- 默认数据库路径跟随现有配置，通常落在 `data/stock_analysis.db`。
+- `src/storage.py` quản lý kết nối SQLite, các model ORM SQLAlchemy và `DatabaseManager`.
+- `src/repositories/` chứa tầng truy cập dữ liệu, ví dụ `PortfolioRepository`.
+- `src/services/` chứa tầng dịch vụ nghiệp vụ, ví dụ `PortfolioService`, `PortfolioRiskService`.
+- Đường dẫn cơ sở dữ liệu mặc định theo cấu hình hiện có, thường là `data/stock_analysis.db`.
 
-P1/P2 实现告警持久化时，推荐优先复用以上模式：在 storage 层定义 alert ORM 模型，在 repository 层封装 CRUD 和查询，在 service 层处理规则校验、评估状态、通知结果和冷却语义。P0 不新建表，不改变现有数据库。
+Khi P1/P2 triển khai lưu bền vững cảnh báo, khuyến nghị ưu tiên tái sử dụng mô hình trên: định nghĩa model ORM alert ở tầng storage, đóng gói CRUD và truy vấn ở tầng repository, xử lý kiểm tra rule, trạng thái đánh giá, kết quả thông báo và ngữ nghĩa cooldown ở tầng service. P0 không tạo bảng mới, không thay đổi cơ sở dữ liệu hiện có.
 
-如果后续 PR 需要 schema 变更，必须同时给出：
+Nếu PR sau này cần thay đổi schema, bắt buộc đồng thời nêu:
 
-- 幂等初始化：重复启动或重复执行初始化时不得破坏已有数据。
-- 向后兼容：未配置告警中心时不影响每日分析、问股、通知、大盘复盘和持仓功能。
-- 回滚说明：最小回滚方式至少包括 revert PR；若创建了新表或索引，需要说明是否保留数据、如何手动清理。
-- 数据迁移边界：不得自动迁移、删除或覆盖 `AGENT_EVENT_ALERT_RULES_JSON`，除非用户显式执行导入动作。
+- Khởi tạo idempotent: khởi động lại nhiều lần hoặc chạy khởi tạo lặp lại không được phá hỏng dữ liệu đã có.
+- Tương thích ngược: khi chưa cấu hình Trung tâm cảnh báo thì không ảnh hưởng đến phân tích hằng ngày, hỏi đáp cổ phiếu, thông báo, tổng kết thị trường và chức năng danh mục.
+- Hướng dẫn rollback: cách rollback tối thiểu ít nhất phải gồm revert PR; nếu đã tạo bảng hoặc index mới, cần nêu có giữ dữ liệu hay không và cách dọn thủ công.
+- Ranh giới di chuyển dữ liệu: không được tự động di chuyển, xoá hay ghi đè `AGENT_EVENT_ALERT_RULES_JSON`, trừ khi người dùng chủ động thực hiện thao tác import.
 
 ## P1 Alert API MVP
 
-P1 新增后端 Alert API 与 schema，锁定告警中心最小 API 契约，不接入 Web 页面或后台 worker。
+P1 bổ sung Alert API và schema phía backend, chốt hợp đồng API tối thiểu của Trung tâm cảnh báo, chưa kết nối trang Web hay worker nền.
 
-- 新增 API 文件：`api/v1/endpoints/alerts.py`。
-- 新增 schema 文件：`api/v1/schemas/alerts.py`。
-- API 范围：
+- File API mới: `api/v1/endpoints/alerts.py`.
+- File schema mới: `api/v1/schemas/alerts.py`.
+- Phạm vi API:
   - `GET /api/v1/alerts/rules`
   - `POST /api/v1/alerts/rules`
   - `GET /api/v1/alerts/rules/{rule_id}`
@@ -138,230 +138,230 @@ P1 新增后端 Alert API 与 schema，锁定告警中心最小 API 契约，不
   - `POST /api/v1/alerts/rules/{rule_id}/test`
   - `GET /api/v1/alerts/triggers`
   - `GET /api/v1/alerts/notifications`
-- 首版规则仍只支持 `price_cross`、`price_change_percent`、`volume_spike`；`sentiment_shift`、`risk_flag`、`custom` 等未来类型返回结构化 unsupported 错误。
-- `test` 接口只做一次性 dry-run 评估，不发送通知，不写入真实触发记录或通知 attempt。
-- `cooldown_policy` / `notification_policy` 在 P1 中只是保留字段：API 可存储和返回这些 opaque 配置，但不执行冷却或自定义通知语义。
-- API 响应必须脱敏，不回显 token、完整 webhook URL、邮箱密码、cookie、bot secret。
-- `AGENT_EVENT_ALERT_RULES_JSON` 继续保留为 legacy 配置入口；P1 不自动迁移、删除、覆盖或改写 legacy 配置。
+- Phiên bản đầu vẫn chỉ hỗ trợ `price_cross`, `price_change_percent`, `volume_spike`; các loại tương lai như `sentiment_shift`, `risk_flag`, `custom` trả lỗi unsupported có cấu trúc.
+- Endpoint `test` chỉ thực hiện đánh giá dry-run một lần, không gửi thông báo, không ghi bản ghi kích hoạt thật hay notification attempt.
+- `cooldown_policy` / `notification_policy` ở P1 chỉ là trường dự trữ: API có thể lưu và trả về các cấu hình opaque này nhưng không thực thi ngữ nghĩa cooldown hay thông báo tuỳ chỉnh.
+- Response API phải được che dữ liệu nhạy cảm, không trả lại token, URL webhook đầy đủ, mật khẩu email, cookie, bot secret.
+- `AGENT_EVENT_ALERT_RULES_JSON` tiếp tục được giữ làm điểm vào cấu hình legacy; P1 không tự động di chuyển, xoá, ghi đè hay sửa cấu hình legacy.
 
-P1 不做：
+P1 không làm:
 
-- 不新增 Web 告警中心页面、路由或侧边栏入口。
-- 不让 schedule worker 加载持久化 active rules，也不实现持久化规则与 legacy JSON 的合并/去重。
-- 不实现真实 `alert_trigger` / `alert_notification` 写入；P1 只提供查询接口和表结构。
-- 不实现 `alert_cooldown` 执行语义。
-- 不实现 MACD、KDJ、CCI、RSI、持仓风险或 Market Light 告警规则。
+- Không thêm trang, route hay mục sidebar Trung tâm cảnh báo trên Web.
+- Không để worker schedule nạp active rules lưu bền vững, cũng không triển khai gộp/khử trùng giữa rule lưu bền vững và JSON legacy.
+- Không triển khai ghi `alert_trigger` / `alert_notification` thật; P1 chỉ cung cấp endpoint truy vấn và cấu trúc bảng.
+- Không triển khai ngữ nghĩa thực thi `alert_cooldown`.
+- Không triển khai rule cảnh báo MACD, KDJ, CCI, RSI, rủi ro danh mục hay Market Light.
 
-## P2 告警评估 Worker
+## P2 Worker đánh giá cảnh báo
 
-P2 将 schedule 运行时从启动时一次性构建 legacy `EventMonitor`，切换为每轮后台 worker 评估持久化 active rules 与 legacy JSON 规则。
+P2 chuyển runtime schedule từ việc dựng `EventMonitor` legacy một lần khi khởi động sang worker nền đánh giá active rules lưu bền vững và rule JSON legacy ở mỗi lượt.
 
-- `AGENT_EVENT_MONITOR_ENABLED` 继续作为总开关，后台任务名保持 `agent_event_monitor`。
-- worker 每轮读取 DB 中 `enabled=true` 的 `alert_rules`，并重新解析 `AGENT_EVENT_ALERT_RULES_JSON`；新增 API 规则不需要重启 schedule 进程。
-- DB 规则与 legacy 规则按 `target_scope + target + alert_type + canonical(parameters)` 去重，冲突时 DB 规则优先；legacy 配置不自动迁移、删除或改写。
-- 每条规则独立评估，单条失败只写 `failed` 评估状态，不影响同轮其他规则或主分析流程。
-- `alert_triggers` 在 P2 用于记录最小评估历史：`triggered`、`skipped`、`degraded`、`failed`；正常 `not_triggered` 不写历史，避免轮询刷表。
-- 实时行情缺失、字段缺失或非可评估场景记录 `skipped`；日线数据不可用或结构不完整记录 `degraded`；诊断信息会脱敏。
-- 触发后仍调用 `NotificationService.send(..., route_type="alert")`；进程内 fingerprint 只避免持续触发条件重复推送，不执行 `cooldown_policy`。
+- `AGENT_EVENT_MONITOR_ENABLED` tiếp tục là công tắc tổng, tên tác vụ nền vẫn là `agent_event_monitor`.
+- Mỗi lượt, worker đọc các `alert_rules` có `enabled=true` trong DB và phân tích lại `AGENT_EVENT_ALERT_RULES_JSON`; rule mới tạo qua API không cần khởi động lại process schedule.
+- Rule DB và rule legacy được khử trùng theo `target_scope + target + alert_type + canonical(parameters)`, khi xung đột thì rule DB được ưu tiên; cấu hình legacy không bị tự động di chuyển, xoá hay sửa.
+- Mỗi rule được đánh giá độc lập, một rule lỗi chỉ ghi trạng thái đánh giá `failed`, không ảnh hưởng các rule khác trong cùng lượt hay luồng phân tích chính.
+- Ở P2, `alert_triggers` dùng để ghi lịch sử đánh giá tối thiểu: `triggered`, `skipped`, `degraded`, `failed`; trường hợp bình thường `not_triggered` không ghi lịch sử, tránh việc polling làm phình bảng.
+- Thiếu giá realtime, thiếu trường hoặc tình huống không thể đánh giá được ghi `skipped`; dữ liệu ngày không khả dụng hoặc cấu trúc không đầy đủ được ghi `degraded`; thông tin chẩn đoán được che dữ liệu nhạy cảm.
+- Sau khi kích hoạt vẫn gọi `NotificationService.send(..., route_type="alert")`; fingerprint trong process chỉ tránh thông báo lặp khi điều kiện kích hoạt kéo dài, không thực thi `cooldown_policy`.
 
-P2 不做：
+P2 không làm:
 
-- 不新增 Web 告警中心页面、路由或侧边栏入口。
-- 不写 `alert_notifications`，不记录 per-channel notification attempt。
-- 不实现 `alert_cooldown`、`cooldown_policy` 或 `notification_policy` 执行语义。
-- 不实现 MACD、KDJ、CCI、RSI、持仓风险或 Market Light 告警规则。
+- Không thêm trang, route hay mục sidebar Trung tâm cảnh báo trên Web.
+- Không ghi `alert_notifications`, không ghi notification attempt theo từng kênh.
+- Không triển khai ngữ nghĩa thực thi `alert_cooldown`, `cooldown_policy` hay `notification_policy`.
+- Không triển khai rule cảnh báo MACD, KDJ, CCI, RSI, rủi ro danh mục hay Market Light.
 
-## P3 Web 告警中心 MVP
+## P3 Web Trung tâm cảnh báo MVP
 
-P3 在 WebUI 中新增 `/alerts` 告警中心入口，让用户不需要直接编辑 legacy JSON 即可管理当前三类运行时规则。
+P3 thêm điểm vào Trung tâm cảnh báo `/alerts` trong WebUI, cho phép người dùng quản lý ba loại rule runtime hiện tại mà không cần sửa trực tiếp JSON legacy.
 
-- 侧边栏新增“告警”入口，页面支持规则列表、分页、启停筛选和规则类型筛选。
-- 规则创建表单只支持 `single_symbol` 目标范围和当前已可执行的三类规则：
-  - `price_cross`：`direction` 为 `above` / `below`，并填写 `price`。
-  - `price_change_percent`：`direction` 为 `up` / `down`，并填写 `change_pct`。
-  - `volume_spike`：填写 `multiplier`。
-- 规则操作支持启用、停用、删除和一次性 dry-run 测试。
-- dry-run 测试只展示 `AlertRuleTestResponse` 已声明字段：规则 ID、状态、是否触发、观察值和消息；`threshold`、`data_source`、`data_timestamp` 等扩展诊断字段需要后端 schema 明确暴露后再展示。
-- 触发历史展示 P2 worker 已写入的 `triggered`、`skipped`、`degraded`、`failed` 记录；正常 `not_triggered` 仍不会写入历史。
-- 通知尝试区域只查询现有 `GET /api/v1/alerts/notifications`；由于 P2 运行时不写 per-channel notification attempt，当前通常显示“暂无通知尝试记录”空态，不把触发状态推断为通知投递结果。
-- Web 页面不暴露 `AGENT_EVENT_ALERT_RULES_JSON` 编辑入口，不自动迁移、删除或改写 legacy 配置。
+- Sidebar thêm mục "Cảnh báo"; trang hỗ trợ danh sách rule, phân trang, lọc theo trạng thái bật/tắt và lọc theo loại rule.
+- Form tạo rule chỉ hỗ trợ phạm vi mục tiêu `single_symbol` và ba loại rule hiện đã có thể thực thi:
+  - `price_cross`: `direction` là `above` / `below`, và điền `price`.
+  - `price_change_percent`: `direction` là `up` / `down`, và điền `change_pct`.
+  - `volume_spike`: điền `multiplier`.
+- Thao tác trên rule hỗ trợ bật, tắt, xoá và test dry-run một lần.
+- Test dry-run chỉ hiển thị các trường đã khai báo trong `AlertRuleTestResponse`: ID rule, trạng thái, có kích hoạt hay không, giá trị quan sát và thông điệp; các trường chẩn đoán mở rộng như `threshold`, `data_source`, `data_timestamp` chỉ hiển thị sau khi schema backend công khai rõ ràng.
+- Lịch sử kích hoạt hiển thị các bản ghi `triggered`, `skipped`, `degraded`, `failed` mà worker P2 đã ghi; trường hợp bình thường `not_triggered` vẫn không được ghi vào lịch sử.
+- Khu vực lần thử gửi thông báo chỉ truy vấn `GET /api/v1/alerts/notifications` hiện có; do runtime P2 không ghi notification attempt theo từng kênh, hiện thường hiển thị trạng thái rỗng "chưa có bản ghi lần thử gửi thông báo", không suy diễn trạng thái kích hoạt thành kết quả gửi thông báo.
+- Trang Web không cung cấp chỗ sửa `AGENT_EVENT_ALERT_RULES_JSON`, không tự động di chuyển, xoá hay sửa cấu hình legacy.
 
-P3 不做：
+P3 không làm:
 
-- 不新增或修改后端 API、schema、storage 或 worker 行为。
-- 不实现规则编辑、target/source 高级筛选、watchlist/portfolio 目标、技术指标规则或 Market Light 联动。
-- 不执行 `cooldown_policy` / `notification_policy`，不写 `alert_notifications`。
+- Không thêm hay sửa API, schema, storage hoặc hành vi worker phía backend.
+- Không triển khai sửa rule, lọc nâng cao theo target/source, mục tiêu watchlist/portfolio, rule chỉ báo kỹ thuật hay liên kết Market Light.
+- Không thực thi `cooldown_policy` / `notification_policy`, không ghi `alert_notifications`.
 
-## P4 通知结果与持久化冷却
+## P4 Kết quả thông báo và cooldown lưu bền vững
 
-P4 让真实告警触发具备可排障的通知结果，并让通过 Alert API 创建的持久化规则具备可重启保持的业务冷却状态。
+P4 giúp các lần kích hoạt cảnh báo thật có kết quả thông báo có thể dùng để chẩn đoán lỗi, đồng thời cho các rule lưu bền vững tạo qua Alert API có trạng thái cooldown nghiệp vụ được giữ nguyên sau khi khởi động lại.
 
-- DB 持久化规则的 `triggered` 历史按 `rule_id + target + data_source + data_timestamp` 做同一数据点去重：同一触发事件只保留最早一条 `alert_triggers`，重复轮询命中会复用已有触发记录；`data_timestamp` 缺失时不做去重，避免误合并无法证明同源的数据点。即使后续被冷却或通知降噪抑制，仍通过 `alert_notifications` 记录对应的通知尝试或 synthetic 抑制状态。
-- `alert_notifications` 记录真实 per-channel notification attempt，包括 `channel`、`success`、`error_code`、`retryable`、`latency_ms` 和脱敏后的 `diagnostics`。
-- 非渠道发送状态使用 synthetic channel 记录：
-  - `__cooldown__`：告警业务冷却抑制，`error_code="cooldown_active"`。
-  - `__cooldown_read_failed__`：读取持久化冷却状态失败后，由 worker 进程内临时兜底抑制，`error_code="cooldown_read_failed"`。
-  - `__noise_suppressed__`：通知基础设施降噪抑制，`error_code="noise_suppressed"`。
-  - `__no_channel__`：alert 路由未命中任何可用通知渠道。
-  - `__dispatch__`：通知调度级 fallback 或异常。
-- cooldown 分层：
-  - DB 持久化规则正常路径使用 `alert_cooldowns` 作为告警业务冷却，不再由 worker 进程内 fingerprint 决定；仅当读取持久化冷却状态失败时，临时使用进程内 fingerprint 防止同一规则在 DB 异常期间每轮重复推送。
-  - legacy `AGENT_EVENT_ALERT_RULES_JSON` 规则继续使用 worker 进程内 fingerprint，不写 `alert_cooldowns`。
-  - `notification_noise.py` 仍作为通知基础设施层的全局安全网；它不是告警业务 cooldown，且被其抑制时不会写入或延长 `alert_cooldowns`。
-- DB 规则的 `cooldown_policy.cooldown_seconds` 归一为非负整数；缺失时使用默认 24 小时业务冷却，`0` 表示关闭 DB 业务冷却。
-- `GET /api/v1/alerts/rules` 会返回只读 `last_triggered_at` / `cooldown_until` / `cooldown_active` 摘要；`cooldown_active` 由后端按同一冷却时间语义计算，Web 不在浏览器本地解析 naive ISO 字符串来推断状态。
-- Web 告警中心只读展示冷却状态和通知结果，不提供 cooldown policy 编辑表单。
+- Lịch sử `triggered` của rule lưu bền vững trong DB được khử trùng theo cùng một điểm dữ liệu dựa trên `rule_id + target + data_source + data_timestamp`: cùng một sự kiện kích hoạt chỉ giữ một bản ghi `alert_triggers` sớm nhất, các lượt polling lặp lại trúng điều kiện sẽ tái sử dụng bản ghi kích hoạt đã có; khi thiếu `data_timestamp` thì không khử trùng, tránh gộp nhầm các điểm dữ liệu không chứng minh được là cùng nguồn. Kể cả khi sau đó bị cooldown hoặc bộ giảm nhiễu thông báo chặn, vẫn ghi lần thử thông báo tương ứng hoặc trạng thái chặn synthetic qua `alert_notifications`.
+- `alert_notifications` ghi notification attempt thật theo từng kênh, gồm `channel`, `success`, `error_code`, `retryable`, `latency_ms` và `diagnostics` đã che dữ liệu nhạy cảm.
+- Các trạng thái không phải gửi qua kênh được ghi bằng synthetic channel:
+  - `__cooldown__`: bị chặn bởi cooldown nghiệp vụ cảnh báo, `error_code="cooldown_active"`.
+  - `__cooldown_read_failed__`: sau khi đọc trạng thái cooldown lưu bền vững thất bại, worker tạm thời chặn dự phòng trong process, `error_code="cooldown_read_failed"`.
+  - `__noise_suppressed__`: bị chặn bởi bộ giảm nhiễu của hạ tầng thông báo, `error_code="noise_suppressed"`.
+  - `__no_channel__`: định tuyến alert không khớp kênh thông báo khả dụng nào.
+  - `__dispatch__`: fallback hoặc ngoại lệ ở cấp điều phối thông báo.
+- Phân tầng cooldown:
+  - Đường xử lý bình thường của rule lưu bền vững trong DB dùng `alert_cooldowns` làm cooldown nghiệp vụ cảnh báo, không còn do fingerprint trong process của worker quyết định; chỉ khi đọc trạng thái cooldown lưu bền vững thất bại mới tạm dùng fingerprint trong process để ngăn cùng một rule bị thông báo lặp mỗi lượt trong lúc DB gặp sự cố.
+  - Rule legacy `AGENT_EVENT_ALERT_RULES_JSON` tiếp tục dùng fingerprint trong process của worker, không ghi `alert_cooldowns`.
+  - `notification_noise.py` vẫn là lưới an toàn toàn cục ở tầng hạ tầng thông báo; nó không phải cooldown nghiệp vụ cảnh báo, và khi nó chặn thì không ghi hay kéo dài `alert_cooldowns`.
+- `cooldown_policy.cooldown_seconds` của rule DB được chuẩn hoá thành số nguyên không âm; khi thiếu dùng cooldown nghiệp vụ mặc định 24 giờ, `0` nghĩa là tắt cooldown nghiệp vụ của DB.
+- `GET /api/v1/alerts/rules` trả về tóm tắt chỉ đọc `last_triggered_at` / `cooldown_until` / `cooldown_active`; `cooldown_active` do backend tính theo cùng ngữ nghĩa thời gian cooldown, Web không tự phân tích chuỗi ISO naive trong trình duyệt để suy ra trạng thái.
+- Web Trung tâm cảnh báo chỉ hiển thị chỉ đọc trạng thái cooldown và kết quả thông báo, không cung cấp form sửa cooldown policy.
 
-P4 不做：
+P4 không làm:
 
-- 不新增技术指标、持仓、自选股、portfolio、watchlist 或 Market Light 告警规则。
-- 不实现 target-level 跨规则合并冷却；目标级合并留到持仓/市场联动阶段。
-- 不重写通知渠道网关；`NotificationService.send()` 继续保持布尔返回兼容，结构化结果通过新增兼容接口提供。
-- 不自动迁移、删除或改写 legacy `AGENT_EVENT_ALERT_RULES_JSON`。
+- Không thêm rule cảnh báo chỉ báo kỹ thuật, danh mục, cổ phiếu theo dõi, portfolio, watchlist hay Market Light.
+- Không triển khai cooldown gộp liên rule ở cấp target; việc gộp ở cấp mục tiêu để lại cho giai đoạn liên kết danh mục/thị trường.
+- Không viết lại gateway kênh thông báo; `NotificationService.send()` tiếp tục giữ tương thích trả về boolean, kết quả có cấu trúc được cung cấp qua interface tương thích mới.
+- Không tự động di chuyển, xoá hay sửa legacy `AGENT_EVENT_ALERT_RULES_JSON`.
 
-## P5 技术指标规则
+## P5 Rule chỉ báo kỹ thuật
 
-P5 在现有 Alert API、Web 告警中心和 `src/services/alert_worker.py` 评估链路中新增日线技术指标规则。规则仍写入 `alert_rules`，触发、降级、失败、通知结果和持久化冷却继续复用 P2-P4 的 `alert_triggers`、`alert_notifications` 与 `alert_cooldowns` 语义。
+P5 bổ sung rule chỉ báo kỹ thuật trên dữ liệu ngày vào chuỗi đánh giá hiện có gồm Alert API, Web Trung tâm cảnh báo và `src/services/alert_worker.py`. Rule vẫn được ghi vào `alert_rules`; kích hoạt, hạ cấp, thất bại, kết quả thông báo và cooldown lưu bền vững tiếp tục tái sử dụng ngữ nghĩa `alert_triggers`, `alert_notifications` và `alert_cooldowns` của P2-P4.
 
-P5 支持的 `alert_type` 与 `parameters`：
+Các `alert_type` và `parameters` được P5 hỗ trợ:
 
-| alert_type | parameters | 触发语义 |
+| alert_type | parameters | Ngữ nghĩa kích hoạt |
 | --- | --- | --- |
-| `ma_price_cross` | `direction=above|below`，`window` 默认 `20`，整数 `[2,250]` | close 相对 MA(window) 边缘上穿/下穿 |
-| `rsi_threshold` | `direction=above|below`，`period` 默认 `12`，整数 `[2,250]`，`threshold` 必填且 `0..100` | RSI 相对阈值边缘上穿/下穿 |
-| `macd_cross` | `direction=bullish_cross|bearish_cross`，`fast_period=12`，`slow_period=26`，`signal_period=9`，均为 `[2,250]` 且 `fast_period < slow_period` | DIF/DEA 边缘金叉/死叉 |
-| `kdj_cross` | `direction=bullish_cross|bearish_cross`，`period=9`，`k_period=3`，`d_period=3`，均为 `[2,250]` | K/D 边缘金叉/死叉 |
-| `cci_threshold` | `direction=above|below`，`period` 默认 `14`，整数 `[2,250]`，`threshold` 必填且为有限数值 | CCI 相对阈值边缘上穿/下穿 |
+| `ma_price_cross` | `direction=above|below`, `window` mặc định `20`, số nguyên `[2,250]` | close cắt lên/cắt xuống MA(window) tại cạnh chuyển trạng thái |
+| `rsi_threshold` | `direction=above|below`, `period` mặc định `12`, số nguyên `[2,250]`, `threshold` bắt buộc và trong `0..100` | RSI cắt lên/cắt xuống ngưỡng tại cạnh chuyển trạng thái |
+| `macd_cross` | `direction=bullish_cross|bearish_cross`, `fast_period=12`, `slow_period=26`, `signal_period=9`, đều trong `[2,250]` và `fast_period < slow_period` | DIF/DEA giao cắt vàng/giao cắt tử thần tại cạnh chuyển trạng thái |
+| `kdj_cross` | `direction=bullish_cross|bearish_cross`, `period=9`, `k_period=3`, `d_period=3`, đều trong `[2,250]` | K/D giao cắt vàng/giao cắt tử thần tại cạnh chuyển trạng thái |
+| `cci_threshold` | `direction=above|below`, `period` mặc định `14`, số nguyên `[2,250]`, `threshold` bắt buộc và là số hữu hạn | CCI cắt lên/cắt xuống ngưỡng tại cạnh chuyển trạng thái |
 
-评估规则：
+Quy tắc đánh giá:
 
-- 首版统一使用日线 close，不做分钟线。
-- 边缘触发只比较最近两根已收盘日线；非边缘但当前 level 已满足阈值时仍返回 `not_triggered`，避免规则创建首日把历史状态误报为新触发。
-- 边缘触发包含前一根刚好等于阈值或零轴的情况：`above` / `bullish_cross` 使用 `prev <= threshold < current`，`below` / `bearish_cross` 使用 `prev >= threshold > current`。
-- partial bar 只使用服务器本地时区启发式：当前本地时间早于 16:00 时，最后一行日期等于本地今天或日期不可判定都会保守丢弃；不区分 A 股、港股、美股市场时区或交易日历。Issue #1386 P0 的市场阶段基线暂不接入技术指标规则，告警 partial bar 精确判定留到后续阶段。
-- `src/services/alert_indicators.py` 自行归一化 OHLCV 并计算 MA、RSI、MACD、KDJ、CCI，不依赖 fetcher 预计算的 MA5/MA10/MA20。
-- RSI 使用 Wilder's EMA / SMMA：`avg_gain = gain.ewm(alpha=1/period, adjust=False).mean()`，`avg_loss` 同理，不使用 rolling SMA。
-- MACD 使用 `EMA(fast_period) - EMA(slow_period)` 得到 DIF，DEA 为 DIF 的 `EMA(signal_period)`；金叉/死叉比较 DIF-DEA 相对 0 的边缘穿越。
-- KDJ 使用最近 `period` 日最高/最低价计算 RSV，并用 `alpha=1/k_period`、`alpha=1/d_period` 的 EMA 得到 K/D；金叉/死叉比较 K-D 相对 0 的边缘穿越。
-- CCI 使用典型价格 `(high + low + close) / 3`，按 `period` 日均值和平均绝对偏差计算 `(TP - MA(TP)) / (0.015 * mean_deviation)`。
-- `compute_required_bars(alert_type, params)` 定义最少有效 closed bars：MA=`window+1`，RSI=`period+1`，MACD=`slow_period+signal_period+1`，KDJ=`period+k_period+d_period+1`，CCI=`period+1`。
-- 拉取天数使用 `requested_days = min(max(required_bars * 3, required_bars + 30), 365)`；API 会拒绝 `required_bars > 365` 的组合周期，避免创建永久样本不足的规则；同一 worker 轮次按 `(stock_code, requested_days)` 缓存日线数据，轮次结束释放。
-- 缺数据、缺列或有效样本少于 `required_bars` 写入 `degraded`；数据源异常沿用 `volume_spike` 语义返回 `evaluation_error` / `failed`，不发送通知。
+- Phiên bản đầu thống nhất dùng close của nến ngày, không dùng dữ liệu phút.
+- Kích hoạt theo cạnh chỉ so sánh hai nến ngày đã đóng gần nhất; nếu không phải cạnh chuyển nhưng level hiện tại đã thoả ngưỡng thì vẫn trả `not_triggered`, tránh việc ngày đầu tạo rule báo nhầm trạng thái lịch sử thành lần kích hoạt mới.
+- Kích hoạt theo cạnh bao gồm trường hợp nến trước vừa đúng bằng ngưỡng hoặc trục 0: `above` / `bullish_cross` dùng `prev <= threshold < current`, `below` / `bearish_cross` dùng `prev >= threshold > current`.
+- Partial bar chỉ dùng heuristic theo múi giờ local của server: khi giờ local hiện tại trước 16:00, dòng cuối cùng có ngày bằng hôm nay theo giờ local hoặc không xác định được ngày đều bị loại bỏ một cách thận trọng; không phân biệt múi giờ thị trường hay lịch giao dịch của cổ phiếu A (Trung Quốc), cổ phiếu Hồng Kông, cổ phiếu Mỹ. Baseline giai đoạn thị trường của Issue #1386 P0 tạm thời chưa áp dụng cho rule chỉ báo kỹ thuật; việc xác định chính xác partial bar cho cảnh báo để lại cho giai đoạn sau.
+- `src/services/alert_indicators.py` tự chuẩn hoá OHLCV và tính MA, RSI, MACD, KDJ, CCI, không phụ thuộc MA5/MA10/MA20 do fetcher tính sẵn.
+- RSI dùng Wilder's EMA / SMMA: `avg_gain = gain.ewm(alpha=1/period, adjust=False).mean()`, `avg_loss` tương tự, không dùng rolling SMA.
+- MACD dùng `EMA(fast_period) - EMA(slow_period)` để ra DIF, DEA là `EMA(signal_period)` của DIF; giao cắt vàng/tử thần so sánh việc DIF-DEA cắt qua 0 tại cạnh chuyển trạng thái.
+- KDJ dùng giá cao nhất/thấp nhất của `period` ngày gần nhất để tính RSV, và dùng EMA với `alpha=1/k_period`, `alpha=1/d_period` để ra K/D; giao cắt vàng/tử thần so sánh việc K-D cắt qua 0 tại cạnh chuyển trạng thái.
+- CCI dùng giá điển hình `(high + low + close) / 3`, tính theo trung bình `period` ngày và độ lệch tuyệt đối trung bình: `(TP - MA(TP)) / (0.015 * mean_deviation)`.
+- `compute_required_bars(alert_type, params)` định nghĩa số closed bars hợp lệ tối thiểu: MA=`window+1`, RSI=`period+1`, MACD=`slow_period+signal_period+1`, KDJ=`period+k_period+d_period+1`, CCI=`period+1`.
+- Số ngày cần lấy dùng `requested_days = min(max(required_bars * 3, required_bars + 30), 365)`; API từ chối tổ hợp chu kỳ có `required_bars > 365`, tránh tạo rule vĩnh viễn thiếu mẫu; trong cùng một lượt worker, dữ liệu ngày được cache theo `(stock_code, requested_days)` và giải phóng khi lượt kết thúc.
+- Thiếu dữ liệu, thiếu cột hoặc số mẫu hợp lệ ít hơn `required_bars` thì ghi `degraded`; lỗi nguồn dữ liệu theo cùng ngữ nghĩa với `volume_spike`, trả `evaluation_error` / `failed`, không gửi thông báo.
 
-兼容边界：
+Ranh giới tương thích:
 
-- `AGENT_EVENT_ALERT_RULES_JSON` 仍是 legacy JSON 路径，只支持 `price_cross`、`price_change_percent`、`volume_spike` 三类规则；P5 技术指标只通过 Alert API / Web 创建。
-- 不扩展 `src/agent/events.py` 的 legacy `AlertType` 或 `_RUNTIME_SUPPORTED_ALERT_TYPES`。
-- P5 创建/更新参数错误沿用现有 Alert API 错误契约：HTTP 400 + `validation_error`；unsupported 类型返回 HTTP 400 + `unsupported_alert_type`。
-- Web 告警中心只扩展现有创建表单、列表展示、类型筛选和 dry-run 测试，不新增规则编辑器；dry-run 测试不写触发历史，且 API 响应仍沿用 `triggered` / `not_triggered` / `evaluation_error` 三态，worker 写入的 `degraded` 状态通过触发历史查看。
-- 回滚 P5 PR 后，数据库中已创建的技术指标规则记录会保留；旧代码在 worker 加载阶段遇到 unsupported `alert_type` 会 skip，不影响 legacy 三类规则继续执行。如需清理，需要维护者确认后手动删除相关 `alert_rules` 记录。
+- `AGENT_EVENT_ALERT_RULES_JSON` vẫn là đường JSON legacy, chỉ hỗ trợ ba loại rule `price_cross`, `price_change_percent`, `volume_spike`; chỉ báo kỹ thuật P5 chỉ được tạo qua Alert API / Web.
+- Không mở rộng `AlertType` legacy hay `_RUNTIME_SUPPORTED_ALERT_TYPES` của `src/agent/events.py`.
+- Lỗi tham số khi tạo/cập nhật ở P5 theo hợp đồng lỗi Alert API hiện có: HTTP 400 + `validation_error`; loại unsupported trả HTTP 400 + `unsupported_alert_type`.
+- Web Trung tâm cảnh báo chỉ mở rộng form tạo hiện có, hiển thị danh sách, lọc theo loại và test dry-run, không thêm trình sửa rule; test dry-run không ghi lịch sử kích hoạt, và response API vẫn giữ ba trạng thái `triggered` / `not_triggered` / `evaluation_error`, trạng thái `degraded` do worker ghi được xem qua lịch sử kích hoạt.
+- Sau khi rollback PR P5, các bản ghi rule chỉ báo kỹ thuật đã tạo trong cơ sở dữ liệu vẫn được giữ lại; code cũ gặp `alert_type` unsupported ở giai đoạn worker nạp rule sẽ skip, không ảnh hưởng ba loại rule legacy tiếp tục chạy. Nếu cần dọn dẹp, maintainer cần xác nhận rồi xoá thủ công các bản ghi `alert_rules` liên quan.
 
-P5 不做：
+P5 không làm:
 
-- 不支持 MACD 柱体放大/收缩。
-- 不支持 KDJ 超买/超卖区规则。
-- 不支持 MA 与 MA 双均线交叉。
-- 不支持分钟线、市场日历精确判定或多市场时区精确 partial bar。
-- 不支持 legacy `AGENT_EVENT_ALERT_RULES_JSON` 技术指标规则。
-- 不引入 DSL、规则引擎、新数据库表或分析报告 pipeline 内的技术指标规则引擎。
+- Không hỗ trợ histogram MACD mở rộng/thu hẹp.
+- Không hỗ trợ rule vùng quá mua/quá bán của KDJ.
+- Không hỗ trợ giao cắt hai đường MA với nhau.
+- Không hỗ trợ dữ liệu phút, xác định chính xác theo lịch thị trường hay partial bar chính xác theo múi giờ đa thị trường.
+- Không hỗ trợ rule chỉ báo kỹ thuật trong legacy `AGENT_EVENT_ALERT_RULES_JSON`.
+- Không đưa vào DSL, rule engine, bảng cơ sở dữ liệu mới hay rule engine chỉ báo kỹ thuật nằm trong pipeline báo cáo phân tích.
 
-## P6 持仓与自选股联动
+## P6 Liên kết danh mục và cổ phiếu theo dõi
 
-P6 在现有 Alert API、Web 告警中心和 `src/services/alert_worker.py` 评估链路中新增 `watchlist`、`portfolio_holdings`、`portfolio_account` 三类目标范围。规则仍写入 `alert_rules`，触发、降级、失败、通知结果和持久化冷却继续复用 P2-P4 的 `alert_triggers`、`alert_notifications` 与 `alert_cooldowns` 语义，不新增表或迁移。
+P6 bổ sung ba phạm vi mục tiêu `watchlist`, `portfolio_holdings`, `portfolio_account` vào chuỗi đánh giá hiện có gồm Alert API, Web Trung tâm cảnh báo và `src/services/alert_worker.py`. Rule vẫn được ghi vào `alert_rules`; kích hoạt, hạ cấp, thất bại, kết quả thông báo và cooldown lưu bền vững tiếp tục tái sử dụng ngữ nghĩa `alert_triggers`, `alert_notifications` và `alert_cooldowns` của P2-P4, không thêm bảng hay migration.
 
-### P6 scope/type 矩阵
+### Ma trận scope/type của P6
 
-| `target_scope` | `target` | 允许的 `alert_type` | 评估方式 |
+| `target_scope` | `target` | `alert_type` được phép | Cách đánh giá |
 | --- | --- | --- | --- |
-| `single_symbol` | 股票代码 | P1 三类价格/成交量规则 + P5 技术指标 | 单规则单标的 |
-| `watchlist` | `default` | P1 三类价格/成交量规则 + P5 技术指标 | 每轮刷新并读取当前 `STOCK_LIST`，按股票代码展开 |
-| `portfolio_holdings` | `all` 或 active account ID | P1 三类价格/成交量规则 + P5 技术指标 | 从持仓 snapshot 的非零持仓展开 symbol，按 symbol 去重 |
-| `portfolio_account` | `all` 或 active account ID | `portfolio_stop_loss`、`portfolio_concentration`、`portfolio_drawdown`、`portfolio_price_stale` | 账户级风险评估，不展开为单标的 |
+| `single_symbol` | Mã cổ phiếu | Ba loại rule giá/khối lượng của P1 + chỉ báo kỹ thuật P5 | Một rule một mã |
+| `watchlist` | `default` | Ba loại rule giá/khối lượng của P1 + chỉ báo kỹ thuật P5 | Mỗi lượt làm mới và đọc `STOCK_LIST` hiện tại, mở rộng theo mã cổ phiếu |
+| `portfolio_holdings` | `all` hoặc active account ID | Ba loại rule giá/khối lượng của P1 + chỉ báo kỹ thuật P5 | Mở rộng symbol từ các vị thế khác 0 trong snapshot danh mục, khử trùng theo symbol |
+| `portfolio_account` | `all` hoặc active account ID | `portfolio_stop_loss`, `portfolio_concentration`, `portfolio_drawdown`, `portfolio_price_stale` | Đánh giá rủi ro cấp tài khoản, không mở rộng thành từng mã |
 
-创建/更新规则时，`watchlist` / `portfolio_holdings` 不把父级 `target` 当股票代码校验；`portfolio_account` 禁止 price/volume/技术指标类型；`portfolio_holdings` 和 `portfolio_account` 在 `target=<id>` 时会校验账户存在且 active，不存在返回 HTTP 400 + `validation_error`。legacy `AGENT_EVENT_ALERT_RULES_JSON` 不支持 watchlist、portfolio 或技术指标扩展，继续仅支持 `single_symbol` 的 `price_cross`、`price_change_percent`、`volume_spike`。
+Khi tạo/cập nhật rule, `watchlist` / `portfolio_holdings` không kiểm tra `target` cấp cha như mã cổ phiếu; `portfolio_account` cấm các loại price/volume/chỉ báo kỹ thuật; `portfolio_holdings` và `portfolio_account` khi `target=<id>` sẽ kiểm tra tài khoản tồn tại và đang active, không tồn tại thì trả HTTP 400 + `validation_error`. Legacy `AGENT_EVENT_ALERT_RULES_JSON` không hỗ trợ mở rộng watchlist, portfolio hay chỉ báo kỹ thuật, tiếp tục chỉ hỗ trợ `price_cross`, `price_change_percent`, `volume_spike` của `single_symbol`.
 
 ### Target Identity Contract
 
-P6 将可展示目标与可持久化目标分离：
+P6 tách mục tiêu dùng để hiển thị khỏi mục tiêu dùng để lưu bền vững:
 
-| 场景 | `effective_target` | `display_target` |
+| Tình huống | `effective_target` | `display_target` |
 | --- | --- | --- |
 | `single_symbol` | `<symbol>` | `<symbol>` |
-| `watchlist` 展开子目标 | `<symbol>` | `自选股 - <symbol>` |
-| `portfolio_holdings` 展开子目标 | `<symbol>` | `持仓 - <symbol>` |
-| `portfolio_account target=all` | `account:all` | `全部账户` |
-| `portfolio_account target=<id>` | `account:<id>` | `账户 <id>` |
+| Mục tiêu con mở rộng từ `watchlist` | `<symbol>` | `Danh mục theo dõi - <symbol>` |
+| Mục tiêu con mở rộng từ `portfolio_holdings` | `<symbol>` | `Đang nắm giữ - <symbol>` |
+| `portfolio_account target=all` | `account:all` | `Tất cả tài khoản` |
+| `portfolio_account target=<id>` | `account:<id>` | `Tài khoản <id>` |
 
-- `alert_triggers.target`、`alert_cooldowns.target`、P4 `rule_id + target + data_source + data_timestamp` 去重全部使用 `effective_target`。
-- `RuntimeAlertRule.key` 对展开后的子目标使用 `{parent_key}|{effective_target}`，避免 DB cooldown 读取失败时的进程内 fallback 把同一父规则下的不同子目标互相 suppress。
-- `display_target` 不写入 `alert_triggers.target`，仅用于通知标题、dry-run `target_results` 和 Web 展示。
-- P6 不做跨规则同标的通知合并；同一股票若同时命中 watchlist 子规则和独立 `single_symbol` 规则，会按每条规则独立记录和通知。
+- `alert_triggers.target`, `alert_cooldowns.target` và việc khử trùng `rule_id + target + data_source + data_timestamp` của P4 đều dùng `effective_target`.
+- `RuntimeAlertRule.key` dùng `{parent_key}|{effective_target}` cho mục tiêu con sau khi mở rộng, tránh việc fallback trong process khi đọc cooldown DB thất bại khiến các mục tiêu con khác nhau dưới cùng một rule cha chặn lẫn nhau.
+- `display_target` không được ghi vào `alert_triggers.target`, chỉ dùng cho tiêu đề thông báo, `target_results` của dry-run và hiển thị trên Web.
+- P6 không gộp thông báo cùng mã giữa các rule; nếu cùng một cổ phiếu đồng thời trúng rule con của watchlist và một rule `single_symbol` độc lập, mỗi rule sẽ được ghi nhận và thông báo riêng.
 
-### Dry-run 聚合
+### Tổng hợp dry-run
 
-- `POST /api/v1/alerts/rules/{rule_id}/test` 对批量规则返回聚合字段：`evaluated_count`、`triggered_count`、`degraded_count`、`skipped_count`、`target_results`。
-- 展开目标 soft cap 为 100；dry-run 中超过 soft cap 的目标记为 `degraded` 聚合结果并写日志。worker 运行时只评估前 100 个展开目标并写 warning，不为 overflow 本身写 `alert_triggers` 历史。
-- dry-run 使用受限并发评估，单目标超时 10 秒，总评估超时 30 秒；未完成目标记为 `skipped`。
-- 任一目标 triggered 时顶层 `status=triggered`；无触发但存在成功评估、skipped 或 degraded 时顶层 `status=not_triggered`；无法展开或全部失败时才返回 `evaluation_error`。
-- 空 watchlist / 空 holdings：dry-run 返回 `not_triggered` 并在 `target_results` 中给出 `record_status=skipped`；worker 会写 `skipped` 历史。
-- `degraded_count` 统计全部展开评估结果中 `record_status=degraded` 的条目；`target_results` 仅展示前 20 条，排序为 triggered 优先，其次 degraded/failed，再按 target 排序。
+- `POST /api/v1/alerts/rules/{rule_id}/test` trả các trường tổng hợp cho rule hàng loạt: `evaluated_count`, `triggered_count`, `degraded_count`, `skipped_count`, `target_results`.
+- Soft cap cho số mục tiêu mở rộng là 100; trong dry-run, các mục tiêu vượt soft cap được ghi thành kết quả tổng hợp `degraded` và ghi log. Lúc chạy, worker chỉ đánh giá 100 mục tiêu mở rộng đầu tiên và ghi warning, không ghi lịch sử `alert_triggers` cho bản thân phần overflow.
+- Dry-run đánh giá với mức song song giới hạn, timeout mỗi mục tiêu 10 giây, tổng timeout đánh giá 30 giây; các mục tiêu chưa xong được ghi `skipped`.
+- Bất kỳ mục tiêu nào triggered thì `status=triggered` ở cấp cao nhất; không có kích hoạt nhưng có đánh giá thành công, skipped hoặc degraded thì `status=not_triggered` ở cấp cao nhất; chỉ khi không mở rộng được hoặc tất cả đều thất bại mới trả `evaluation_error`.
+- Watchlist rỗng / holdings rỗng: dry-run trả `not_triggered` và đưa ra `record_status=skipped` trong `target_results`; worker sẽ ghi lịch sử `skipped`.
+- `degraded_count` đếm các mục có `record_status=degraded` trong toàn bộ kết quả đánh giá mở rộng; `target_results` chỉ hiển thị 20 mục đầu, sắp xếp ưu tiên triggered, sau đó degraded/failed, rồi theo target.
 
-### 持仓风险规则
+### Rule rủi ro danh mục
 
-| `alert_type` | 参数 | 观察值 | 触发语义 |
+| `alert_type` | Tham số | Giá trị quan sát | Ngữ nghĩa kích hoạt |
 | --- | --- | --- | --- |
-| `portfolio_stop_loss` | `mode=near|breach`，默认 `near` | 受影响标的最大 `loss_pct` | `near` 使用 `stop_loss.near_alert`，`breach` 只统计 `is_triggered=true` 的 items；每账户每轮最多一条 trigger；`price_available=false` 的持仓不参与计算（不再按 100% 亏损误报） |
+| `portfolio_stop_loss` | `mode=near|breach`, mặc định `near` | `loss_pct` lớn nhất của các mã bị ảnh hưởng | `near` dùng `stop_loss.near_alert`, `breach` chỉ tính các item có `is_triggered=true`; mỗi tài khoản mỗi lượt tối đa một trigger; vị thế có `price_available=false` không tham gia tính toán (không còn báo nhầm là lỗ 100%) |
 | `portfolio_concentration` | - | `concentration.top_weight_pct` | `top_weight_pct >= portfolio_risk_concentration_alert_pct` |
-| `portfolio_drawdown` | - | `drawdown.max_drawdown_pct` | 复用 `PortfolioRiskService` 的 `drawdown.alert`；`current_drawdown_pct` 写 diagnostics；周末与存在缺价快照的日期不计入序列（`excluded_points`）；基于剔除入金/出金的时间加权净值指数计算（`method=time_weighted`） |
-| `portfolio_price_stale` | - | stale/missing 价格持仓数量 | 任一 position `price_stale=true` 或 `price_available=false`；`price_stale` 以最近一个已完成的越南交易日为基准（周末使用周五收盘不算过期，交易时段内使用上一交易日收盘不算过期；节假日尚未建模） |
+| `portfolio_drawdown` | - | `drawdown.max_drawdown_pct` | Tái sử dụng `drawdown.alert` của `PortfolioRiskService`; `current_drawdown_pct` được ghi vào diagnostics; cuối tuần và các ngày có snapshot thiếu giá không được tính vào chuỗi (`excluded_points`); tính dựa trên chỉ số NAV gia quyền theo thời gian đã loại trừ nạp/rút tiền (`method=time_weighted`) |
+| `portfolio_price_stale` | - | Số vị thế có giá stale/missing | Bất kỳ position nào có `price_stale=true` hoặc `price_available=false`; `price_stale` lấy ngày giao dịch Việt Nam đã hoàn tất gần nhất làm mốc (cuối tuần dùng giá đóng cửa thứ Sáu không bị coi là quá hạn, trong phiên giao dịch dùng giá đóng cửa phiên trước không bị coi là quá hạn; ngày lễ chưa được mô hình hoá) |
 
-portfolio diagnostics 必含 `account_id`（或 `all`）、`currency`、`as_of`、`price_stale`、`fx_stale`、`data_available`、`top_affected_symbols`。`portfolio_stop_loss`、`portfolio_concentration`、`portfolio_drawdown` 复用 `PortfolioRiskService.get_risk_report()`；`portfolio_price_stale` 复用 `PortfolioService.get_portfolio_snapshot()` 的 position price metadata。
+Portfolio diagnostics bắt buộc có `account_id` (hoặc `all`), `currency`, `as_of`, `price_stale`, `fx_stale`, `data_available`, `top_affected_symbols`. `portfolio_stop_loss`, `portfolio_concentration`, `portfolio_drawdown` tái sử dụng `PortfolioRiskService.get_risk_report()`; `portfolio_price_stale` tái sử dụng position price metadata của `PortfolioService.get_portfolio_snapshot()`.
 
-### Web 与 cooldown 摘要
+### Web và tóm tắt cooldown
 
-- Web 创建表单新增目标范围选择；`watchlist` / `portfolio_holdings` 只显示 price/volume/P5 技术指标类型，`portfolio_account` 只显示四类 portfolio 风险类型。
-- `portfolio_holdings` / `portfolio_account` 加载账户列表失败时，表单保留 `all` 选项并展示错误。
-- 规则列表上的 `cooldown_active` 对 `single_symbol` 和 `portfolio_account` 准确；`watchlist` / `portfolio_holdings` 是父规则摘要，不代表每个子目标的冷却状态，子目标冷却以触发历史和 `effective_target` 为准。
-- dry-run UI 展示聚合计数和最多 20 条 `target_results` 明细。
+- Form tạo trên Web thêm lựa chọn phạm vi mục tiêu; `watchlist` / `portfolio_holdings` chỉ hiển thị các loại price/volume/chỉ báo kỹ thuật P5, `portfolio_account` chỉ hiển thị bốn loại rủi ro portfolio.
+- Khi `portfolio_holdings` / `portfolio_account` tải danh sách tài khoản thất bại, form giữ lựa chọn `all` và hiển thị lỗi.
+- `cooldown_active` trên danh sách rule là chính xác với `single_symbol` và `portfolio_account`; với `watchlist` / `portfolio_holdings` đó là tóm tắt của rule cha, không đại diện cho trạng thái cooldown của từng mục tiêu con; cooldown của mục tiêu con lấy theo lịch sử kích hoạt và `effective_target`.
+- UI dry-run hiển thị các số đếm tổng hợp và chi tiết tối đa 20 mục `target_results`.
 
-P6 不做：
+P6 không làm:
 
-- 不做 P7 Market Light。
-- 不做财报日前、分红除权日前提醒；这类规则需要稳定日期契约后另起 follow-up。
-- 不做 sector 级集中度告警；P6 集中度使用 symbol 维度 `top_weight_pct`。
-- 不做跨规则同标的通知合并、分钟线、多市场时区精确判定或 legacy JSON 扩展。
+- Không làm Market Light của P7.
+- Không làm nhắc trước ngày công bố báo cáo tài chính, trước ngày chia cổ tức/giao dịch không hưởng quyền; loại rule này cần hợp đồng ngày ổn định rồi mới mở follow-up riêng.
+- Không làm cảnh báo mức tập trung cấp ngành (sector); mức tập trung ở P6 dùng `top_weight_pct` theo chiều symbol.
+- Không làm gộp thông báo cùng mã giữa các rule, dữ liệu phút, xác định chính xác múi giờ đa thị trường hay mở rộng JSON legacy.
 
-## 阶段感知与公开摘要联动（Refs #1386 P6）
+## Liên kết nhận biết giai đoạn và tóm tắt công khai (Refs #1386 P6)
 
-本节描述 #1386 P6 的告警可见性联动，区别于上面的“P6 持仓与自选股联动”。本联动不新增告警表、不做 migration、不自动触发轻量 LLM 分析，只把触发当时可公开的 phase/pack 摘要写入既有触发历史。
+Mục này mô tả liên kết khả năng hiển thị cảnh báo của #1386 P6, khác với "P6 Liên kết danh mục và cổ phiếu theo dõi" ở trên. Liên kết này không thêm bảng cảnh báo, không làm migration, không tự động kích hoạt phân tích LLM nhẹ, chỉ ghi tóm tắt phase/pack có thể công khai tại thời điểm kích hoạt vào lịch sử kích hoạt sẵn có.
 
-- `AlertTriggerItem` 保留 `diagnostics` 字符串，并新增派生字段 `market_phase_summary`、`analysis_context_pack_overview`、`analysis_visibility_source`。
-- 真实 `status=triggered` 的 worker 记录会在 JSON diagnostics 中合并 sibling key `analysis_visibility`，包含 `market_phase_summary`、`analysis_context_pack_overview`、`source`。旧纯文本 diagnostics 保留原文，API 派生字段返回 `null`，source 返回 `legacy_text`。
-- `analysis_visibility_source` 取值为 `alert_trigger_market_context`、`analysis_history_snapshot`、`evaluator_snapshot`、`legacy_text` 或 `null`。
-- symbol 目标使用 `get_market_for_stock(normalize_stock_code(effective_target))` 构造触发时 phase；`target_scope=market` 直接用 `normalize_market_region(target)`，不会把 `vn|cn|hk|us|jp|kr` 当作股票代码推断；账户级无法唯一定位市场时允许 summary 落为 `unknown`。Thị trường VN không có trong exchange-calendars; pha phiên được suy ra từ giờ cố định (ATO 9:00, nghỉ trưa 11:30–13:00, ATC 14:30–14:45, chỉ loại thứ 7/CN, chưa xét ngày lễ), nên tin cảnh báo mã VN hiển thị `intraday` / `lunch_break` / `closing_auction`... thay vì `unknown`.
-- `analysis_context_pack_overview` 只来自 evaluator 已带 overview 或最近 30 天内的历史 snapshot。最近历史查询复用历史服务的代码变体候选，并以 best-effort + 批内短缓存方式执行；缺失或解析失败返回 `null`，不伪造 pack。
-- 告警通知只输出公开摘要：阶段标签、trigger source、partial-bar warning、数据质量等级和前两条 limitations。通知不得输出 raw context pack、Prompt、新闻正文、完整 diagnostics JSON、webhook URL、token 或持仓敏感细节。
-- Web 告警历史展示 phase badge、数据质量等级和 limitations 空态；旧触发记录缺少公开摘要时不影响列表读取。
-- #1390 P6 进一步复用 `DecisionSignal`：股票级真实触发会优先关联同标的 latest active 信号，并把低敏 `decision_signal_summary` 写入 diagnostics；无 active 信号时只创建最小 `source_type=alert/action=alert` 信号。`trace_id=alert-rule-<hash>` 只用于同源重试的 best-effort 幂等去重，不覆盖 active 信号；新建告警信号不写 `market_phase`，避免同一规则跨阶段重复创建。`market`、`portfolio_account`、overflow 或无法解析为具体股票的触发不会创建个股信号。
+- `AlertTriggerItem` giữ chuỗi `diagnostics`, và thêm các trường dẫn xuất `market_phase_summary`, `analysis_context_pack_overview`, `analysis_visibility_source`.
+- Bản ghi worker có `status=triggered` thật sẽ gộp sibling key `analysis_visibility` vào JSON diagnostics, gồm `market_phase_summary`, `analysis_context_pack_overview`, `source`. Diagnostics dạng văn bản thuần cũ được giữ nguyên, các trường dẫn xuất của API trả `null`, source trả `legacy_text`.
+- `analysis_visibility_source` nhận giá trị `alert_trigger_market_context`, `analysis_history_snapshot`, `evaluator_snapshot`, `legacy_text` hoặc `null`.
+- Mục tiêu symbol dùng `get_market_for_stock(normalize_stock_code(effective_target))` để dựng phase tại thời điểm kích hoạt; `target_scope=market` dùng trực tiếp `normalize_market_region(target)`, không suy diễn `vn|cn|hk|us|jp|kr` thành mã cổ phiếu; với cấp tài khoản không định vị được duy nhất một thị trường thì cho phép summary là `unknown`. Thị trường VN không có trong exchange-calendars; pha phiên được suy ra từ giờ cố định (ATO 9:00, nghỉ trưa 11:30–13:00, ATC 14:30–14:45, chỉ loại thứ 7/CN, chưa xét ngày lễ), nên tin cảnh báo mã VN hiển thị `intraday` / `lunch_break` / `closing_auction`... thay vì `unknown`.
+- `analysis_context_pack_overview` chỉ lấy từ overview mà evaluator đã mang theo hoặc từ snapshot lịch sử trong vòng 30 ngày gần nhất. Truy vấn lịch sử gần nhất tái sử dụng các ứng viên biến thể mã của dịch vụ lịch sử, chạy theo kiểu best-effort + cache ngắn trong lô; thiếu hoặc phân tích lỗi thì trả `null`, không giả mạo pack.
+- Thông báo cảnh báo chỉ xuất tóm tắt công khai: nhãn giai đoạn, trigger source, partial-bar warning, mức chất lượng dữ liệu và hai limitations đầu tiên. Thông báo không được xuất raw context pack, Prompt, nội dung tin tức, JSON diagnostics đầy đủ, URL webhook, token hay chi tiết nhạy cảm về danh mục.
+- Lịch sử cảnh báo trên Web hiển thị phase badge, mức chất lượng dữ liệu và trạng thái rỗng của limitations; bản ghi kích hoạt cũ thiếu tóm tắt công khai không ảnh hưởng việc đọc danh sách.
+- #1390 P6 tái sử dụng thêm `DecisionSignal`: lần kích hoạt thật ở cấp cổ phiếu sẽ ưu tiên liên kết với tín hiệu latest active cùng mã, và ghi `decision_signal_summary` ít nhạy cảm vào diagnostics; khi không có tín hiệu active thì chỉ tạo tín hiệu tối thiểu `source_type=alert/action=alert`. `trace_id=alert-rule-<hash>` chỉ dùng để khử trùng idempotent best-effort khi thử lại cùng nguồn, không ghi đè tín hiệu active; tín hiệu cảnh báo mới tạo không ghi `market_phase`, tránh việc cùng một rule tạo lặp qua nhiều giai đoạn. Các lần kích hoạt `market`, `portfolio_account`, overflow hoặc không phân giải được thành cổ phiếu cụ thể sẽ không tạo tín hiệu cho từng mã.
 
-DecisionSignal 字段、脱敏、迁移与回滚边界见 [DecisionSignal 决策信号专题](decision-signals.md)。
+Ranh giới về trường, che dữ liệu nhạy cảm, migration và rollback của DecisionSignal xem [Chuyên đề tín hiệu quyết định DecisionSignal](decision-signals.md).
 
-#1386 P7 的用户边界：告警联动只解释触发时已经可公开的阶段和数据质量摘要，不会自动发起轻量 LLM 盘中分析，也不会新增告警表、规则类型、环境变量或 migration。需要阶段化分析时，仍应通过分析 API / Web 手动分析入口触发；告警通知只保留阶段标签、trigger source、partial-bar warning、数据质量等级和前两条 limitations。
+Ranh giới người dùng của #1386 P7: liên kết cảnh báo chỉ giải thích tóm tắt giai đoạn và chất lượng dữ liệu đã có thể công khai tại thời điểm kích hoạt, không tự động khởi chạy phân tích LLM nhẹ trong phiên, cũng không thêm bảng cảnh báo, loại rule, biến môi trường hay migration. Khi cần phân tích theo giai đoạn, vẫn phải kích hoạt qua API phân tích / điểm vào phân tích thủ công trên Web; thông báo cảnh báo chỉ giữ nhãn giai đoạn, trigger source, partial-bar warning, mức chất lượng dữ liệu và hai limitations đầu tiên.
 
-回滚本联动只需要 revert 对 worker/API/Web 的改动；已有 `diagnostics.analysis_visibility` 会作为普通 JSON diagnostics 保留，旧代码不会读取该 sibling key。
+Rollback liên kết này chỉ cần revert các thay đổi ở worker/API/Web; `diagnostics.analysis_visibility` đã có sẽ được giữ như JSON diagnostics thông thường, code cũ không đọc sibling key này.
 
-## P7 大盘红绿灯结构化告警
+## P7 Cảnh báo có cấu trúc đèn tín hiệu thị trường
 
-P7 在现有 Alert API、Web 告警中心和 `src/services/alert_worker.py` 中新增 `target_scope=market`，消费结构化 `MarketLightSnapshot`，不解析 Markdown，不扩展 legacy `AGENT_EVENT_ALERT_RULES_JSON`，不新增表。大盘复盘历史仍写一条 `analysis_history(code=MARKET, report_type=market_review)`；多市场复盘通过 `context_snapshot.market_light_snapshots` 按 region 保存本次实际复盘的快照 map。
+P7 bổ sung `target_scope=market` vào Alert API, Web Trung tâm cảnh báo và `src/services/alert_worker.py` hiện có, tiêu thụ `MarketLightSnapshot` có cấu trúc, không phân tích Markdown, không mở rộng legacy `AGENT_EVENT_ALERT_RULES_JSON`, không thêm bảng. Lịch sử tổng kết thị trường vẫn ghi một bản ghi `analysis_history(code=MARKET, report_type=market_review)`; tổng kết đa thị trường lưu map snapshot của lần tổng kết thực tế theo region qua `context_snapshot.market_light_snapshots`.
 
-### P7 scope/type 矩阵
+### Ma trận scope/type của P7
 
-| `target_scope` | `target` | 允许的 `alert_type` | 参数 | 触发语义 |
+| `target_scope` | `target` | `alert_type` được phép | Tham số | Ngữ nghĩa kích hoạt |
 | --- | --- | --- | --- | --- |
-| `market` | `vn` / `cn` / `hk` / `us` | `market_light_status` | `statuses=["red","yellow"]`，只允许 `red/yellow`，默认 `["red","yellow"]` | 当前 `MarketLightSnapshot.status` 命中列表时触发 |
-| `market` | `vn` / `cn` / `hk` / `us` | `market_light_score_drop` | `min_drop > 0` | `prev.score - current.score >= min_drop`，且 `prev.trade_date < current.trade_date` |
+| `market` | `vn` / `cn` / `hk` / `us` | `market_light_status` | `statuses=["red","yellow"]`, chỉ cho phép `red/yellow`, mặc định `["red","yellow"]` | Kích hoạt khi `MarketLightSnapshot.status` hiện tại nằm trong danh sách |
+| `market` | `vn` / `cn` / `hk` / `us` | `market_light_score_drop` | `min_drop > 0` | `prev.score - current.score >= min_drop`, và `prev.trade_date < current.trade_date` |
 
-scope/type 校验是双向约束：`target_scope=market` 只能使用两类 Market Light 规则；`market_light_*` 规则也只能使用 `target_scope=market`。`target` 会 `strip().lower()` 后严格限定为 `vn|cn|hk|us`，非法 target 返回 HTTP 400 + `validation_error`。
+Kiểm tra scope/type là ràng buộc hai chiều: `target_scope=market` chỉ được dùng hai loại rule Market Light; rule `market_light_*` cũng chỉ được dùng `target_scope=market`. `target` được `strip().lower()` rồi giới hạn nghiêm ngặt trong `vn|cn|hk|us`, target không hợp lệ trả HTTP 400 + `validation_error`.
 
 ### Thị trường Việt Nam và cơ chế bật theo `SUPPORTED_MARKETS`
 
@@ -374,34 +374,34 @@ scope/type 校验是双向约束：`target_scope=market` 只能使用两类 Mark
 - Rule chỉ báo kỹ thuật (MA/RSI/MACD/KDJ/CCI) xác định nến ngày hôm nay đã đóng hay chưa theo giờ địa phương của thị trường của mã (`get_market_for_stock` + `get_market_now`). VN dùng mốc 15:00, các thị trường khác giữ 16:00. Mã không xác định được thị trường thì giữ hành vi cũ (16:00 giờ server).
 - Rollback: revert thay đổi này. Rule `vn` đã tạo sẽ bị bỏ qua ("Skip invalid persisted alert rule") và có thể xoá qua API. Snapshot `vn` trong lịch sử điểm lại không ảnh hưởng code cũ.
 
-### `MarketLightSnapshot` 契约
+### Hợp đồng `MarketLightSnapshot`
 
-结构化快照字段为：`region`、`trade_date`、`status`、`score`、`label`、`temperature_label`、`reasons`、`guidance`、`dimensions`、`data_quality`。`trade_date` 首版固定取 `MarketOverview.date`；P7 不解析 provider quote as-of。
+Các trường của snapshot có cấu trúc gồm: `region`, `trade_date`, `status`, `score`, `label`, `temperature_label`, `reasons`, `guidance`, `dimensions`, `data_quality`. Ở phiên bản đầu, `trade_date` cố định lấy `MarketOverview.date`; P7 không phân tích provider quote as-of.
 
-`dimensions` 使用 canonical scorer 单一来源，`build_market_light_snapshot()`、大盘复盘注入块和告警 service 不重复实现 scoring。`_build_market_temperature()` 只是 thin wrapper；红绿灯 `status` 阈值保持 `60/40`，temperature label 阈值保持 `70/55/40`。
+`dimensions` dùng canonical scorer làm nguồn duy nhất; `build_market_light_snapshot()`, khối chèn vào tổng kết thị trường và service cảnh báo không triển khai lặp lại phần scoring. `_build_market_temperature()` chỉ là thin wrapper; ngưỡng `status` của đèn tín hiệu giữ `60/40`, ngưỡng temperature label giữ `70/55/40`.
 
-| dimension | `available=true` 条件 | fallback score |
+| dimension | Điều kiện `available=true` | fallback score |
 | --- | --- | --- |
 | `breadth` | `has_market_stats && (up_count + down_count) > 0` | `50` |
-| `index` | `indices` 非空且至少一个 `change_pct != None` | `50` |
+| `index` | `indices` không rỗng và có ít nhất một `change_pct != None` | `50` |
 | `limit` | `has_market_stats && (limit_up_count + limit_down_count) > 0` | `50` |
 
-`data_quality=unavailable` 表示 `index.available=false`，两类 market rule 都返回 `skipped` 且不触发通知；`partial` 表示至少一个维度 fallback，`ok` 表示三项均 available。`market_light_status` 在 `ok/partial` 下可触发；`partial` 触发时 diagnostics 必含 `missing_dimensions`。`market_light_score_drop` 直接比较 canonical aggregate score；任一侧 `partial` 仍允许比较，但 diagnostics 必含 `partial_comparison=true` 和 `missing_dimensions`。
+`data_quality=unavailable` nghĩa là `index.available=false`, cả hai loại market rule đều trả `skipped` và không kích hoạt thông báo; `partial` nghĩa là ít nhất một chiều dùng fallback, `ok` nghĩa là cả ba chiều đều available. `market_light_status` có thể kích hoạt khi `ok/partial`; khi kích hoạt ở `partial`, diagnostics bắt buộc có `missing_dimensions`. `market_light_score_drop` so sánh trực tiếp canonical aggregate score; một bên bất kỳ là `partial` vẫn cho phép so sánh, nhưng diagnostics bắt buộc có `partial_comparison=true` và `missing_dimensions`.
 
-### 基线、交易日与去重
+### Baseline, ngày giao dịch và khử trùng
 
-- 大盘复盘持久化必须使用与报告生成共用的同一份 `MarketOverview` 生成 `MarketLightSnapshot`，禁止 persist 阶段二次拉行情。
-- `load_previous_snapshot(region, before_trade_date)` 扫描 `analysis_history(code=MARKET, report_type=market_review)`，跳过缺少 `context_snapshot.market_light_snapshots[region]` 的 legacy 记录，先选出小于 `before_trade_date` 的最大 `snapshot.trade_date`，再在同一 `trade_date` 内按 `created_at DESC, id DESC` 取最新 valid 快照；更晚插入的旧交易日 backfill 不会覆盖正确基线。
-- 若目标 `trade_date` 只有损坏快照，`market_light_score_drop` 返回 `degraded`，不会自动退回更旧交易日做 best-effort 比较。
-- `market_light_score_drop` 首版只做跨交易日比较；无上一交易日基线或同日基线返回 `skipped`，查询/解析异常返回 `degraded`。
-- worker 对 `target_scope=market` 做 region 交易日 gate，并尊重 `TRADING_DAY_CHECK_ENABLED` / `config.trading_day_check_enabled`；检查关闭时允许评估，检查开启且 region 非交易日时返回 `skipped`，不拉取当前快照。
-- 触发历史写 `target=<region>`、`observed_value=<score>`、`data_source=market_light`、`data_timestamp=<trade_date 00:00:00>`，继续复用 P4 的 `rule_id + target + data_source + data_timestamp` 去重。
+- Việc lưu bền vững tổng kết thị trường bắt buộc dùng cùng một `MarketOverview` dùng chung với việc tạo báo cáo để sinh `MarketLightSnapshot`, cấm lấy lại dữ liệu giá lần hai ở giai đoạn persist.
+- `load_previous_snapshot(region, before_trade_date)` quét `analysis_history(code=MARKET, report_type=market_review)`, bỏ qua các bản ghi legacy thiếu `context_snapshot.market_light_snapshots[region]`, trước tiên chọn `snapshot.trade_date` lớn nhất nhỏ hơn `before_trade_date`, sau đó trong cùng `trade_date` lấy snapshot valid mới nhất theo `created_at DESC, id DESC`; backfill của ngày giao dịch cũ được chèn muộn hơn không ghi đè baseline đúng.
+- Nếu `trade_date` mục tiêu chỉ có snapshot hỏng, `market_light_score_drop` trả `degraded`, không tự động lùi về ngày giao dịch cũ hơn để so sánh best-effort.
+- Phiên bản đầu của `market_light_score_drop` chỉ so sánh giữa các ngày giao dịch khác nhau; không có baseline ngày giao dịch trước hoặc chỉ có baseline cùng ngày thì trả `skipped`, lỗi truy vấn/phân tích thì trả `degraded`.
+- Worker áp gate ngày giao dịch theo region cho `target_scope=market`, và tôn trọng `TRADING_DAY_CHECK_ENABLED` / `config.trading_day_check_enabled`; khi tắt kiểm tra thì cho phép đánh giá, khi bật kiểm tra mà region không phải ngày giao dịch thì trả `skipped`, không lấy snapshot hiện tại.
+- Lịch sử kích hoạt ghi `target=<region>`, `observed_value=<score>`, `data_source=market_light`, `data_timestamp=<trade_date 00:00:00>`, tiếp tục tái sử dụng khử trùng `rule_id + target + data_source + data_timestamp` của P4.
 
-### Web 与回滚边界
+### Web và ranh giới rollback
 
-- Web 告警中心新增 `market` scope、region 选择、两类 market rule 参数控件、类型筛选、region 展示和参数展示；API snake_case 映射使用 `statuses` 与 `min_drop`。
-- legacy `AGENT_EVENT_ALERT_RULES_JSON` 不支持 market 规则；P7 不更新 `.env.example`，因为没有新增配置项。
-- P7 不做指数跌幅、板块异动、涨跌停结构恶化、分钟线、多市场时区精确 quote as-of 解析，也不新增 DSL/规则引擎。
+- Web Trung tâm cảnh báo thêm scope `market`, lựa chọn region, control tham số cho hai loại market rule, lọc theo loại, hiển thị region và hiển thị tham số; ánh xạ snake_case của API dùng `statuses` và `min_drop`.
+- Legacy `AGENT_EVENT_ALERT_RULES_JSON` không hỗ trợ market rule; P7 không cập nhật `.env.example` vì không có mục cấu hình mới.
+- P7 không làm mức giảm chỉ số, biến động bất thường theo ngành, cấu trúc trần/sàn xấu đi, dữ liệu phút, phân tích chính xác quote as-of theo múi giờ đa thị trường, cũng không thêm DSL/rule engine.
 
 ## Cảnh báo realtime theo tick (feed MQTT TVSI)
 
@@ -479,71 +479,71 @@ Worker định kỳ cũng hỗ trợ `cross`. Giá lần trước được lưu 
 - Rule `price_limit_touch` đã tạo sẽ bị engine cũ bỏ qua sau khi revert ("Skip invalid persisted alert rule"), và có thể xoá qua API.
 - `trigger_mode=cross` trong tham số được code cũ bỏ qua; rule khi đó chạy theo `level`.
 
-## P8 用户配置与部署边界
+## P8 Cấu hình người dùng và ranh giới triển khai
 
-P8 不新增规则类型、API、表结构或 worker 行为；它把 P0-P7 已合并能力整理成面向用户和部署者的配置说明。告警 worker 在 schedule 模式注册；Web/API 进程（`--serve`）即使未开启 `SCHEDULE_ENABLED`，runtime scheduler 也会以“仅后台任务”模式运行 worker（不注册每日分析）。核心开关仍是 `AGENT_EVENT_MONITOR_ENABLED`，轮询间隔仍是 `AGENT_EVENT_MONITOR_INTERVAL_MINUTES`。通知渠道继续走 alert 路由，详见 [通知配置](notifications.md) 中的 `NOTIFICATION_ALERT_CHANNELS` 与 `route_type=alert`。
+P8 không thêm loại rule, API, cấu trúc bảng hay hành vi worker; nó tổng hợp các năng lực đã merge từ P0-P7 thành hướng dẫn cấu hình cho người dùng và người triển khai. Worker cảnh báo được đăng ký ở chế độ schedule; trong process Web/API (`--serve`), kể cả khi chưa bật `SCHEDULE_ENABLED`, runtime scheduler vẫn chạy worker ở chế độ "chỉ tác vụ nền" (không đăng ký phân tích hằng ngày). Công tắc cốt lõi vẫn là `AGENT_EVENT_MONITOR_ENABLED`, chu kỳ polling vẫn là `AGENT_EVENT_MONITOR_INTERVAL_MINUTES`. Kênh thông báo tiếp tục đi qua định tuyến alert, xem `NOTIFICATION_ALERT_CHANNELS` và `route_type=alert` trong [Cấu hình thông báo](notifications.md).
 
-### 本地配置
+### Cấu hình local
 
-本地运行 `python main.py --schedule`、`python main.py --serve --schedule`、`python main.py --serve`（无需开启 `SCHEDULE_ENABLED`）或等价内置调度模式时，设置 `AGENT_EVENT_MONITOR_ENABLED=true` 后会启动后台告警 worker（在 Web 设置中修改该开关后需重启服务才生效）；`AGENT_EVENT_MONITOR_INTERVAL_MINUTES` 控制轮询间隔。
+Khi chạy local `python main.py --schedule`, `python main.py --serve --schedule`, `python main.py --serve` (không cần bật `SCHEDULE_ENABLED`) hoặc chế độ điều phối tích hợp tương đương, sau khi đặt `AGENT_EVENT_MONITOR_ENABLED=true` sẽ khởi động worker cảnh báo nền (sửa công tắc này trong phần Cài đặt trên Web cần khởi động lại dịch vụ mới có hiệu lực); `AGENT_EVENT_MONITOR_INTERVAL_MINUTES` điều khiển chu kỳ polling.
 
-规则来源有两类：
+Có hai nguồn rule:
 
-- Alert API / Web 告警中心持久化规则：推荐入口，支持 `single_symbol`、`watchlist`、`portfolio_holdings`、`portfolio_account`、`market`，覆盖实时价、涨跌幅、成交量、日线技术指标、持仓风险与大盘红绿灯规则。
-- legacy `AGENT_EVENT_ALERT_RULES_JSON`：只兼容 `single_symbol` 的 `price_cross`、`price_change_percent`、`volume_spike` 三类基础规则；不支持 P5 技术指标、P6 watchlist/portfolio 或 P7 market light。系统不会自动迁移、删除或改写 legacy JSON。
+- Rule lưu bền vững qua Alert API / Web Trung tâm cảnh báo: điểm vào khuyến nghị, hỗ trợ `single_symbol`, `watchlist`, `portfolio_holdings`, `portfolio_account`, `market`, bao phủ các rule giá realtime, % tăng/giảm, khối lượng, chỉ báo kỹ thuật ngày, rủi ro danh mục và đèn tín hiệu thị trường.
+- Legacy `AGENT_EVENT_ALERT_RULES_JSON`: chỉ tương thích ba loại rule cơ bản `price_cross`, `price_change_percent`, `volume_spike` của `single_symbol`; không hỗ trợ chỉ báo kỹ thuật P5, watchlist/portfolio P6 hay market light P7. Hệ thống không tự động di chuyển, xoá hay sửa JSON legacy.
 
 ### Docker
 
-仓库 `docker/Dockerfile` 默认命令是 `python main.py --schedule`，因此容器内只要配置 `AGENT_EVENT_MONITOR_ENABLED=true` 就会在 schedule 模式中启用告警 worker。Web/API 持久化规则依赖应用数据库；Docker 部署时需要保留 `data/` 数据库卷，避免容器重建后丢失规则、触发历史、通知尝试和冷却状态。legacy JSON 仍通过环境变量注入，不是 Docker 专用配置体系。
+Lệnh mặc định của `docker/Dockerfile` trong repository là `python main.py --schedule`, vì vậy trong container chỉ cần cấu hình `AGENT_EVENT_MONITOR_ENABLED=true` là worker cảnh báo được bật ở chế độ schedule. Rule lưu bền vững qua Web/API phụ thuộc cơ sở dữ liệu của ứng dụng; khi triển khai Docker cần giữ volume cơ sở dữ liệu `data/`, tránh mất rule, lịch sử kích hoạt, lần thử gửi thông báo và trạng thái cooldown sau khi dựng lại container. JSON legacy vẫn được đưa vào qua biến môi trường, không phải hệ thống cấu hình riêng cho Docker.
 
 ### GitHub Actions
 
-仓库自带 `.github/workflows/00-daily-analysis.yml` 是一次性分析 workflow，实际调用 `python main.py`、`python main.py --market-review` 或 `python main.py --no-market-review`，不运行 `--schedule` 后台 alert worker，也没有映射 `AGENT_EVENT_*` 变量。仅在 repository Secrets / Variables 中新增 `AGENT_EVENT_MONITOR_ENABLED` 或 `AGENT_EVENT_ALERT_RULES_JSON` 不会让默认 Actions 开始持续轮询告警。
+`.github/workflows/00-daily-analysis.yml` có sẵn trong repository là workflow phân tích một lần, thực tế gọi `python main.py`, `python main.py --market-review` hoặc `python main.py --no-market-review`, không chạy alert worker nền `--schedule`, cũng không ánh xạ các biến `AGENT_EVENT_*`. Chỉ thêm `AGENT_EVENT_MONITOR_ENABLED` hoặc `AGENT_EVENT_ALERT_RULES_JSON` vào repository Secrets / Variables sẽ không khiến Actions mặc định bắt đầu polling cảnh báo liên tục.
 
-如需 GitHub Actions 里的告警轮询，需要后续单独 PR 明确 schedule 启动方式、env 映射、规则来源和持久化数据库策略；P8 不改变现有 workflow。
+Nếu cần polling cảnh báo trong GitHub Actions, cần một PR riêng sau này nêu rõ cách khởi động schedule, ánh xạ env, nguồn rule và chiến lược cơ sở dữ liệu lưu bền vững; P8 không thay đổi workflow hiện có.
 
-### Web 与 Desktop
+### Web và Desktop
 
-Web 告警中心 `/alerts` 是持久化规则的主要入口：可以创建、启停、删除规则，执行一次性 dry-run 测试，查看触发历史、通知尝试和只读冷却状态。批量规则的列表冷却状态是父规则摘要，子目标是否冷却以触发历史中的 `target` / `effective_target` 为准。
+Web Trung tâm cảnh báo `/alerts` là điểm vào chính của rule lưu bền vững: có thể tạo, bật/tắt, xoá rule, chạy test dry-run một lần, xem lịch sử kích hoạt, lần thử gửi thông báo và trạng thái cooldown chỉ đọc. Trạng thái cooldown trên danh sách của rule hàng loạt là tóm tắt của rule cha; mục tiêu con có đang cooldown hay không lấy theo `target` / `effective_target` trong lịch sử kích hoạt.
 
-Desktop 不新增原生告警管理界面；桌面用户复用内置或外部 WebUI 的 `/alerts` 页面。Desktop 回滚不需要清理额外状态。
+Desktop không thêm giao diện quản lý cảnh báo native; người dùng desktop dùng lại trang `/alerts` của WebUI tích hợp hoặc bên ngoài. Rollback Desktop không cần dọn trạng thái bổ sung.
 
-### 状态、通知与回滚
+### Trạng thái, thông báo và rollback
 
-worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_triggers` 作为评估历史；正常未触发不写历史。`skipped` 表示规则本轮没有可评估条件，例如 market 非交易日或缺少上一交易日基线；`degraded` 表示数据源、持仓快照、历史快照或解析过程出现异常，结果不可用于触发通知。
+Worker ghi `triggered`, `skipped`, `degraded`, `failed` vào `alert_triggers` làm lịch sử đánh giá; trường hợp bình thường không kích hoạt thì không ghi lịch sử. `skipped` nghĩa là ở lượt này rule không có điều kiện để đánh giá, ví dụ market không phải ngày giao dịch hoặc thiếu baseline ngày giao dịch trước; `degraded` nghĩa là nguồn dữ liệu, snapshot danh mục, snapshot lịch sử hoặc quá trình phân tích gặp bất thường, kết quả không thể dùng để kích hoạt thông báo.
 
-真实触发后会写入 `alert_notifications` 和 `alert_cooldowns`；DB 持久化规则按 `rule_id + target + data_source + data_timestamp` 对同一数据点做 best-effort 去重。legacy JSON 规则继续只使用进程内 fingerprint，不写持久化冷却。
+Sau khi kích hoạt thật sẽ ghi `alert_notifications` và `alert_cooldowns`; rule lưu bền vững trong DB được khử trùng best-effort theo cùng một điểm dữ liệu dựa trên `rule_id + target + data_source + data_timestamp`. Rule JSON legacy tiếp tục chỉ dùng fingerprint trong process, không ghi cooldown lưu bền vững.
 
-回滚 P8 只需 revert 文档、配置说明和 Web 文案改动；没有数据库迁移或用户数据清理。回滚早期 Phase 时，已创建的持久化规则不会自动删除，按下方 Phase 回滚说明处理。
+Rollback P8 chỉ cần revert các thay đổi về tài liệu, hướng dẫn cấu hình và văn bản trên Web; không có migration cơ sở dữ liệu hay dọn dữ liệu người dùng. Khi rollback các Phase trước đó, các rule lưu bền vững đã tạo sẽ không bị tự động xoá, xử lý theo hướng dẫn rollback từng Phase bên dưới.
 
-## Phase 边界
+## Ranh giới Phase
 
-- P0：本文档、契约、存储评估和兼容测试。
-- P1：Alert API MVP，首版只覆盖现有三类 runtime 规则。
-- P2：告警评估 worker 与 runtime 统一，让持久化 active rules 与 legacy JSON 共存。
-- P3：Web 告警中心 MVP。
-- P4：触发历史、通知结果与冷却状态。
-- P5：技术指标规则。
-- P6：持仓与自选股联动。
-- P7：大盘红绿灯与市场联动。
-- P8：文档、迁移与收口。
+- P0: tài liệu này, hợp đồng, đánh giá lưu trữ và test tương thích.
+- P1: Alert API MVP, phiên bản đầu chỉ bao phủ ba loại rule runtime hiện có.
+- P2: Thống nhất worker đánh giá cảnh báo với runtime, cho active rules lưu bền vững cùng tồn tại với JSON legacy.
+- P3: Web Trung tâm cảnh báo MVP.
+- P4: Lịch sử kích hoạt, kết quả thông báo và trạng thái cooldown.
+- P5: Rule chỉ báo kỹ thuật.
+- P6: Liên kết danh mục và cổ phiếu theo dõi.
+- P7: Đèn tín hiệu thị trường và liên kết thị trường.
+- P8: Tài liệu, di chuyển và khép lại.
 
-## P0 不做
+## P0 không làm
 
-- P0 阶段不新增 `api/v1/schemas/alerts.py` 或 Alert API。
-- P0 阶段不新增 Web 告警中心页面、路由或侧边栏入口。
-- P0 阶段不新增数据库表、repository 或 migration。
-- P0 阶段不实现触发历史、通知结果或冷却状态写入。
-- P0 阶段不自动迁移、删除或覆盖 `AGENT_EVENT_ALERT_RULES_JSON`。
-- P0 阶段不实现 MACD、KDJ、CCI、RSI、持仓风险或 Market Light 告警规则。
-- P0 阶段不重写 `NotificationService` 或通知路由框架。
+- Giai đoạn P0 không thêm `api/v1/schemas/alerts.py` hay Alert API.
+- Giai đoạn P0 không thêm trang, route hay mục sidebar Trung tâm cảnh báo trên Web.
+- Giai đoạn P0 không thêm bảng cơ sở dữ liệu, repository hay migration.
+- Giai đoạn P0 không triển khai ghi lịch sử kích hoạt, kết quả thông báo hay trạng thái cooldown.
+- Giai đoạn P0 không tự động di chuyển, xoá hay ghi đè `AGENT_EVENT_ALERT_RULES_JSON`.
+- Giai đoạn P0 không triển khai rule cảnh báo MACD, KDJ, CCI, RSI, rủi ro danh mục hay Market Light.
+- Giai đoạn P0 không viết lại `NotificationService` hay framework định tuyến thông báo.
 
-## 回滚
+## Rollback
 
-- P0 是文档和测试收口。若只回滚 P0，revert 对应 PR 即可；没有数据库、配置或用户数据迁移需要额外处理。
-- P1 新增 Alert API 代码和 `alert_rules` / `alert_triggers` / `alert_notifications` SQLite 表。最小回滚方式是 revert P1 PR；revert 会移除 API、service、repository、schema 和 ORM 定义，但已经由 `Base.metadata.create_all()` 创建的 SQLite 表与数据不会自动删除。如需清理，需要维护者在确认不再需要历史数据后手动删除相关表。
-- P3 是 Web 和文档改动。最小回滚方式是 revert P3 PR；不会删除已有规则、触发历史或 legacy JSON 配置。
-- P4 新增 `alert_cooldowns` SQLite 表并开始写入 `alert_notifications`。最小回滚方式是 revert P4 PR；已经创建的 `alert_cooldowns`、`alert_triggers`、`alert_notifications` 数据不会自动删除。如需清理，需要维护者确认后手动删除对应表或记录。
-- P5 新增 Alert API/Web 支持的技术指标规则。最小回滚方式是 revert P5 PR；已创建的 P5 `alert_rules` 记录不会自动删除，旧代码会在 worker 加载阶段 skip unsupported `alert_type`，不影响 legacy 三类规则执行。如需清理，需要维护者确认后手动删除相关规则记录。
-- P6 新增 Alert API/Web 支持的 watchlist、portfolio holdings 与 portfolio account 规则。最小回滚方式是 revert P6 PR；没有新表或迁移，已创建的 P6 `alert_rules` 会保留。回滚前建议 disable/delete 非 `single_symbol` 的 P6 规则；否则旧 worker 可能把 `watchlist` / `portfolio_holdings` 的父级 `target` 当作股票代码评估并产生 failed/skipped 噪声，portfolio 专用 `alert_type` 会在 worker 加载阶段被 skip。
-- P7 新增 Alert API/Web 支持的 `market` 规则和大盘复盘 `market_light_snapshots` 历史快照。最小回滚方式是 revert P7 PR；没有新表或迁移，已创建的 P7 `alert_rules` 会保留。回滚前建议 disable/delete `target_scope=market` 规则；旧 worker 会 skip unsupported `market_light_*` 类型或因 scope/type 不识别产生配置噪声。
+- P0 là phần khép lại tài liệu và test. Nếu chỉ rollback P0, revert PR tương ứng là đủ; không có migration cơ sở dữ liệu, cấu hình hay dữ liệu người dùng cần xử lý thêm.
+- P1 thêm code Alert API và các bảng SQLite `alert_rules` / `alert_triggers` / `alert_notifications`. Cách rollback tối thiểu là revert PR P1; revert sẽ gỡ API, service, repository, schema và định nghĩa ORM, nhưng các bảng SQLite cùng dữ liệu đã được tạo bởi `Base.metadata.create_all()` sẽ không tự động bị xoá. Nếu cần dọn dẹp, maintainer cần xoá thủ công các bảng liên quan sau khi xác nhận không còn cần dữ liệu lịch sử.
+- P3 là thay đổi Web và tài liệu. Cách rollback tối thiểu là revert PR P3; không xoá rule, lịch sử kích hoạt hay cấu hình JSON legacy đã có.
+- P4 thêm bảng SQLite `alert_cooldowns` và bắt đầu ghi `alert_notifications`. Cách rollback tối thiểu là revert PR P4; dữ liệu `alert_cooldowns`, `alert_triggers`, `alert_notifications` đã tạo sẽ không tự động bị xoá. Nếu cần dọn dẹp, maintainer cần xác nhận rồi xoá thủ công các bảng hoặc bản ghi tương ứng.
+- P5 thêm rule chỉ báo kỹ thuật được Alert API/Web hỗ trợ. Cách rollback tối thiểu là revert PR P5; các bản ghi `alert_rules` của P5 đã tạo sẽ không tự động bị xoá, code cũ sẽ skip `alert_type` unsupported ở giai đoạn worker nạp rule, không ảnh hưởng ba loại rule legacy. Nếu cần dọn dẹp, maintainer cần xác nhận rồi xoá thủ công các bản ghi rule liên quan.
+- P6 thêm rule watchlist, portfolio holdings và portfolio account được Alert API/Web hỗ trợ. Cách rollback tối thiểu là revert PR P6; không có bảng mới hay migration, các `alert_rules` của P6 đã tạo sẽ được giữ lại. Trước khi rollback nên disable/delete các rule P6 không phải `single_symbol`; nếu không, worker cũ có thể đánh giá `target` cấp cha của `watchlist` / `portfolio_holdings` như mã cổ phiếu và sinh nhiễu failed/skipped, các `alert_type` dành riêng cho portfolio sẽ bị skip ở giai đoạn worker nạp rule.
+- P7 thêm rule `market` được Alert API/Web hỗ trợ và snapshot lịch sử `market_light_snapshots` của tổng kết thị trường. Cách rollback tối thiểu là revert PR P7; không có bảng mới hay migration, các `alert_rules` của P7 đã tạo sẽ được giữ lại. Trước khi rollback nên disable/delete các rule `target_scope=market`; worker cũ sẽ skip loại `market_light_*` unsupported hoặc sinh nhiễu cấu hình do không nhận diện được scope/type.

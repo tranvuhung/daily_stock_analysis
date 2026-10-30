@@ -1,120 +1,120 @@
-# 贡献指南
+# Hướng dẫn đóng góp
 
-感谢你对本项目的关注！欢迎任何形式的贡献。
+Cảm ơn bạn đã quan tâm đến dự án! Chúng tôi hoan nghênh mọi hình thức đóng góp.
 
-## 🐛 报告 Bug
+## 🐛 Báo lỗi (Bug)
 
-1. 先搜索 [Issues](https://github.com/ZhuLinsen/daily_stock_analysis/issues) 确认问题未被报告
-2. 使用 Bug Report 模板创建新 Issue
-3. 提供详细的复现步骤和环境信息
+1. Tìm kiếm trong [Issues](https://github.com/ZhuLinsen/daily_stock_analysis/issues) trước để xác nhận vấn đề chưa được báo cáo
+2. Dùng mẫu Bug Report để tạo Issue mới
+3. Cung cấp chi tiết các bước tái hiện và thông tin môi trường
 
-## 💡 功能建议
+## 💡 Đề xuất tính năng
 
-1. 先搜索 Issues 确认建议未被提出
-2. 使用 Feature Request 模板创建新 Issue
-3. 详细描述你的使用场景和期望功能
+1. Tìm kiếm trong Issues trước để xác nhận đề xuất chưa được nêu ra
+2. Dùng mẫu Feature Request để tạo Issue mới
+3. Mô tả chi tiết tình huống sử dụng và tính năng mong muốn
 
-## 🔧 提交代码
+## 🔧 Gửi mã nguồn
 
-### 开发环境
+### Môi trường phát triển
 
 ```bash
-# 克隆仓库
+# Clone repository
 git clone https://github.com/ZhuLinsen/daily_stock_analysis.git
 cd daily_stock_analysis
 
-# 创建虚拟环境
+# Tạo môi trường ảo
 python -m venv venv
 source venv/bin/activate  # Linux/Mac
 # venv\Scripts\activate   # Windows
 
-# 安装依赖
+# Cài đặt phụ thuộc
 pip install -r requirements.txt
 
-# 配置环境变量
+# Cấu hình biến môi trường
 cp .env.example .env
 ```
 
-### 提交流程
+### Quy trình gửi đóng góp
 
-1. Fork 本仓库
-2. 创建特性分支：`git checkout -b feature/your-feature`
-3. 提交改动：`git commit -m 'feat: add some feature'`
-4. 推送分支：`git push origin feature/your-feature`
-5. 创建 Pull Request
+1. Fork repository này
+2. Tạo nhánh tính năng: `git checkout -b feature/your-feature`
+3. Commit thay đổi: `git commit -m 'feat: add some feature'`
+4. Push nhánh: `git push origin feature/your-feature`
+5. Tạo Pull Request
 
-### Commit 规范
+### Quy ước commit
 
-使用 [Conventional Commits](https://www.conventionalcommits.org/) 规范：
+Tuân theo quy ước [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```
-feat: 新功能
-fix: Bug 修复
-docs: 文档更新
-style: 代码格式（不影响功能）
-refactor: 重构
-perf: 性能优化
-test: 测试相关
-chore: 构建/工具相关
+feat: Tính năng mới
+fix: Sửa lỗi (Bug)
+docs: Cập nhật tài liệu
+style: Định dạng mã (không ảnh hưởng chức năng)
+refactor: Tái cấu trúc
+perf: Tối ưu hiệu năng
+test: Liên quan đến kiểm thử
+chore: Liên quan đến build/công cụ
 ```
 
-示例：
+Ví dụ:
 ```
-feat: 添加 Discord 斜杠命令支持
-fix: 修复 429 限流重试逻辑
-docs: 更新 README 部署说明
+feat: thêm hỗ trợ lệnh slash cho Discord
+fix: sửa logic thử lại khi bị giới hạn tốc độ 429
+docs: cập nhật hướng dẫn triển khai trong README
 ```
 
-### 代码规范
+### Quy ước mã nguồn
 
-- Python 代码遵循 PEP 8
-- 函数和类需要添加 docstring
-- 重要逻辑添加注释
-- 新功能需要更新相关文档
+- Mã Python tuân theo PEP 8
+- Hàm và lớp cần có docstring
+- Thêm chú thích cho logic quan trọng
+- Tính năng mới cần cập nhật tài liệu liên quan
 
-### CI 自动检查
+### Kiểm tra tự động CI
 
-提交 PR 后，CI 会自动运行以下检查：
+Sau khi gửi PR, CI sẽ tự động chạy các kiểm tra sau:
 
-仅修改普通 `docs/**`、非治理类 Markdown 或 `LICENSE` 时，CI 保留轻量的变更检测、治理校验和门禁汇总，但跳过 3 个后端测试 shard、Docker、Web 与桌面打包。被离线测试直接读取的契约文档、静态 API 规格与 Markdown fixture 仍会触发后端测试。`AGENTS.md`、`.github/instructions/**`、`.claude/skills/**` 等治理资产仍会由 `ai-governance` 校验；配置、依赖、工作流等会影响运行的文本文件仍执行对应完整检查。
+Khi chỉ sửa `docs/**` thông thường, Markdown không thuộc nhóm quản trị hoặc `LICENSE`, CI giữ lại bước phát hiện thay đổi gọn nhẹ, kiểm tra quản trị và tổng hợp cổng kiểm tra (gate), nhưng bỏ qua 3 shard kiểm thử backend, Docker, Web và đóng gói desktop. Các tài liệu hợp đồng, đặc tả API tĩnh và Markdown fixture được kiểm thử offline đọc trực tiếp vẫn kích hoạt kiểm thử backend. Các tài sản quản trị như `AGENTS.md`, `.github/instructions/**`, `.claude/skills/**` vẫn được `ai-governance` kiểm tra; các tệp văn bản ảnh hưởng đến lúc chạy như cấu hình, phụ thuộc, workflow vẫn chạy đầy đủ các kiểm tra tương ứng.
 
-| 检查项 | 说明 | 必须通过 |
+| Mục kiểm tra | Mô tả | Bắt buộc đạt |
 |--------|------|:--------:|
-| backend-gate | `scripts/ci_gate.sh`（py_compile + flake8 严重错误 + 本地核心脚本 + offline pytest） | ✅ |
-| docker-build | Docker 镜像构建与关键模块导入 smoke | ✅ |
-| web-gate | 前端变更时执行 `npm run lint` + `npm run build` | ✅（触发时） |
-| pr-review | 暂停 PR 自动触发，仅保留维护者通过 `workflow_dispatch` 按 PR 编号手动运行；通过 GitHub API 读取 PR 元数据和 diff，不检出或执行 fork PR 代码 | ❌（辅助项） |
-| network-smoke | 定时/手动执行 `pytest -m network` + `python main.py --stocks HPG --no-market-review --no-notify`（非阻断） | ❌（观测项） |
+| backend-gate | `scripts/ci_gate.sh` (py_compile + lỗi nghiêm trọng của flake8 + script cốt lõi cục bộ + pytest offline) | ✅ |
+| docker-build | Build Docker image và smoke test import các mô-đun then chốt | ✅ |
+| web-gate | Chạy `npm run lint` + `npm run build` khi frontend thay đổi | ✅ (khi được kích hoạt) |
+| pr-review | Tạm dừng tự động kích hoạt theo PR, chỉ giữ lại việc maintainer chạy thủ công theo số PR qua `workflow_dispatch`; đọc metadata và diff của PR qua GitHub API, không checkout hay thực thi mã của PR từ fork | ❌ (mục hỗ trợ) |
+| network-smoke | Chạy định kỳ/thủ công `pytest -m network` + `python main.py --stocks HPG --no-market-review --no-notify` (không chặn) | ❌ (mục quan sát) |
 
-**本地运行检查：**
+**Chạy kiểm tra cục bộ:**
 
 ```bash
-# backend gate（推荐）
+# backend gate (khuyến nghị)
 pip install -r requirements.txt
 pip install flake8 pytest
 ./scripts/ci_gate.sh
 
-# 前端 gate（如修改了 apps/dsa-web）
+# Frontend gate (nếu có sửa apps/dsa-web)
 cd apps/dsa-web
 npm ci
 npm run lint
 npm run build
 ```
 
-## 📋 优先贡献方向
+## 📋 Hướng đóng góp ưu tiên
 
-查看 [README](../README.md) 了解项目当前的核心能力与主要入口：
+Xem [README](../README.md) để nắm các năng lực cốt lõi và điểm vào chính hiện tại của dự án:
 
-- 🔔 新通知渠道
-- 🤖 新 AI 模型支持（GPT-4、Claude）
-- 📊 新数据源接入
-- 🐛 Bug 修复和性能优化
-- 📖 文档完善和翻译
+- 🔔 Kênh thông báo mới
+- 🤖 Hỗ trợ mô hình AI mới (GPT-4, Claude)
+- 📊 Tích hợp nguồn dữ liệu mới
+- 🐛 Sửa lỗi và tối ưu hiệu năng
+- 📖 Hoàn thiện và dịch tài liệu
 
-## ❓ 问题解答
+## ❓ Giải đáp thắc mắc
 
-如有任何问题，欢迎：
-- 创建 Issue 讨论
-- 查看已有 Issue 和 Discussion
+Nếu có bất kỳ câu hỏi nào, bạn có thể:
+- Tạo Issue để thảo luận
+- Xem các Issue và Discussion đã có
 
-再次感谢你的贡献！ 🎉
+Một lần nữa cảm ơn sự đóng góp của bạn! 🎉

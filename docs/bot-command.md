@@ -2,23 +2,23 @@
 
 > Ghi chú (VN-only): các nền tảng Feishu / DingTalk / WeChat Work đã bị gỡ; adapter còn lại là Discord. Lệnh `/analyze` chỉ nhận mã Việt Nam.
 
-## 一、整体设计
+## I. Thiết kế tổng thể
 
 ```mermaid
 flowchart TB
-    subgraph Platforms [外部平台]
+    subgraph Platforms ["Nền tảng bên ngoài"]
         DC[Discord]
-        More[更多平台...]
+        More["Nền tảng khác..."]
     end
 
-    subgraph BotModule [bot/ 模块]
+    subgraph BotModule ["Mô-đun bot/"]
         WH[Webhook Server]
-        Adapters[平台适配器]
-        Dispatcher[命令分发器]
-        Commands[命令处理器]
+        Adapters["Adapter nền tảng"]
+        Dispatcher["Bộ phân phối lệnh"]
+        Commands["Bộ xử lý lệnh"]
     end
 
-    subgraph Core [现有核心模块]
+    subgraph Core ["Mô-đun lõi hiện có"]
         AS[AnalysisService]
         MA[MarketAnalyzer]
         NS[NotificationService]
@@ -27,7 +27,7 @@ flowchart TB
     DC -->|Interactions / Bot| WH
 
     WH --> Adapters
-    Adapters -->|统一消息格式| Dispatcher
+    Adapters -->|"Định dạng tin nhắn thống nhất"| Dispatcher
     Dispatcher --> Commands
     Commands --> AS
     Commands --> MA
@@ -36,236 +36,236 @@ flowchart TB
 
 
 
-## 二、目录结构
+## II. Cấu trúc thư mục
 
-在项目根目录新建 `bot/` 目录：
+Tạo thư mục `bot/` mới ở thư mục gốc dự án:
 
 ```
 bot/
-├── __init__.py             # 模块入口，导出主要类
-├── models.py               # 统一的消息/响应模型
-├── dispatcher.py           # 命令分发器（核心）
-├── commands/               # 命令处理器
+├── __init__.py             # Entry point của mô-đun, export các lớp chính
+├── models.py               # Mô hình tin nhắn/phản hồi thống nhất
+├── dispatcher.py           # Bộ phân phối lệnh (lõi)
+├── commands/               # Bộ xử lý lệnh
 │   ├── __init__.py
-│   ├── base.py             # 命令抽象基类
-│   ├── analyze.py          # /analyze 股票/指数分析
-│   ├── market.py           # /market 大盘复盘
-│   ├── help.py             # /help 帮助信息
-│   └── status.py           # /status 系统状态
-└── platforms/              # 平台适配器
+│   ├── base.py             # Lớp cơ sở trừu tượng của lệnh
+│   ├── analyze.py          # /analyze phân tích cổ phiếu/chỉ số
+│   ├── market.py           # /market tổng kết thị trường
+│   ├── help.py             # /help thông tin trợ giúp
+│   └── status.py           # /status trạng thái hệ thống
+└── platforms/              # Adapter nền tảng
     ├── __init__.py
-    ├── base.py             # 平台抽象基类
-    └── discord.py          # Discord 机器人
+    ├── base.py             # Lớp cơ sở trừu tượng của nền tảng
+    └── discord.py          # Bot Discord
 ```
 
-## 三、核心抽象设计
+## III. Thiết kế trừu tượng cốt lõi
 
-### 3.1 统一消息模型 (`bot/models.py`)
+### 3.1 Mô hình tin nhắn thống nhất (`bot/models.py`)
 
 ```python
 @dataclass
 class BotMessage:
-    """统一的机器人消息模型"""
-    platform: str           # 平台标识: discord 等
-    user_id: str            # 发送者 ID
-    user_name: str          # 发送者名称
-    chat_id: str            # 会话 ID（群聊或私聊）
-    chat_type: str          # 会话类型: group/private
-    content: str            # 消息文本内容
-    raw_data: Dict          # 原始请求数据（平台特定）
-    timestamp: datetime     # 消息时间
-    mentioned: bool = False # 是否@了机器人
+    """Mô hình tin nhắn bot thống nhất"""
+    platform: str           # Định danh nền tảng: discord, v.v.
+    user_id: str            # ID người gửi
+    user_name: str          # Tên người gửi
+    chat_id: str            # ID phiên (chat nhóm hoặc chat riêng)
+    chat_type: str          # Loại phiên: group/private
+    content: str            # Nội dung văn bản của tin nhắn
+    raw_data: Dict          # Dữ liệu request gốc (đặc thù nền tảng)
+    timestamp: datetime     # Thời gian tin nhắn
+    mentioned: bool = False # Có @ bot hay không
 
 @dataclass
 class BotResponse:
-    """统一的机器人响应模型"""
-    text: str               # 回复文本
-    markdown: bool = False  # 是否为 Markdown
-    at_user: bool = True    # 是否@发送者
+    """Mô hình phản hồi bot thống nhất"""
+    text: str               # Văn bản trả lời
+    markdown: bool = False  # Có phải Markdown không
+    at_user: bool = True    # Có @ người gửi không
 ```
 
-### 3.2 平台适配器基类 (`bot/platforms/base.py`)
+### 3.2 Lớp cơ sở adapter nền tảng (`bot/platforms/base.py`)
 
 ```python
 class BotPlatform(ABC):
-    """平台适配器抽象基类"""
+    """Lớp cơ sở trừu tượng của adapter nền tảng"""
     
     @property
     @abstractmethod
     def platform_name(self) -> str:
-        """平台标识名称"""
+        """Tên định danh nền tảng"""
         pass
     
     @abstractmethod
     def verify_request(self, headers: Dict, body: bytes) -> bool:
-        """验证请求签名（安全校验）"""
+        """Xác minh chữ ký request (kiểm tra bảo mật)"""
         pass
     
     @abstractmethod
     def parse_message(self, data: Dict) -> Optional[BotMessage]:
-        """解析平台消息为统一格式"""
+        """Phân tích tin nhắn nền tảng thành định dạng thống nhất"""
         pass
     
     @abstractmethod
     def format_response(self, response: BotResponse) -> Dict:
-        """将统一响应转换为平台格式"""
+        """Chuyển phản hồi thống nhất sang định dạng nền tảng"""
         pass
 ```
 
-### 3.3 命令基类 (`bot/commands/base.py`)
+### 3.3 Lớp cơ sở lệnh (`bot/commands/base.py`)
 
 ```python
 class BotCommand(ABC):
-    """命令处理器抽象基类"""
+    """Lớp cơ sở trừu tượng của bộ xử lý lệnh"""
     
     @property
     @abstractmethod
     def name(self) -> str:
-        """命令名称 (如 'analyze')"""
+        """Tên lệnh (ví dụ 'analyze')"""
         pass
     
     @property
     @abstractmethod
     def aliases(self) -> List[str]:
-        """命令别名 (如 ['a', '分析'])"""
+        """Bí danh lệnh (ví dụ ['a', 'phantich'])"""
         pass
     
     @property
     @abstractmethod
     def description(self) -> str:
-        """命令描述"""
+        """Mô tả lệnh"""
         pass
     
     @property
     @abstractmethod
     def usage(self) -> str:
-        """使用说明"""
+        """Hướng dẫn sử dụng"""
         pass
     
     @abstractmethod
     async def execute(self, message: BotMessage, args: List[str]) -> BotResponse:
-        """执行命令"""
+        """Thực thi lệnh"""
         pass
 ```
 
-### 3.4 命令分发器 (`bot/dispatcher.py`)
+### 3.4 Bộ phân phối lệnh (`bot/dispatcher.py`)
 
 ```python
 class CommandDispatcher:
-    """命令分发器 - 单例模式"""
+    """Bộ phân phối lệnh - mẫu singleton"""
     
     def __init__(self):
         self._commands: Dict[str, BotCommand] = {}
         self._aliases: Dict[str, str] = {}
     
     def register(self, command: BotCommand) -> None:
-        """注册命令"""
+        """Đăng ký lệnh"""
         self._commands[command.name] = command
         for alias in command.aliases:
             self._aliases[alias] = command.name
     
     def dispatch(self, message: BotMessage) -> BotResponse:
-        """分发消息到对应命令"""
-        # 1. 解析命令和参数
-        # 2. 查找命令处理器
-        # 3. 执行并返回响应
+        """Phân phối tin nhắn tới lệnh tương ứng"""
+        # 1. Phân tích lệnh và tham số
+        # 2. Tìm bộ xử lý lệnh
+        # 3. Thực thi và trả về phản hồi
 ```
 
-## 四、已支持的命令
+## IV. Các lệnh đã hỗ trợ
 
-| 命令 | 别名 | 说明 | 示例 |
+| Lệnh | Bí danh | Mô tả | Ví dụ |
 
 |------|------|------|------|
 
-| /analyze | /a, 分析 | 分析指定股票或已登记指数 | `/analyze HPG`、`/analyze VNINDEX`、`/analyze FPT.VN` |
+| /analyze | /a, phantich, pt | Phân tích cổ phiếu chỉ định hoặc chỉ số đã đăng ký | `/analyze HPG`, `/analyze VNINDEX`, `/analyze FPT.VN` |
 
-| /market | /m, 大盘 | 大盘复盘 | `/market` |
+| /market | /m, thitruong, diemlai, tongquan | Tổng kết thị trường | `/market` |
 
-| /batch | /b, 批量 | 批量分析自选股 | `/batch` |
+| /batch | /b, hangloat, tatca | Phân tích hàng loạt danh sách theo dõi | `/batch` |
 
-| /help | /h, 帮助 | 显示帮助信息 | `/help` |
+| /help | /h, trogiup, ? | Hiển thị thông tin trợ giúp | `/help` |
 
-| /status | /s, 状态 | 系统状态 | `/status` |
+| /status | /s, trangthai, info | Trạng thái hệ thống | `/status` |
 
-### `/analyze` 支持边界
+### Phạm vi hỗ trợ của `/analyze`
 
 - Cổ phiếu Việt Nam: mã trần `HPG`, hậu tố `HPG.VN`, tiền tố `vnHPG`; chứng chỉ quỹ `FUEVN100`, `E1VFVN30`. Chỉ số: `VNINDEX`, `VN30`, `HNXIndex`... Định dạng chi tiết xem [Phạm vi thị trường](market-support.md).
 - Mã ngoài thị trường Việt Nam (ví dụ `600519`, `hk00700`, `AAPL`) hoặc tên không nhận diện được: trả lỗi rõ ràng, không tạo task.
 
-## 五、`/status` 与模型配置诊断说明
+## V. `/status` và chẩn đoán cấu hình mô hình
 
-### 可配置层级与可用性判断依据
+### Các tầng cấu hình và căn cứ đánh giá khả dụng
 
-- `/status` 显示的 LLM 可用性遵循系统统一运行时优先级：
+- Khả dụng LLM mà `/status` hiển thị tuân theo thứ tự ưu tiên runtime thống nhất của hệ thống:
   - `LITELLM_CONFIG`（LiteLLM YAML）
   - `LLM_CHANNELS`
-  - legacy provider 键（`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`）
-- 当主模型（`LITELLM_MODEL` 或 `AGENT_LITELLM_MODEL`）在当前激活层无可用来源时，会展示“AI 服务未配置”，并保留用户可见原因行。
-- 本仓库 `requirements.txt` 的运行时依赖约束为 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`，该约束内本链路以现有兼容行为为准。
-- 该诊断规则与 `GET /api/v1/system/config/setup/status` 的 LLM 检查保持一致：`LITELLM_CONFIG`/`LLM_CHANNELS` 为高优先级；模式切换时不会做静默迁移，切回旧模式由用户显式恢复历史值或回滚。
+  - Key legacy provider (`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`)
+- Khi mô hình chính (`LITELLM_MODEL` hoặc `AGENT_LITELLM_MODEL`) không có nguồn khả dụng ở tầng đang kích hoạt, sẽ hiển thị "Chưa cấu hình dịch vụ AI, tính năng phân tích không khả dụng", và giữ lại dòng nguyên nhân mà người dùng nhìn thấy.
+- Ràng buộc dependency runtime trong `requirements.txt` của repo này là `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`; trong ràng buộc này, luồng này căn cứ vào hành vi tương thích hiện có.
+- Quy tắc chẩn đoán này nhất quán với kiểm tra LLM của `GET /api/v1/system/config/setup/status`: `LITELLM_CONFIG`/`LLM_CHANNELS` có ưu tiên cao; khi chuyển chế độ sẽ không âm thầm migrate, việc quay lại chế độ cũ do người dùng tự khôi phục tường minh giá trị cũ hoặc rollback.
 
-### 回退与迁移边界
+### Ranh giới fallback và migrate
 
-- `LITELLM_CONFIG` 与 `LLM_CHANNELS` 任一生效时，下层 legacy 配置会被该层忽略（不会继续作为本次调用来源）。
-- 诊断增强不进行 silent migration：不会主动清空/删除 `GEMINI_*`、`OPENAI_*`、`ANTHROPIC_*`、`LITELLM_*` 的历史值，仅在可用性诊断上提示。
+- Khi một trong hai `LITELLM_CONFIG` và `LLM_CHANNELS` có hiệu lực, cấu hình legacy ở tầng dưới sẽ bị tầng đó bỏ qua (không tiếp tục làm nguồn cho lần gọi này).
+- Phần tăng cường chẩn đoán không thực hiện silent migration: không chủ động xoá trắng/xoá các giá trị cũ của `GEMINI_*`, `OPENAI_*`, `ANTHROPIC_*`, `LITELLM_*`, chỉ nhắc trong chẩn đoán khả dụng.
 
-### 官方兼容来源（用于排障核对）
+### Nguồn tương thích chính thức (dùng để đối chiếu khi xử lý sự cố)
 
-- LiteLLM 官网：<https://docs.litellm.ai/>
-- LiteLLM OpenAI Compatible 说明：<https://docs.litellm.ai/docs/providers/openai_compatible>
-- OpenAI Chat API：<https://platform.openai.com/docs/api-reference/chat>
-- DeepSeek API 文档：<https://api-docs.deepseek.com/>
-- Kimi Moonshot 兼容说明：<https://platform.moonshot.ai/docs/guide/compatibility>
-- Gemini OpenAI 兼容说明：<https://ai.google.dev/gemini-api/docs/openai>
-- Ollama API 文档：<https://github.com/ollama/ollama/blob/main/docs/api.md>
+- Trang chủ LiteLLM: <https://docs.litellm.ai/>
+- Hướng dẫn LiteLLM OpenAI Compatible: <https://docs.litellm.ai/docs/providers/openai_compatible>
+- OpenAI Chat API: <https://platform.openai.com/docs/api-reference/chat>
+- Tài liệu DeepSeek API: <https://api-docs.deepseek.com/>
+- Hướng dẫn tương thích Kimi Moonshot: <https://platform.moonshot.ai/docs/guide/compatibility>
+- Hướng dẫn tương thích Gemini OpenAI: <https://ai.google.dev/gemini-api/docs/openai>
+- Tài liệu Ollama API: <https://github.com/ollama/ollama/blob/main/docs/api.md>
 
-## 六、Webhook 路由
+## VI. Định tuyến Webhook
 
-在 [api/v1/router.py](../api/v1/router.py) 中注册路由：
+Đăng ký route trong [api/v1/router.py](../api/v1/router.py):
 
 ```python
-# Webhook 路由
+# Route Webhook
 # Discord: Interactions endpoint / Bot (xem docs/bot/discord-bot-config.md)
 ```
 
-## 配置
+## Cấu hình
 
-在 [config.py](../src/config.py) 中新增机器人配置：
+Thêm cấu hình bot trong [config.py](../src/config.py):
 
 ```python
-# === 机器人配置 ===
-bot_enabled: bool = False              # 是否启用机器人
-bot_command_prefix: str = "/"          # 命令前缀
+# === Cấu hình bot ===
+bot_enabled: bool = False              # Có bật bot không
+bot_command_prefix: str = "/"          # Tiền tố lệnh
 
-# Discord 机器人
-discord_bot_token: str                 # 已有
-discord_interactions_public_key: str   # Interactions 签名校验
+# Bot Discord
+discord_bot_token: str                 # Đã có
+discord_interactions_public_key: str   # Kiểm tra chữ ký Interactions
 ```
 
-## 扩展说明
-### 怎样新增一个通知平台
+## Hướng dẫn mở rộng
+### Cách thêm một nền tảng thông báo mới
 
-1. 在 `bot/platforms/` 创建新文件
-2. 继承 `BotPlatform` 基类
-3. 实现 `verify_request`, `parse_message`, `format_response`
-4. 在路由中注册 Webhook 端点
+1. Tạo file mới trong `bot/platforms/`
+2. Kế thừa lớp cơ sở `BotPlatform`
+3. Triển khai `verify_request`, `parse_message`, `format_response`
+4. Đăng ký endpoint Webhook trong route
 
-### 怎样新增新增命令
+### Cách thêm lệnh mới
 
-1. 在 `bot/commands/` 创建新文件
-2. 继承 `BotCommand` 基类
-3. 实现 `execute` 方法
-4. 在分发器中注册命令
+1. Tạo file mới trong `bot/commands/`
+2. Kế thừa lớp cơ sở `BotCommand`
+3. Triển khai phương thức `execute`
+4. Đăng ký lệnh trong bộ phân phối
 
-## 安全相关配置
+## Cấu hình liên quan đến bảo mật
 
-- 支持命令频率限制（防刷）
-- 敏感操作（如批量分析）可设置权限白名单
+- Hỗ trợ giới hạn tần suất lệnh (chống spam)
+- Thao tác nhạy cảm (như phân tích hàng loạt) có thể đặt whitelist quyền
 
-在 [config.py](../src/config.py) 中新增机器人安全配置：
+Thêm cấu hình bảo mật bot trong [config.py](../src/config.py):
 
 ```python
-    bot_rate_limit_requests: int = 10     # 频率限制：窗口内最大请求数
-    bot_rate_limit_window: int = 60       # 频率限制：窗口时间（秒）
-    bot_admin_users: List[str] = field(default_factory=list)  # 管理员用户 ID 列表，限制敏感操作
+    bot_rate_limit_requests: int = 10     # Giới hạn tần suất: số request tối đa trong cửa sổ
+    bot_rate_limit_window: int = 60       # Giới hạn tần suất: thời gian cửa sổ (giây)
+    bot_admin_users: List[str] = field(default_factory=list)  # Danh sách ID người dùng quản trị, giới hạn thao tác nhạy cảm
 ```

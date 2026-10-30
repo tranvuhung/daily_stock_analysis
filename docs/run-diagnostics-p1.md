@@ -1,21 +1,21 @@
-# 运行诊断与数据可靠性 1.0（Phase 1）
+# Chẩn đoán lượt chạy và độ tin cậy dữ liệu 1.0 (Phase 1)
 
-本文档记录 #1391 Phase 1 的最小运行时落地范围：统一 `trace_id`，并为首批关键数据链路记录结构化 provider 尝试。
+Tài liệu này ghi lại phạm vi triển khai runtime tối thiểu của #1391 Phase 1: thống nhất `trace_id`, và ghi lại các lần thử provider có cấu trúc cho nhóm chuỗi dữ liệu chính đầu tiên.
 
-## 本轮范围
+## Phạm vi vòng này
 
-- API / Web 异步任务创建时，`TaskInfo` 使用 `task_id` 作为默认 `trace_id`。
-- 任务列表、任务状态与 SSE 事件追加 `trace_id` 字段；旧客户端可忽略该字段。
-- 同步分析使用本次 `query_id` 作为默认 `trace_id`。
-- pipeline 运行时建立轻量诊断上下文，贯穿日线准备与单股分析。
-- `data_provider/base.py` 对以下链路记录 `ProviderRun` 风格事件：
+- Khi tạo tác vụ bất đồng bộ API / Web, `TaskInfo` dùng `task_id` làm `trace_id` mặc định.
+- Danh sách tác vụ, trạng thái tác vụ và sự kiện SSE được thêm trường `trace_id`; client cũ có thể bỏ qua trường này.
+- Phân tích đồng bộ dùng `query_id` của lượt đó làm `trace_id` mặc định.
+- Khi pipeline chạy, dựng một ngữ cảnh chẩn đoán gọn nhẹ, xuyên suốt khâu chuẩn bị nến ngày và phân tích từng mã.
+- `data_provider/base.py` ghi sự kiện kiểu `ProviderRun` cho các chuỗi sau:
   - `daily_data`
   - `realtime_quote`
-- 诊断记录写入内存上下文，随分析 `context_snapshot.diagnostics` 保存；旧历史记录缺少该字段时保持兼容。
+- Bản ghi chẩn đoán được ghi vào ngữ cảnh trong bộ nhớ, lưu cùng `context_snapshot.diagnostics` của phân tích; bản ghi lịch sử cũ thiếu trường này vẫn giữ tương thích.
 
-## `ProviderRun` 字段
+## Trường `ProviderRun`
 
-首版字段保持最小：
+Trường của phiên bản đầu giữ tối thiểu:
 
 - `trace_id`
 - `data_type`
@@ -29,15 +29,15 @@
 - `record_count`
 - `created_at`
 
-错误摘要会做基础脱敏，避免输出 token、API key、Authorization、Cookie、包含敏感参数的 webhook URL 等内容。
+Tóm tắt lỗi được che dữ liệu nhạy cảm cơ bản, tránh xuất ra token, API key, Authorization, Cookie, webhook URL chứa tham số nhạy cảm v.v.
 
-## 稳定性边界
+## Ranh giới ổn định
 
-- 诊断记录失败只记录 warning，不影响主分析、数据源 fallback 或历史保存。
-- 本轮不新增配置项，不改变数据源优先级，不改变 fallback 策略。
-- 本轮不新增 Web 展示组件；`trace_id` 和 provider runs 先进入 API/SSE/历史快照，供后续 Phase 2/3 聚合与展示复用。
+- Ghi chẩn đoán thất bại chỉ ghi warning, không ảnh hưởng phân tích chính, fallback nguồn dữ liệu hay việc lưu lịch sử.
+- Vòng này không thêm mục cấu hình, không thay đổi thứ tự ưu tiên nguồn dữ liệu, không thay đổi chiến lược fallback.
+- Vòng này không thêm thành phần hiển thị Web; `trace_id` và provider runs trước tiên đi vào API/SSE/snapshot lịch sử, để Phase 2/3 sau này dùng lại cho tổng hợp và hiển thị.
 
-## 验证建议
+## Đề xuất kiểm chứng
 
 ```bash
 python -m pytest tests/test_run_diagnostics_p1.py tests/test_analysis_api_contract.py::AnalysisApiContractTestCase::test_get_analysis_status_normalizes_completed_queue_result_contract

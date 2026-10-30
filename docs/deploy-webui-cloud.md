@@ -1,124 +1,124 @@
-# 云服务器 Web 界面访问指南
+# Hướng dẫn truy cập giao diện Web trên máy chủ cloud
 
-如果你已经把项目部署到云服务器，但不知道在浏览器里输入什么地址才能打开 Web 管理界面，这篇教程就是为你准备的。
+Nếu bạn đã triển khai dự án lên máy chủ cloud nhưng không biết phải nhập địa chỉ gì trên trình duyệt để mở giao diện quản trị Web, hướng dẫn này dành cho bạn.
 
-> 其实就两步：让服务监听外网，再在浏览器里输入地址。
-
----
-
-## 目录
-
-- [方式一：直接部署（pip + python）](#方式一直接部署pip--python)
-- [方式二：Docker Compose](#方式二docker-compose)
-- [如何在浏览器里打开界面](#如何在浏览器里打开界面)
-- [如何确认 Docker 重建已生效](#如何确认-docker-重建已生效)
-- [访问不了？先检查这几项](#访问不了先检查这几项)
-- [可选：Nginx 反向代理（绑定域名 / 80 端口）](#可选nginx-反向代理绑定域名--80-端口)
-- [安全建议](#安全建议)
+> Thực ra chỉ có hai bước: cho dịch vụ lắng nghe từ mạng ngoài, rồi nhập địa chỉ trên trình duyệt.
 
 ---
 
-## 方式一：直接部署（pip + python）
+## Mục lục
 
-### 第一步：修改 .env 中的监听地址
+- [Cách 1: Triển khai trực tiếp (pip + python)](#cách-1-triển-khai-trực-tiếp-pip--python)
+- [Cách 2: Docker Compose](#cách-2-docker-compose)
+- [Cách mở giao diện trên trình duyệt](#cách-mở-giao-diện-trên-trình-duyệt)
+- [Cách xác nhận Docker đã được dựng lại thành công](#cách-xác-nhận-docker-đã-được-dựng-lại-thành-công)
+- [Không truy cập được? Kiểm tra mấy mục này trước](#không-truy-cập-được-kiểm-tra-mấy-mục-này-trước)
+- [Tuỳ chọn: Reverse proxy Nginx (gắn tên miền / cổng 80)](#tuỳ-chọn-reverse-proxy-nginx-gắn-tên-miền--cổng-80)
+- [Khuyến nghị bảo mật](#khuyến-nghị-bảo-mật)
 
-用编辑器打开 `.env`（在项目根目录，即包含 `main.py` 的目录），找到这一行：
+---
+
+## Cách 1: Triển khai trực tiếp (pip + python)
+
+### Bước 1: Sửa địa chỉ lắng nghe trong .env
+
+Mở `.env` bằng trình soạn thảo (ở thư mục gốc dự án, tức thư mục chứa `main.py`), tìm dòng này:
 
 ```env
 WEBUI_HOST=127.0.0.1
 ```
 
-把 `127.0.0.1` 改成 `0.0.0.0`：
+Đổi `127.0.0.1` thành `0.0.0.0`:
 
 ```env
 WEBUI_HOST=0.0.0.0
 ```
 
-> `127.0.0.1` 表示只有本机能访问，`0.0.0.0` 表示允许任何来源访问。云服务器需要把 `.env` 中的 `WEBUI_HOST` 改成 `0.0.0.0`，或在启动命令里显式传入 `--host 0.0.0.0`，才能从外网打开界面。
+> `127.0.0.1` nghĩa là chỉ máy này truy cập được, `0.0.0.0` nghĩa là cho phép truy cập từ bất kỳ nguồn nào. Máy chủ cloud cần đổi `WEBUI_HOST` trong `.env` thành `0.0.0.0`, hoặc truyền tường minh `--host 0.0.0.0` trong lệnh khởi động, thì mới mở được giao diện từ mạng ngoài.
 
-### 第二步：启动服务
+### Bước 2: Khởi động dịch vụ
 
-在项目根目录执行：
+Chạy tại thư mục gốc dự án:
 
 ```bash
-# 只启动 Web 界面（不自动执行分析）
+# Chỉ khởi động giao diện Web (không tự động chạy phân tích)
 python main.py --webui-only
 
-# 或者：启动 Web 界面（启动时执行一次分析；需每日定时分析请加 --schedule 或设 SCHEDULE_ENABLED=true）
+# Hoặc: khởi động giao diện Web (chạy phân tích một lần khi khởi động; cần phân tích định kỳ hằng ngày thì thêm --schedule hoặc đặt SCHEDULE_ENABLED=true)
 python main.py --webui
 ```
 
-启动成功后，终端会输出类似：
+Khởi động thành công, terminal sẽ in ra nội dung tương tự:
 
 ```
-FastAPI 服务已启动: http://0.0.0.0:8000
+Dịch vụ FastAPI đã khởi động: http://0.0.0.0:8000
 ```
 
-如果你想让服务在退出终端后继续运行，可以用 `nohup`：
+Nếu muốn dịch vụ tiếp tục chạy sau khi thoát terminal, có thể dùng `nohup`:
 
 ```bash
 nohup python main.py --webui-only > /dev/null 2>&1 &
 ```
 
-> 日志文件会由程序自动写入 `logs/` 目录，用 `tail -f logs/stock_analysis_*.log` 查看。
+> File log được chương trình tự động ghi vào thư mục `logs/`, xem bằng `tail -f logs/stock_analysis_*.log`.
 
-### 修改端口（可选）
+### Đổi cổng (tuỳ chọn)
 
-默认端口是 8000。如果想改用其他端口，在 `.env` 里设置：
+Cổng mặc định là 8000. Nếu muốn dùng cổng khác, đặt trong `.env`:
 
 ```env
 WEBUI_PORT=8888
 ```
 
-然后重启服务。
+Sau đó khởi động lại dịch vụ.
 
 ---
 
-## 方式二：Docker Compose
+## Cách 2: Docker Compose
 
-### 第一步：确认已有 .env 配置
+### Bước 1: Xác nhận đã có cấu hình .env
 
-项目的 `docker/docker-compose.yml` 在容器内部已经自动设置了 `WEBUI_HOST=0.0.0.0`，你不需要在 `.env` 里再改监听地址，Docker 会自动处理。
+`docker/docker-compose.yml` của dự án đã tự động đặt `WEBUI_HOST=0.0.0.0` bên trong container, bạn không cần sửa địa chỉ lắng nghe trong `.env` nữa, Docker sẽ tự xử lý.
 
-Docker Compose 中的 `env_file: ../.env` 只会把 `.env` 作为**启动环境变量**注入容器，不会在容器内创建 `/app/.env`，也不会让 WebUI 保存配置时回写宿主机 `.env`。新版 WebUI 会在活跃 `.env` 文件缺少某些键时展示启动注入的同名环境变量作为兜底，因此页面上能看到 Docker 启动时注入的配置；但“导出 `.env`”仍只导出当前活跃配置文件内容。
+`env_file: ../.env` trong Docker Compose chỉ inject `.env` vào container dưới dạng **biến môi trường khởi động**, không tạo `/app/.env` trong container, cũng không làm cho WebUI ghi ngược vào `.env` của máy chủ khi lưu cấu hình. WebUI bản mới sẽ hiển thị biến môi trường cùng tên được inject lúc khởi động làm giá trị dự phòng khi file `.env` đang hoạt động thiếu một số key, vì vậy trên trang có thể thấy cấu hình được inject khi Docker khởi động; nhưng "Xuất .env" vẫn chỉ xuất nội dung của file cấu hình đang hoạt động.
 
-如果希望 WebUI 中保存的配置在容器删除、重建或升级后继续保留，请把活跃配置文件放到已挂载的数据卷中，例如在 Compose 的 `environment` 中增加：
+Nếu muốn cấu hình đã lưu trong WebUI tiếp tục được giữ sau khi xoá, dựng lại hoặc nâng cấp container, hãy đặt file cấu hình đang hoạt động vào volume dữ liệu đã được mount, ví dụ thêm vào `environment` của Compose:
 
 ```yaml
 - ENV_FILE=/app/data/runtime.env
 ```
 
-同时保留 `../data:/app/data` 挂载。注意：如果启动时的 `../.env`、`docker run -e` 或 Compose `environment:` 里还保留同名旧值，容器重启后这些启动环境变量仍可能覆盖运行时文件中的保存值；要让 WebUI 保存值接管，请同步更新或移除启动环境中的同名配置。
+Đồng thời giữ mount `../data:/app/data`. Lưu ý: nếu `../.env` lúc khởi động, `docker run -e` hoặc `environment:` của Compose vẫn còn giữ giá trị cũ cùng tên, sau khi khởi động lại container các biến môi trường khởi động này vẫn có thể ghi đè giá trị đã lưu trong file runtime; để giá trị lưu từ WebUI nắm quyền, hãy cập nhật hoặc gỡ đồng thời cấu hình cùng tên trong môi trường khởi động.
 
-### 第二步：启动服务
+### Bước 2: Khởi động dịch vụ
 
-在项目根目录执行：
+Chạy tại thư mục gốc dự án:
 
 ```bash
-# 同时启动定时分析 + Web 界面（推荐）
+# Khởi động đồng thời phân tích định kỳ + giao diện Web (khuyến nghị)
 docker-compose -f ./docker/docker-compose.yml up -d
 
-# 或者只启动 Web 界面服务
+# Hoặc chỉ khởi động dịch vụ giao diện Web
 docker-compose -f ./docker/docker-compose.yml up -d server
 ```
 
-启动后查看状态：
+Sau khi khởi động, xem trạng thái:
 
 ```bash
 docker-compose -f ./docker/docker-compose.yml ps
 ```
 
-看到 `server` 服务状态为 `running` 就说明 Web 界面已经在运行了。
+Thấy trạng thái dịch vụ `server` là `running` nghĩa là giao diện Web đã chạy.
 
-### 修改端口（可选）
+### Đổi cổng (tuỳ chọn)
 
-默认端口是 8000。如果想改用其他端口，在 `.env` 里设置：
+Cổng mặc định là 8000. Nếu muốn dùng cổng khác, đặt trong `.env`:
 
 ```env
 API_PORT=8888
 ```
 
-然后重新启动容器：
+Sau đó khởi động lại container:
 
 ```bash
 docker-compose -f ./docker/docker-compose.yml down
@@ -127,67 +127,67 @@ docker-compose -f ./docker/docker-compose.yml up -d
 
 ---
 
-## 如何在浏览器里打开界面
+## Cách mở giao diện trên trình duyệt
 
-服务启动后，在浏览器地址栏输入：
+Sau khi dịch vụ khởi động, nhập vào thanh địa chỉ trình duyệt:
 
 ```
-http://你的服务器公网IP:8000
+http://IP-công-khai-của-máy-chủ:8000
 ```
 
-例如，如果你的服务器 IP 是 `1.2.3.4`，就输入：
+Ví dụ, nếu IP máy chủ của bạn là `1.2.3.4`, hãy nhập:
 
 ```
 http://1.2.3.4:8000
 ```
 
-如果你的域名已经解析到这台服务器，也可以直接用域名访问：
+Nếu tên miền của bạn đã trỏ về máy chủ này, cũng có thể truy cập trực tiếp bằng tên miền:
 
 ```
 http://your-domain.com:8000
 ```
 
-> **在哪里查公网 IP？** 登录你的云服务器控制台（阿里云/腾讯云/AWS 等），在实例列表里可以看到「公网 IP」或「弹性 IP」。
+> **Tra IP công khai ở đâu?** Đăng nhập console máy chủ cloud của bạn (Alibaba Cloud/Tencent Cloud/AWS, v.v.), trong danh sách instance có thể thấy «IP công khai» hoặc «IP đàn hồi» (Elastic IP).
 
 ---
 
-## 如何确认 Docker 重建已生效
+## Cách xác nhận Docker đã được dựng lại thành công
 
-先区分两件事：
+Trước tiên cần phân biệt hai việc:
 
-1. **Docker 镜像发布版本**：看你部署时使用的镜像 tag，例如 `ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0`。仓库的 Docker 发布由 `.github/workflows/docker-publish.yml` 按 `v*.*.*` Git tag 触发，所以 Docker 版本应以镜像 tag / GitHub Releases 为准。
-2. **当前页面加载的前端构建**：看 WebUI “系统设置”页里的版本信息卡片，用来确认浏览器拿到的静态资源是否已经更新。
+1. **Phiên bản phát hành của Docker image**: xem image tag bạn dùng khi triển khai, ví dụ `ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0`. Việc phát hành Docker của repo do `.github/workflows/docker-publish.yml` kích hoạt theo Git tag `v*.*.*`, vì vậy phiên bản Docker nên căn cứ vào image tag / GitHub Releases.
+2. **Bản build frontend mà trang hiện tại đang tải**: xem thẻ thông tin phiên bản trong trang "Cài đặt hệ thống" của WebUI, dùng để xác nhận tài nguyên tĩnh mà trình duyệt nhận được đã được cập nhật chưa.
 
-也就是说，**“系统设置”里的版本信息更适合判断前端是否重建成功，不等同于 Docker 镜像发布版本**。
+Nói cách khác, **thông tin phiên bản trong "Cài đặt hệ thống" phù hợp hơn để đánh giá frontend đã được build lại thành công chưa, không đồng nghĩa với phiên bản phát hành của Docker image**.
 
-WebUI 现在会在“系统设置”页展示只读的“版本信息”卡片，包含：
+WebUI hiện hiển thị thẻ "Thông tin phiên bản" chỉ đọc trong trang "Cài đặt hệ thống", gồm:
 
-- `WebUI 版本`
-- `代码版本`
-- `构建时间`
+- `Phiên bản WebUI`
+- `Revision`
+- `Thời điểm dựng`
 
-正式 Docker / Desktop 发布会把 release tag 注入为 `WebUI 版本`，并把对应 commit
-显示为 `代码版本`。直接从 Git clone 构建时，WebUI 会使用 `git describe` 和当前
-commit；如果构建环境既没有发布信息也没有 Git 元数据，版本会明确显示为
-`development`，不会再用构建时间冒充发布版本。
+Bản phát hành Docker / Desktop chính thức sẽ inject release tag làm `Phiên bản WebUI`, và hiển thị commit tương ứng
+làm `Revision`. Khi build trực tiếp từ Git clone, WebUI sẽ dùng `git describe` và commit
+hiện tại; nếu môi trường build không có cả thông tin phát hành lẫn metadata Git, phiên bản sẽ hiển thị rõ là
+`development`, không còn lấy thời điểm build giả làm phiên bản phát hành nữa.
 
-当你重新执行 `docker-compose -f ./docker/docker-compose.yml up -d --build`，或者单独重新执行前端 `npm run build` 后，可以刷新浏览器并进入“系统设置”，确认“代码版本”和“构建时间”是否已经变化；两者能共同确认浏览器当前加载的静态资源来自哪次代码和构建。
+Sau khi chạy lại `docker-compose -f ./docker/docker-compose.yml up -d --build`, hoặc chạy lại riêng `npm run build` cho frontend, có thể làm mới trình duyệt và vào "Cài đặt hệ thống" để xác nhận "Revision" và "Thời điểm dựng" đã thay đổi chưa; hai mục này cùng nhau xác nhận tài nguyên tĩnh trình duyệt đang tải đến từ lần code và build nào.
 
-如果你想确认“我现在到底部署的是哪个正式版本”，优先用下面这些方式：
+Nếu bạn muốn xác nhận "rốt cuộc mình đang triển khai phiên bản chính thức nào", hãy ưu tiên các cách sau:
 
 ```yaml
-# 方式 1：看 docker-compose / 部署脚本里的 image tag
+# Cách 1: xem image tag trong docker-compose / script triển khai
 image: ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0
 ```
 
 ```bash
-# 方式 2：回看你的拉取命令
+# Cách 2: xem lại lệnh pull của bạn
 docker pull ghcr.io/zhulinsen/daily_stock_analysis:v3.12.0
 ```
 
-如果你一直使用 `latest`，建议改成显式版本 tag；否则很难仅凭容器内页面信息判断自己是否已经重复更新到同一版本。
+Nếu bạn luôn dùng `latest`, nên đổi sang tag phiên bản tường minh; nếu không sẽ rất khó chỉ dựa vào thông tin trên trang trong container để biết mình có đang cập nhật lặp lại lên cùng một phiên bản hay không.
 
-在确认本地前端打包链路时，建议执行以下命令作为最小验证闭环：
+Khi xác nhận luồng đóng gói frontend cục bộ, nên chạy các lệnh sau làm vòng kiểm chứng tối thiểu:
 
 ```bash
 cd apps/dsa-web
@@ -196,29 +196,29 @@ npm run lint
 npm run build
 ```
 
-其中 `build` 成功后，`static` 下生成的 `index.html`/JS/CSS 资源会包含本次版本、
-commit、构建时间，并生成 `build-info.json`。启动时会比较该文件中的源码摘要，
-因此即使 `rsync -a` 保留了旧时间戳，也能识别源码与静态产物不一致并重新构建。
-刷新后在“版本信息”卡片中应能见到变化。
+Trong đó sau khi `build` thành công, các tài nguyên `index.html`/JS/CSS sinh ra dưới `static` sẽ chứa phiên bản,
+commit, thời điểm build của lần này, và sinh ra `build-info.json`. Khi khởi động sẽ so sánh bản tóm tắt mã nguồn trong file đó,
+vì vậy kể cả khi `rsync -a` giữ lại timestamp cũ, vẫn nhận ra được mã nguồn và sản phẩm tĩnh không khớp để build lại.
+Sau khi làm mới, sẽ thấy thay đổi trong thẻ "Thông tin phiên bản".
 
 ---
 
-## 访问不了？先检查这几项
+## Không truy cập được? Kiểm tra mấy mục này trước
 
-### 1. 安全组 / 防火墙没有放行端口
+### 1. Security group / tường lửa chưa mở cổng
 
-这是最常见的原因。云服务器默认只开放 22（SSH）端口，需要手动放行 8000（或你改的端口）。
+Đây là nguyên nhân phổ biến nhất. Máy chủ cloud mặc định chỉ mở cổng 22 (SSH), cần tự mở cổng 8000 (hoặc cổng bạn đã đổi).
 
-**操作方法**（以阿里云为例）：
-1. 登录阿里云控制台 → 云服务器 ECS → 找到你的实例
-2. 点击「安全组」→「配置规则」→「添加安全组规则」
-3. 方向选「入方向」，端口范围填 `8000/8000`，授权对象填 `0.0.0.0/0`，点击「确定」
+**Cách thao tác** (lấy Alibaba Cloud làm ví dụ):
+1. Đăng nhập console Alibaba Cloud → máy chủ cloud ECS → tìm instance của bạn
+2. Nhấn «Security group» → «Cấu hình quy tắc» → «Thêm quy tắc security group»
+3. Hướng chọn «Inbound», phạm vi cổng điền `8000/8000`, đối tượng cấp quyền điền `0.0.0.0/0`, nhấn «Xác nhận»
 
-腾讯云、AWS 等云厂商操作类似，找到「安全组」或「防火墙规则」，新增一条允许 TCP 8000 端口的入站规则即可。
+Tencent Cloud, AWS và các nhà cung cấp cloud khác thao tác tương tự, tìm «Security group» hoặc «Quy tắc tường lửa», thêm một quy tắc inbound cho phép cổng TCP 8000 là được.
 
-### 2. 服务器系统防火墙拦截了
+### 2. Tường lửa hệ thống của máy chủ đã chặn
 
-如果你的系统开启了 `ufw` 或 `firewalld`，也需要放行端口：
+Nếu hệ thống của bạn bật `ufw` hoặc `firewalld`, cũng cần mở cổng:
 
 ```bash
 # Ubuntu / Debian（ufw）
@@ -229,30 +229,30 @@ sudo firewall-cmd --permanent --add-port=8000/tcp
 sudo firewall-cmd --reload
 ```
 
-### 3. 直接部署时 .env 里的 WEBUI_HOST 没改
+### 3. Khi triển khai trực tiếp chưa sửa WEBUI_HOST trong .env
 
-这是第二常见原因。`.env` 里默认是 `WEBUI_HOST=127.0.0.1`，这样服务只监听本机，外网根本连不上。
+Đây là nguyên nhân phổ biến thứ hai. Mặc định trong `.env` là `WEBUI_HOST=127.0.0.1`, như vậy dịch vụ chỉ lắng nghe trên máy này, từ mạng ngoài hoàn toàn không kết nối được.
 
-改法：打开 `.env`，把 `WEBUI_HOST=127.0.0.1` 改成 `WEBUI_HOST=0.0.0.0`，然后重启服务；也可以在启动命令里显式添加 `--host 0.0.0.0`。
+Cách sửa: mở `.env`, đổi `WEBUI_HOST=127.0.0.1` thành `WEBUI_HOST=0.0.0.0`, rồi khởi động lại dịch vụ; cũng có thể thêm tường minh `--host 0.0.0.0` vào lệnh khởi động.
 
-> Docker 方式不需要改这个，可以跳过。
+> Cách Docker không cần sửa mục này, có thể bỏ qua.
 
-### 4. 端口号对不上
+### 4. Số cổng không khớp
 
-检查访问地址里的端口是否和 `.env` / 启动命令里设置的端口一致。
+Kiểm tra cổng trong địa chỉ truy cập có trùng với cổng đặt trong `.env` / lệnh khởi động không.
 
-- 直接部署：默认 8000，可通过 `WEBUI_PORT=xxxx` 修改
-- Docker：默认 8000，可通过 `API_PORT=xxxx` 修改
+- Triển khai trực tiếp: mặc định 8000, có thể sửa qua `WEBUI_PORT=xxxx`
+- Docker: mặc định 8000, có thể sửa qua `API_PORT=xxxx`
 
-### 5. 页面能打开，但 UI 元素异常变大 / 布局错乱
+### 5. Trang mở được, nhưng phần tử UI to bất thường / bố cục lộn xộn
 
-**症状**：浏览器能访问到 8000 端口，页面有内容，但文字、按钮、卡片尺寸异常大，没有正常布局与配色。
+**Triệu chứng**: trình duyệt truy cập được cổng 8000, trang có nội dung, nhưng chữ, nút, thẻ có kích thước to bất thường, không có bố cục và phối màu bình thường.
 
-**根因**：`static/index.html` 存在但 CSS/JS 资源缺失（`static/assets/` 为空或不存在），浏览器加载了 HTML 框架但无法拿到样式与脚本，退化为裸 HTML 渲染。
+**Nguyên nhân gốc**: `static/index.html` tồn tại nhưng thiếu tài nguyên CSS/JS (`static/assets/` rỗng hoặc không tồn tại), trình duyệt tải được khung HTML nhưng không lấy được style và script, nên lùi về render HTML trần.
 
-可先用浏览器开发者工具（F12 → Network 标签页）检查是否有 `/assets/index-*.js`、`/assets/index-*.css` 的 **404** 错误。若有，按以下方式修复：
+Trước tiên có thể dùng công cụ dành cho nhà phát triển của trình duyệt (F12 → tab Network) kiểm tra có lỗi **404** cho `/assets/index-*.js`, `/assets/index-*.css` không. Nếu có, sửa theo cách sau:
 
-**Docker 用户**：
+**Người dùng Docker**:
 
 ```bash
 docker-compose -f ./docker/docker-compose.yml down
@@ -260,9 +260,9 @@ docker-compose -f ./docker/docker-compose.yml build --no-cache
 docker-compose -f ./docker/docker-compose.yml up -d
 ```
 
-重建完成后，用 `Ctrl+Shift+R` 强制刷新浏览器缓存，再访问页面。
+Sau khi dựng lại xong, dùng `Ctrl+Shift+R` để buộc làm mới cache trình duyệt, rồi truy cập lại trang.
 
-**直接部署用户**：先确保已安装 Node.js 18+（推荐 20+），然后手动构建前端：
+**Người dùng triển khai trực tiếp**: trước tiên đảm bảo đã cài Node.js 18+ (khuyến nghị 20+), sau đó build frontend thủ công:
 
 ```bash
 cd apps/dsa-web
@@ -274,11 +274,11 @@ python main.py --webui-only
 
 ---
 
-## 可选：Nginx 反向代理（绑定域名 / 80 端口）
+## Tuỳ chọn: Reverse proxy Nginx (gắn tên miền / cổng 80)
 
-如果你有域名，或者不想在地址里带 `:8000`，可以用 Nginx 做反向代理，把 80/443 端口流量转发给后端服务。
+Nếu bạn có tên miền, hoặc không muốn địa chỉ phải kèm `:8000`, có thể dùng Nginx làm reverse proxy, chuyển tiếp lưu lượng cổng 80/443 tới dịch vụ backend.
 
-### 安装 Nginx
+### Cài đặt Nginx
 
 ```bash
 # Ubuntu / Debian
@@ -288,9 +288,9 @@ sudo apt update && sudo apt install -y nginx
 sudo yum install -y nginx
 ```
 
-### 配置文件示例
+### Ví dụ file cấu hình
 
-新建文件 `/etc/nginx/conf.d/stock-analyzer.conf`，内容如下（把 `your-domain.com` 改成你的域名或 IP）：
+Tạo file mới `/etc/nginx/conf.d/stock-analyzer.conf` với nội dung như sau (đổi `your-domain.com` thành tên miền hoặc IP của bạn):
 
 ```nginx
 server {
@@ -304,7 +304,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # 支持 WebSocket（Agent 对话页面需要）
+        # Hỗ trợ WebSocket (trang hội thoại Agent cần)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -312,35 +312,35 @@ server {
 }
 ```
 
-### 启用配置并重启 Nginx
+### Bật cấu hình và khởi động lại Nginx
 
 ```bash
-sudo nginx -t            # 检查配置有没有语法错误
+sudo nginx -t            # Kiểm tra cấu hình có lỗi cú pháp không
 sudo systemctl reload nginx
 ```
 
-配置成功后，直接用 `http://your-domain.com` 访问即可，不需要带端口号。
+Cấu hình thành công thì truy cập trực tiếp bằng `http://your-domain.com`, không cần kèm số cổng.
 
-> **使用 Nginx 后的注意事项**：
-> - 如果你开启了 Web 登录认证（`ADMIN_AUTH_ENABLED=true`），建议在 `.env` 中把 `TRUST_X_FORWARDED_FOR=true` 一并打开，否则系统可能无法正确识别真实 IP。该选项适用于**单层可信反向代理**（Nginx → App）部署；如果使用多级代理或 CDN（CDN → Nginx → App），登录限流的 key 可能退化为边缘代理 IP 而非真实客户端 IP，需根据实际拓扑评估。
-> - 如需 HTTPS，可以用 [Certbot](https://certbot.eff.org/) 自动申请免费的 Let's Encrypt 证书。
+> **Lưu ý sau khi dùng Nginx**:
+> - Nếu bạn bật xác thực đăng nhập Web (`ADMIN_AUTH_ENABLED=true`), nên bật đồng thời `TRUST_X_FORWARDED_FOR=true` trong `.env`, nếu không hệ thống có thể không nhận diện đúng IP thật. Tuỳ chọn này áp dụng cho triển khai **một lớp reverse proxy đáng tin cậy** (Nginx → App); nếu dùng proxy nhiều cấp hoặc CDN (CDN → Nginx → App), key giới hạn tốc độ đăng nhập có thể lùi về IP của proxy biên thay vì IP thật của client, cần đánh giá theo topology thực tế.
+> - Nếu cần HTTPS, có thể dùng [Certbot](https://certbot.eff.org/) để tự động xin chứng chỉ Let's Encrypt miễn phí.
 
 ---
 
-## 安全建议
+## Khuyến nghị bảo mật
 
-把 Web 界面暴露到公网之前，强烈建议开启登录密码保护：
+Trước khi đưa giao diện Web ra mạng công cộng, đặc biệt khuyến nghị bật bảo vệ bằng mật khẩu đăng nhập:
 
-在 `.env` 中设置：
+Đặt trong `.env`:
 
 ```env
 ADMIN_AUTH_ENABLED=true
 ```
 
-重启服务后，第一次访问网页时会要求设置初始密码。设置完成后，每次打开设置页面都需要输入密码，可以防止 API Key 等敏感配置被他人看到。
+Sau khi khởi động lại dịch vụ, lần đầu truy cập trang web sẽ yêu cầu đặt mật khẩu ban đầu. Sau khi đặt xong, mỗi lần mở trang cài đặt đều cần nhập mật khẩu, có thể ngăn người khác xem các cấu hình nhạy cảm như API Key.
 
-> 如果忘了密码，可以在服务器上执行：`python -m src.auth reset_password`
+> Nếu quên mật khẩu, có thể chạy trên máy chủ: `python -m src.auth reset_password`
 
 ---
 
-遇到其他问题？欢迎 [提交 Issue](https://github.com/ZhuLinsen/daily_stock_analysis/issues)。
+Gặp vấn đề khác? Hoan nghênh [gửi Issue](https://github.com/ZhuLinsen/daily_stock_analysis/issues).

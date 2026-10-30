@@ -1,34 +1,34 @@
-# 资讯 / 情报源 MVP
+# MVP nguồn tin tức / tình báo thị trường
 
-Issue #1707 的首版能力聚焦“合规资讯源采集、本地沉淀、可查询证据”，不把 RSS/Atom 混入按需搜索语义，也不默认新增独立舆情页。
+Phiên bản đầu tiên của Issue #1707 tập trung vào "thu thập từ nguồn tin tức hợp lệ, lưu trữ cục bộ, bằng chứng có thể truy vấn"; không trộn RSS/Atom vào ngữ nghĩa tìm kiếm theo yêu cầu, và mặc định không thêm trang dư luận riêng.
 
-## 能力范围
+## Phạm vi tính năng
 
-- 支持配置 RSS / Atom HTTP(S) 资讯源。
-- 支持 NewsNow HTTP JSON 源，默认内置财联社热门、雪球热门股票、华尔街见闻快讯、金十数据和格隆汇事件等主流财经源。
-- 支持查询内置 RSS/Atom/NewsNow 模板，并可从模板创建可测试、可启停的资讯源；也可以一键创建全部内置默认源。
-- 保存资讯源配置、启用状态、作用域和最近一次拉取状态。
-- 拉取条目落库到 `intelligence_items`，保存标题、摘要、URL、来源、发布时间、拉取时间、市场与作用域。
-- 按 URL 去重；无 URL 条目使用 `no-url:intel:<hash>` 兜底键。
-- 支持 `symbol` / `market` / `sector` 作用域，以及 `vn` / `cn` / `hk` / `us` / `jp` / `kr` / `tw` / `global` 市场标记。
-- 拉取批处理采用 fail-open：单个源失败不会阻塞其他源或主分析链路。
-- 支持 retention 清理，避免资讯池无限增长。
+- Hỗ trợ cấu hình nguồn tin RSS / Atom qua HTTP(S).
+- Hỗ trợ nguồn NewsNow dạng HTTP JSON; mặc định có sẵn các nguồn tài chính phổ biến như tin nóng Cailian Press (CLS), cổ phiếu nóng Xueqiu, tin nhanh Wallstreetcn, Jin10 Data và sự kiện Gelonghui.
+- Hỗ trợ truy vấn các mẫu RSS/Atom/NewsNow có sẵn, và có thể tạo từ mẫu các nguồn tin có thể kiểm thử, bật/tắt; cũng có thể tạo toàn bộ nguồn mặc định có sẵn chỉ với một thao tác.
+- Lưu cấu hình nguồn tin, trạng thái bật, phạm vi (scope) và trạng thái lần lấy dữ liệu gần nhất.
+- Các mục lấy về được ghi vào `intelligence_items`, lưu tiêu đề, tóm tắt, URL, nguồn, thời gian đăng, thời gian lấy, thị trường và phạm vi.
+- Loại trùng theo URL; mục không có URL dùng khóa dự phòng `no-url:intel:<hash>`.
+- Hỗ trợ phạm vi `symbol` / `market` / `sector`, cùng các nhãn thị trường `vn` / `cn` / `hk` / `us` / `jp` / `kr` / `tw` / `global`.
+- Lô lấy dữ liệu dùng cơ chế fail-open: một nguồn lỗi không chặn các nguồn khác hay luồng phân tích chính.
+- Hỗ trợ dọn dẹp theo retention, tránh kho tin tức tăng trưởng vô hạn.
 
-## 安全边界
+## Ranh giới bảo mật
 
-自定义 URL 会做基础校验：
+URL tùy chỉnh được kiểm tra cơ bản:
 
-- 只允许绝对 `http` / `https` URL；
-- 禁止 URL 中携带 username/password；
-- 禁止 `localhost`、`.local`、回环地址、内网地址、链路本地地址、保留地址、共享地址段和组播地址；
-- 解析与拉取阶段显式禁用环境代理（如 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`），避免通过环境代理绕过校验边界；
-- 实际连接阶段会再次校验目标主机 DNS 解析结果，避免校验后解析漂移到受限地址；
-- 重定向后的最终 URL 也会再次校验；
-- 错误消息会脱敏常见 `token` / `key` / `secret` 查询参数。
+- Chỉ cho phép URL `http` / `https` tuyệt đối;
+- Cấm URL mang username/password;
+- Cấm `localhost`, `.local`, địa chỉ loopback, địa chỉ mạng nội bộ, địa chỉ link-local, địa chỉ dành riêng, dải địa chỉ dùng chung và địa chỉ multicast;
+- Ở giai đoạn phân giải và lấy dữ liệu, proxy môi trường bị vô hiệu hóa tường minh (như `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), tránh vượt qua ranh giới kiểm tra thông qua proxy môi trường;
+- Ở giai đoạn kết nối thực tế, kết quả phân giải DNS của host đích sẽ được kiểm tra lại, tránh việc sau khi kiểm tra, kết quả phân giải bị trôi sang địa chỉ bị hạn chế;
+- URL cuối cùng sau chuyển hướng cũng được kiểm tra lại;
+- Thông báo lỗi sẽ che (redact) các tham số truy vấn phổ biến như `token` / `key` / `secret`.
 
-明确非目标：不做反爬、模拟登录、Cookie 抓取或非授权门户直抓。
+Ngoài phạm vi rõ ràng: không chống chặn crawler, không giả lập đăng nhập, không lấy Cookie, không crawl trực tiếp các cổng thông tin không được phép.
 
-## 配置项
+## Mục cấu hình
 
 ```env
 NEWS_INTEL_RETENTION_DAYS=30
@@ -38,118 +38,118 @@ NEWS_INTEL_AUTO_FETCH_ENABLED=false
 NEWSNOW_BASE_URL=https://newsnow.busiyi.world
 ```
 
-`NEWSNOW_BASE_URL` 用于拼出 `GET {NEWSNOW_BASE_URL}/api/s?id=<source_id>`。
+`NEWSNOW_BASE_URL` dùng để ghép thành `GET {NEWSNOW_BASE_URL}/api/s?id=<source_id>`.
 
-`NEWS_INTEL_AUTO_FETCH_ENABLED` 默认关闭。设为 `true` 后，个股分析、Agent 分析和大盘复盘在读取本地资讯池前会先执行一次 fail-open 自动刷新：缺少内置资讯源时自动创建并启用默认源，已有但禁用的内置默认源会重新启用，然后拉取全部启用源并写入 `intelligence_items`。为避免每只股票重复请求外部站点，运行进程内有 60 分钟冷却；冷却内复用本地库数据。
+`NEWS_INTEL_AUTO_FETCH_ENABLED` mặc định tắt. Khi đặt `true`, phân tích từng mã, phân tích Agent và tổng kết thị trường sẽ chạy một lần làm mới tự động theo kiểu fail-open trước khi đọc kho tin tức cục bộ: nếu thiếu nguồn tin có sẵn thì tự động tạo và bật các nguồn mặc định, các nguồn mặc định có sẵn đã tồn tại nhưng bị tắt sẽ được bật lại, sau đó lấy dữ liệu từ toàn bộ nguồn đang bật và ghi vào `intelligence_items`. Để tránh gửi yêu cầu lặp lại tới trang ngoài cho từng mã cổ phiếu, trong tiến trình đang chạy có thời gian chờ (cooldown) 60 phút; trong thời gian chờ sẽ dùng lại dữ liệu trong kho cục bộ.
 
-**外部依赖兼容性说明：**
+**Lưu ý tương thích với phụ thuộc bên ngoài:**
 
-- **官方项目与部署指南**：https://github.com/qqhann/newsnow
-- **当前默认值** `https://newsnow.busiyi.world` 是公开示例实例，**非官方部署**，存在以下风险：
-  - 可能因官方维护、限流或停止服务而不可用
-  - 不保证稳定性、可靠性或数据准确性，仅用于演示和测试
-  - 每个用户都指向同一公开实例，可能遭遇限流
-- **生产环境强烈建议**：自建 NewsNow 实例或接入已确认可控的私有/企业部署，以确保稳定性和数据可靠性
+- **Dự án chính thức và hướng dẫn triển khai**: https://github.com/qqhann/newsnow
+- **Giá trị mặc định hiện tại** `https://newsnow.busiyi.world` là một instance mẫu công khai, **không phải bản triển khai chính thức**, có các rủi ro sau:
+  - Có thể không khả dụng do bảo trì chính thức, giới hạn tốc độ hoặc ngừng dịch vụ
+  - Không đảm bảo tính ổn định, độ tin cậy hay độ chính xác của dữ liệu, chỉ dùng để demo và kiểm thử
+  - Mọi người dùng đều trỏ tới cùng một instance công khai, có thể bị giới hạn tốc độ
+- **Môi trường production đặc biệt khuyến nghị**: tự dựng instance NewsNow hoặc kết nối tới bản triển khai riêng/doanh nghiệp đã xác nhận kiểm soát được, để đảm bảo tính ổn định và độ tin cậy của dữ liệu
 
-**API 契约兼容性核验（部署前必做）：**
+**Kiểm tra tương thích hợp đồng (contract) API (bắt buộc làm trước khi triển khai):**
 
-- 验证基础可达性和返回格式：
+- Xác minh khả năng truy cập cơ bản và định dạng trả về:
   ```bash
   curl -sS "${NEWSNOW_BASE_URL}/api/s?id=cls-hot" | python -c "import sys, json; data=json.load(sys.stdin); assert isinstance(data, dict) and isinstance(data.get('items'), list); print('OK')"
   ```
-- 详细字段兼容性可参考自动化测试：`test_newsnow_source_fetches_json_items`，涵盖 `status`、`id`、`items[].title`、`items[].url`/`mobileUrl`、`items[].pubDate`/`items[].extra.date` 等字段
-- **部署实例不在自动化上线保障范围内**；如果依赖公开示例实例，部署前务必在实际生产环境执行上述验证
+- Chi tiết tương thích trường có thể tham khảo test tự động: `test_newsnow_source_fetches_json_items`, bao gồm các trường `status`, `id`, `items[].title`, `items[].url`/`mobileUrl`, `items[].pubDate`/`items[].extra.date`, v.v.
+- **Instance triển khai không nằm trong phạm vi đảm bảo khi phát hành tự động**; nếu phụ thuộc vào instance mẫu công khai, nhất định phải chạy bước xác minh trên trong môi trường production thực tế trước khi triển khai
 
 ## API
 
-所有接口位于 `/api/v1/intelligence`。
+Mọi endpoint nằm dưới `/api/v1/intelligence`.
 
-- `POST /sources`：创建资讯源。
-- `GET /sources`：查询资讯源。
-- `GET /sources/templates?market=hk`：查询内置资讯源模板。
-- `POST /sources/templates/{template_id}`：从内置模板创建资讯源，可覆盖名称、启用状态、作用域和说明。
-- `POST /sources/defaults`：一键创建全部内置默认源；接口幂等，已存在的同名源会返回 `created=false`，不会重复插入。默认不传 `enabled` 时以 `false` 创建；如需默认启用可传 `{ "enabled": true }`。
-- `POST /sources/test`：测试 payload，不落库。
-- `POST /sources/{source_id}/fetch?dry_run=false`：拉取单个源。
-- `POST /sources/fetch-enabled`：fail-open 拉取全部启用源。
-- `GET /items?scope_type=market&market=cn&days=7`：查询资讯条目。
+- `POST /sources`: tạo nguồn tin.
+- `GET /sources`: truy vấn nguồn tin.
+- `GET /sources/templates?market=hk`: truy vấn các mẫu nguồn tin có sẵn.
+- `POST /sources/templates/{template_id}`: tạo nguồn tin từ mẫu có sẵn, có thể ghi đè tên, trạng thái bật, phạm vi và mô tả.
+- `POST /sources/defaults`: tạo toàn bộ nguồn mặc định có sẵn chỉ với một thao tác; endpoint có tính idempotent, nguồn cùng tên đã tồn tại sẽ trả về `created=false` và không bị chèn lặp. Mặc định nếu không truyền `enabled` thì tạo với `false`; nếu muốn bật mặc định có thể truyền `{ "enabled": true }`.
+- `POST /sources/test`: kiểm thử payload, không ghi vào cơ sở dữ liệu.
+- `POST /sources/{source_id}/fetch?dry_run=false`: lấy dữ liệu từ một nguồn.
+- `POST /sources/fetch-enabled`: lấy dữ liệu theo kiểu fail-open từ toàn bộ nguồn đang bật.
+- `GET /items?scope_type=market&market=cn&days=7`: truy vấn các mục tin tức.
 
-如果希望在本地 `.env`、Docker 或其他已显式透传环境变量的运行环境中自动完成“建源 -> 拉取 -> 入库 -> 分析消费”，设置：
+Nếu muốn tự động hoàn tất chuỗi "tạo nguồn -> lấy dữ liệu -> ghi vào kho -> phân tích sử dụng" trong `.env` cục bộ, Docker hoặc môi trường chạy khác đã truyền biến môi trường một cách tường minh, hãy đặt:
 
 ```env
 NEWS_INTEL_AUTO_FETCH_ENABLED=true
 ```
 
-该开关代表用户明确同意运行时访问已配置的外部 RSS/Atom/NewsNow HTTP 源；默认关闭是为了避免未确认的外部请求、公开 NewsNow 示例实例压力和分析 prompt 输入变化。
+Công tắc này thể hiện việc người dùng đồng ý rõ ràng cho phép runtime truy cập các nguồn HTTP RSS/Atom/NewsNow bên ngoài đã cấu hình; mặc định tắt là để tránh yêu cầu ra bên ngoài chưa được xác nhận, áp lực lên instance mẫu NewsNow công khai và thay đổi đầu vào prompt phân tích.
 
-> 说明：该开关只有在实际执行进程环境变量中可见时才会生效。仓库默认随带的 `00-daily-analysis.yml` 为 `env` 采用 allowlist 映射策略，未显式列入映射时，即便在仓库 Variables/Secrets 中设置同名变量也不会注入运行环境，因此默认 workflow 中不会自动接收该开关。若要在仓库自带每日分析任务里开启该能力，请在 workflow 中显式添加该变量透传，或改为本地/Docker 直接配置环境变量运行。
+> Lưu ý: công tắc này chỉ có hiệu lực khi hiển thị trong biến môi trường của tiến trình thực thi thực tế. `00-daily-analysis.yml` đi kèm mặc định trong repository dùng chiến lược ánh xạ allowlist cho `env`; nếu biến không được liệt kê tường minh trong ánh xạ thì ngay cả khi đặt biến cùng tên trong Variables/Secrets của repository cũng sẽ không được đưa vào môi trường chạy, vì vậy workflow mặc định không tự động nhận công tắc này. Nếu muốn bật tính năng này trong tác vụ phân tích hằng ngày đi kèm repository, hãy thêm tường minh việc truyền biến này trong workflow, hoặc chuyển sang cấu hình biến môi trường trực tiếp khi chạy cục bộ/Docker.
 
-## 越南语内置 RSS 源（market=vn）
+## Nguồn RSS tiếng Việt có sẵn (market=vn)
 
-本仓库默认 `SUPPORTED_MARKETS=vn`，因此内置了以下越南语财经 RSS 模板。它们免 API key，
-是越南市场最直接的新闻证据来源。与按需搜索（`src/search_service.py`）互补：即使一个
-搜索 API key 都没配，只要拉取过这些源，个股分析也能读到新闻面证据。
+Repository này mặc định `SUPPORTED_MARKETS=vn`, vì vậy có sẵn các mẫu RSS tài chính tiếng Việt sau. Chúng không cần API key,
+là nguồn bằng chứng tin tức trực tiếp nhất cho thị trường Việt Nam. Bổ trợ cho tìm kiếm theo yêu cầu (`src/search_service.py`): ngay cả khi
+không cấu hình một API key tìm kiếm nào, chỉ cần đã lấy dữ liệu từ các nguồn này, phân tích từng mã vẫn đọc được bằng chứng về mặt tin tức.
 
-| template_id | 来源 | 说明 |
+| template_id | Nguồn | Mô tả |
 | --- | --- | --- |
 | `vn-cafef-chung-khoan` | CafeF | Thị trường chứng khoán |
-| `vn-cafef-doanh-nghiep` | CafeF | Doanh nghiệp（个股事件密度最高） |
+| `vn-cafef-doanh-nghiep` | CafeF | Doanh nghiệp (mật độ sự kiện theo từng mã cao nhất) |
 | `vn-cafef-tai-chinh-ngan-hang` | CafeF | Tài chính ngân hàng |
 | `vn-cafef-vi-mo` | CafeF | Vĩ mô đầu tư |
 | `vn-vnexpress-kinh-doanh` | VnExpress | Kinh doanh |
 | `vn-vietstock-co-phieu` | Vietstock | Cổ phiếu |
 
-⚠️ Vietstock 必须用 `https://vietstock.vn/741/chung-khoan/co-phieu.rss`；
-`https://vietstock.vn/RSS/chung-khoan.rss` 返回 HTML 而非 RSS，不可用。
+⚠️ Vietstock bắt buộc dùng `https://vietstock.vn/741/chung-khoan/co-phieu.rss`;
+`https://vietstock.vn/RSS/chung-khoan.rss` trả về HTML chứ không phải RSS, không dùng được.
 
-启用方式（任选其一）：
+Cách bật (chọn một):
 
 ```bash
-# 一键创建并启用全部内置默认源
+# Tạo và bật toàn bộ nguồn mặc định có sẵn chỉ với một lệnh
 curl -s -X POST http://127.0.0.1:8765/api/v1/intelligence/sources/defaults \
      -H 'Content-Type: application/json' -d '{"enabled": true}'
 
-# 或在 .env 设置 NEWS_INTEL_AUTO_FETCH_ENABLED=true，由分析链路自动建源并拉取
+# Hoặc đặt NEWS_INTEL_AUTO_FETCH_ENABLED=true trong .env để luồng phân tích tự động tạo nguồn và lấy dữ liệu
 ```
 
-## NewsNow 默认源
+## Nguồn mặc định NewsNow
 
-NewsNow 不是 RSS，而是一个聚合热点平台。DSA 直接按 HTTP API 读取它的 JSON 返回，不需要 MCP：
+NewsNow không phải RSS mà là một nền tảng tổng hợp tin nóng. DSA đọc trực tiếp JSON trả về theo HTTP API của nó, không cần MCP:
 
 ```text
 GET {NEWSNOW_BASE_URL}/api/s?id=cls-hot
 ```
 
-本 PR 先接入以下财经相关默认源，保证流程能从“源配置 -> 拉取 -> 落库 -> 分析读取”跑通：
+PR này trước tiên kết nối các nguồn mặc định liên quan đến tài chính sau, đảm bảo luồng có thể chạy thông từ "cấu hình nguồn -> lấy dữ liệu -> ghi vào kho -> phân tích đọc":
 
-- `cls-hot`：财联社热门，偏 A 股和题材热点。
-- `xueqiu-hotstock`：雪球热门股票，偏个股关注度。
-- `wallstreetcn-quick`：华尔街见闻快讯，偏宏观、商品和市场事件。
-- `jin10`：金十数据，偏全球宏观和外盘事件。
-- `gelonghui`：格隆汇事件，偏港股和中概股上下文。
+- `cls-hot`: tin nóng Cailian Press (CLS), thiên về cổ phiếu A (Trung Quốc) và các chủ đề nóng.
+- `xueqiu-hotstock`: cổ phiếu nóng Xueqiu, thiên về mức độ quan tâm theo từng mã.
+- `wallstreetcn-quick`: tin nhanh Wallstreetcn, thiên về vĩ mô, hàng hóa và sự kiện thị trường.
+- `jin10`: Jin10 Data, thiên về vĩ mô toàn cầu và sự kiện thị trường nước ngoài.
+- `gelonghui`: sự kiện Gelonghui, thiên về ngữ cảnh cổ phiếu Hồng Kông và cổ phiếu khái niệm Trung Quốc niêm yết ở nước ngoài.
 
-如果需要更多国内平台，可以继续通过 `POST /sources` 手动添加 NewsNow 源，`source_type=newsnow`，`url` 填 `https://<your-newsnow>/api/s?id=<source_id>`。如果更偏好 RSS，也可以用 RSSHub 等合规 RSS 源继续按 `source_type=rss` 接入。
+Nếu cần thêm các nền tảng trong nước (Trung Quốc), có thể tiếp tục thêm thủ công nguồn NewsNow qua `POST /sources`, với `source_type=newsnow`, `url` điền `https://<your-newsnow>/api/s?id=<source_id>`. Nếu thích RSS hơn, cũng có thể dùng RSSHub hoặc các nguồn RSS hợp lệ khác để tiếp tục kết nối theo `source_type=rss`.
 
-## 后续接入建议
+## Đề xuất kết nối tiếp theo
 
-首版基线之上，分析链路会 best-effort 读取本地资讯池：
+Trên nền tảng phiên bản đầu tiên, luồng phân tích sẽ đọc kho tin tức cục bộ theo kiểu best-effort:
 
-- 个股传统分析会优先读取 `symbol=<股票代码>` 的资讯，并补充同市场 `market` 级资讯；内容追加到既有 `news_context`，随 AnalysisContextPack 摘要和历史 `news_content` 保存。
-- Agent 分析同样通过 `news_context` 注入本地资讯证据，避免 Agent 必须重新搜索才能看到已沉淀新闻。
-- 大盘复盘会把同市场 `market` 级资讯合并到市场新闻列表，Prompt、结构化 payload 和报告 news 字段都能看到来源链接。
-- 如果 `NEWS_INTEL_AUTO_FETCH_ENABLED=true`，上述入口会先 fail-open 自动刷新本地资讯池；刷新失败不会阻塞分析。
-- 本次能力仅新增本地资讯消费路径，不改模型名、provider/base URL、默认模型策略、回退策略、`save_context_snapshot` 前清理逻辑或运行时配置语义；兼容现有部署配置，回滚方式为清退本地资讯接入入口或移除本地资讯源配置/数据。
+- Phân tích truyền thống từng mã sẽ ưu tiên đọc tin tức có `symbol=<mã-cổ-phiếu>`, và bổ sung tin tức cấp `market` của cùng thị trường; nội dung được nối vào `news_context` sẵn có, và được lưu cùng tóm tắt AnalysisContextPack và `news_content` lịch sử.
+- Phân tích Agent cũng tiêm bằng chứng tin tức cục bộ qua `news_context`, tránh việc Agent phải tìm kiếm lại mới thấy được các tin đã lưu trữ.
+- Tổng kết thị trường sẽ gộp tin tức cấp `market` của cùng thị trường vào danh sách tin tức thị trường; Prompt, payload có cấu trúc và trường news của báo cáo đều thấy được liên kết nguồn.
+- Nếu `NEWS_INTEL_AUTO_FETCH_ENABLED=true`, các điểm vào nêu trên sẽ chạy làm mới tự động kho tin tức cục bộ theo kiểu fail-open trước; làm mới thất bại không chặn phân tích.
+- Tính năng lần này chỉ thêm đường tiêu thụ tin tức cục bộ, không đổi tên mô hình, provider/base URL, chiến lược mô hình mặc định, chiến lược fallback, logic dọn dẹp trước `save_context_snapshot` hay ngữ nghĩa cấu hình runtime; tương thích với cấu hình triển khai hiện có, cách rollback là gỡ bỏ điểm vào kết nối tin tức cục bộ hoặc xóa cấu hình/dữ liệu nguồn tin tức cục bộ.
 
-后续 PR 可以继续完善 NewsNow HTTP provider、报告 evidence 展示和 Web 设置/报告查看入口。
+Các PR tiếp theo có thể tiếp tục hoàn thiện NewsNow HTTP provider, phần hiển thị evidence trong báo cáo và điểm vào cài đặt Web/xem báo cáo.
 
-## 兼容性与回滚说明（Issue #1707）
+## Tương thích và rollback (Issue #1707)
 
-- 本功能不改动第三方 LLM provider 语义，不新增 provider/model/base URL/默认模型策略/运行时路由或配置迁移分支。
-- 结构化检测提示中的模型/API 兼容风险在本次改动中不成立：`news_context` 注入链路仅复用现有 LLM 分析输入构造流程（`src/core/pipeline.py`、`src/market_analyzer.py`、`src/analyzer.py`），且不新增 `.env` 写入、保存前清理、清空/回填逻辑。
-- 回滚方式：`revert` 本 PR；如需降级配置，仅需停用并移除本地资讯源配置（含 `sources` 表与 `intelligence_items` 存量）即可，不影响原有模型、provider 或其它历史分析链路。
+- Tính năng này không thay đổi ngữ nghĩa của LLM provider bên thứ ba, không thêm nhánh provider/model/base URL/chiến lược mô hình mặc định/định tuyến runtime hay di chuyển cấu hình.
+- Rủi ro tương thích mô hình/API trong cảnh báo phát hiện có cấu trúc không xảy ra trong thay đổi lần này: chuỗi tiêm `news_context` chỉ tái sử dụng luồng dựng đầu vào phân tích LLM hiện có (`src/core/pipeline.py`, `src/market_analyzer.py`, `src/analyzer.py`), và không thêm logic ghi `.env`, dọn dẹp trước khi lưu, xóa trắng/điền lại.
+- Cách rollback: `revert` PR này; nếu cần hạ cấp cấu hình, chỉ cần tắt và xóa cấu hình nguồn tin tức cục bộ (gồm bảng `sources` và dữ liệu tồn tại trong `intelligence_items`), không ảnh hưởng tới mô hình, provider gốc hay các luồng phân tích lịch sử khác.
 
-## PR 描述可复用内容（Issue #1707）
+## Nội dung có thể tái sử dụng cho mô tả PR (Issue #1707)
 
 - Refs: `#1707`
-- 兼容性结论：本次仅新增本地资讯消费链路，不改模型名/provider/base URL/默认模型策略/回退策略/保存前清理逻辑/运行时配置迁移。`news_context` 与 `market_review_payload` 的扩展为 best-effort 追加，不影响既有契约与兼容性边界。
-- 回滚方案：最小回滚路径为 `revert this PR`；如仅需降级接入，可在运行时停用并清理本地资讯源（`sources` 与 `intelligence_items`）。
+- Kết luận tương thích: lần này chỉ thêm luồng tiêu thụ tin tức cục bộ, không đổi tên mô hình/provider/base URL/chiến lược mô hình mặc định/chiến lược fallback/logic dọn dẹp trước khi lưu/di chuyển cấu hình runtime. Phần mở rộng `news_context` và `market_review_payload` là nối thêm theo kiểu best-effort, không ảnh hưởng tới hợp đồng (contract) và ranh giới tương thích hiện có.
+- Phương án rollback: đường rollback tối thiểu là `revert this PR`; nếu chỉ cần hạ cấp phần kết nối, có thể tắt và dọn dẹp nguồn tin tức cục bộ (`sources` và `intelligence_items`) khi chạy.

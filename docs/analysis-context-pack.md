@@ -1,319 +1,319 @@
-# AnalysisContextPack：P0 盘点、P1/P2 契约、P3 Runtime Consumption、P4 可见性、P5 数据质量、#1386 P6 联动与 #1389 P6 迁移回滚
+# AnalysisContextPack: kiểm kê P0, hợp đồng P1/P2, P3 Runtime Consumption, khả năng hiển thị P4, chất lượng dữ liệu P5, liên kết P6 của #1386 và di chuyển/rollback P6 của #1389
 
 > Ghi chú (VN-only): phân bố chip (`chip_distribution`) và dòng tiền A-share đã bị gỡ; các trường/khối `chip` / `capital_flow` nhắc tới bên dưới chỉ còn là mô tả lịch sử và luôn vắng mặt với mã Việt Nam.
 
-本页是 Issue #1389 的专题文档，用于记录当前 DSA 分析上下文的真实来源、消费路径、字段状态边界，以及 `AnalysisContextPack` 内部契约、builder、运行态消费、低敏可见性、数据质量评分、告警/持仓/历史/回测联动、迁移和回滚边界。P0 负责现状盘点和契约边界；P1 只新增内部 schema/envelope、block catalog、类型约定和脱敏序列化；P2 只从 pipeline 已有 artifacts 组装 pack；P3 只把低敏摘要接入普通分析和 Agent 初始 Prompt；P4 只把低敏 overview 接入历史详情、同步分析响应、completed task status 和 Web 报告页；P5 在同一 `PACK_VERSION = "1.0"` 内补齐数据质量评分、`fetch_failed` 状态、Prompt 数据限制和 overview 低敏展示；#1386 P6 复用同一公开 overview 做告警、持仓、历史、回测和通知联动，并在手动持仓分析时加入可选辅助 `portfolio` block；#1389 P6 只补齐文档、配置可见性、迁移和回滚说明，不新增 pack runtime、pack feature flag、DB migration 或 schema 版本。
+Trang này là tài liệu chuyên đề của Issue #1389, dùng để ghi lại nguồn thực tế, đường tiêu thụ, ranh giới trạng thái trường của ngữ cảnh phân tích DSA hiện tại, cùng hợp đồng nội bộ, builder, tiêu thụ ở runtime, khả năng hiển thị ít nhạy cảm, chấm điểm chất lượng dữ liệu, liên kết cảnh báo/danh mục/lịch sử/backtest, ranh giới di chuyển và rollback của `AnalysisContextPack`. P0 phụ trách kiểm kê hiện trạng và ranh giới hợp đồng; P1 chỉ thêm schema/envelope nội bộ, block catalog, quy ước kiểu và tuần tự hoá có che giấu dữ liệu; P2 chỉ lắp ráp pack từ các artifact sẵn có của pipeline; P3 chỉ đưa tóm tắt ít nhạy cảm vào phân tích thông thường và Prompt khởi đầu của Agent; P4 chỉ đưa overview ít nhạy cảm vào chi tiết lịch sử, phản hồi phân tích đồng bộ, completed task status và trang báo cáo Web; P5 trong cùng `PACK_VERSION = "1.0"` bổ sung chấm điểm chất lượng dữ liệu, trạng thái `fetch_failed`, giới hạn dữ liệu trong Prompt và hiển thị overview ít nhạy cảm; P6 của #1386 dùng lại cùng overview công khai để liên kết cảnh báo, danh mục, lịch sử, backtest và thông báo, đồng thời thêm block phụ trợ tuỳ chọn `portfolio` khi phân tích danh mục thủ công; P6 của #1389 chỉ bổ sung tài liệu, khả năng hiển thị cấu hình, hướng dẫn di chuyển và rollback, không thêm pack runtime, pack feature flag, DB migration hay phiên bản schema.
 
-## 术语与边界
+## Thuật ngữ và ranh giới
 
-当前仓库里有多种名为 context / snapshot 的数据面，P0 必须先消歧，避免把现有运行时结构误写成未来 pack。
+Repo hiện tại có nhiều bề mặt dữ liệu tên là context / snapshot, P0 phải phân định trước, tránh viết nhầm cấu trúc runtime hiện có thành pack tương lai.
 
-| 术语 | 当前含义 | 当前主要消费方 | P0 边界 |
+| Thuật ngữ | Ý nghĩa hiện tại | Bên tiêu thụ chính hiện tại | Ranh giới P0 |
 | --- | --- | --- | --- |
-| `storage.get_analysis_context()` | `src/storage.py` 中从数据库最近两天 OHLCV 生成的技术面简上下文，包含 `today`、`yesterday`、`volume_change_ratio`、`price_change_ratio`、`ma_status` 等。当前实现接收 `target_date`，但实际仍取最新两天数据。 | 普通分析主链路、Agent 工具 `get_analysis_context` | 记录为历史技术面输入来源，不把它直接等同于未来 pack。 |
-| `enhanced_context` | 普通分析中由 `src/core/pipeline.py` 基于 DB 简上下文、实时行情、筹码、趋势、基本面和语言信息增强后的 prompt 上下文。 | `src/analyzer.py` prompt 渲染、`_build_context_snapshot()` | 记录当前 prompt 输入面；P0 不改变字段名或结构。 |
-| `analysis_history.context_snapshot` | 分析完成后写入历史表的持久化快照。普通分析通常包含 `enhanced_context`、`news_content`、`realtime_quote_raw`、`chip_distribution_raw`；Agent 路径保存 `initial_context`。 | 历史详情、同步 analysis/status 响应、回测、部分基本面 fallback 展示 | 记录为持久化消费面；必须保留 `context_snapshot.enhanced_context.date` 兼容。 |
-| Agent executor message context | `AgentExecutor._build_user_message()` 注入首轮用户消息的上下文，适用于 `AGENT_ARCH=single` 路径，目前包含股票代码、报告类型、输出语言、`realtime_quote`、`chip_distribution`、`news_context`。 | 单 Agent 首轮 LLM 消息 | 记录当前首轮可见字段；P0 不补 runtime 注入。 |
-| Agent orchestrator `AgentContext` | `AgentOrchestrator._build_context()` 写入多 Agent 共享上下文，适用于 `AGENT_ARCH=multi` 路径，可预注入 `realtime_quote`、`daily_history`、`chip_distribution`、`trend_result`、`news_context`。 | Technical / Intel / Risk / Decision 多 Agent 链路 | 记录为 orchestrator 内部共享数据面；不预注入 `fundamental_context`，`trend_result` 是否存在取决于 caller 是否传入。 |
+| `storage.get_analysis_context()` | Ngữ cảnh kỹ thuật rút gọn trong `src/storage.py`, sinh từ OHLCV hai ngày gần nhất trong cơ sở dữ liệu, gồm `today`, `yesterday`, `volume_change_ratio`, `price_change_ratio`, `ma_status`, v.v. Cách triển khai hiện tại nhận `target_date`, nhưng thực tế vẫn lấy dữ liệu hai ngày mới nhất. | Luồng chính phân tích thông thường, công cụ Agent `get_analysis_context` | Ghi nhận là nguồn đầu vào kỹ thuật lịch sử, không đồng nhất trực tiếp với pack tương lai. |
+| `enhanced_context` | Ngữ cảnh prompt trong phân tích thông thường, do `src/core/pipeline.py` tăng cường dựa trên ngữ cảnh rút gọn từ DB, giá realtime, chip, xu hướng, cơ bản và thông tin ngôn ngữ. | Render prompt của `src/analyzer.py`, `_build_context_snapshot()` | Ghi nhận bề mặt đầu vào prompt hiện tại; P0 không đổi tên trường hay cấu trúc. |
+| `analysis_history.context_snapshot` | Snapshot được lưu vào bảng lịch sử sau khi phân tích xong. Phân tích thông thường thường gồm `enhanced_context`, `news_content`, `realtime_quote_raw`, `chip_distribution_raw`; đường Agent lưu `initial_context`. | Chi tiết lịch sử, phản hồi analysis/status đồng bộ, backtest, một phần hiển thị fallback dữ liệu cơ bản | Ghi nhận là bề mặt tiêu thụ đã lưu trữ; phải giữ tương thích `context_snapshot.enhanced_context.date`. |
+| Agent executor message context | Ngữ cảnh mà `AgentExecutor._build_user_message()` chèn vào tin nhắn người dùng lượt đầu, áp dụng cho đường `AGENT_ARCH=single`, hiện gồm mã cổ phiếu, loại báo cáo, ngôn ngữ đầu ra, `realtime_quote`, `chip_distribution`, `news_context`. | Tin nhắn LLM lượt đầu của single Agent | Ghi nhận các trường hiển thị ở lượt đầu hiện tại; P0 không bổ sung chèn runtime. |
+| Agent orchestrator `AgentContext` | Ngữ cảnh dùng chung đa Agent do `AgentOrchestrator._build_context()` ghi, áp dụng cho đường `AGENT_ARCH=multi`, có thể chèn sẵn `realtime_quote`, `daily_history`, `chip_distribution`, `trend_result`, `news_context`. | Chuỗi đa Agent Technical / Intel / Risk / Decision | Ghi nhận là bề mặt dữ liệu dùng chung nội bộ của orchestrator; không chèn sẵn `fundamental_context`, việc `trend_result` có tồn tại hay không tuỳ vào caller có truyền vào hay không. |
 
-## P0 范围与非目标
+## Phạm vi và phi mục tiêu của P0
 
-P0 的目标是让后续 P1/P2/P3 可以基于真实仓库边界设计 `AnalysisContextPack`，而不是提前改造运行时。
+Mục tiêu của P0 là để P1/P2/P3 sau này có thể thiết kế `AnalysisContextPack` dựa trên ranh giới thực tế của repo, thay vì cải tạo runtime trước.
 
-- P0 覆盖普通分析、Agent、告警、持仓、回测、历史、通知七条路径的上下文盘点。
-- P0 固定字段质量状态词；P1 已新增 `AnalysisContextPack` 内部 schema，但仍不新增 builder、不接入 runtime、不公开完整 pack。
-- P0 不新增 builder，不新增配置项，不新增数据库字段，不改变 API、报告、历史或通知 payload。
-- P0 不接入 runtime，不改 `src/` 分析、Agent、告警、持仓、回测或通知逻辑。
-- P0 不 pack 化 `market_review`、`market_light` 或大盘红绿灯专题快照；这些只作为历史快照中的其他 `report_kind` / 专题消费边界记录。
-- P0 当时不把 `fetch_failed` 加入字段质量状态词；P5 已在同一 1.0 umbrella 内追加该状态，用于明确区分“不支持”和“本次抓取失败”。
-- P0 不在 README 扩写实现细节；本页作为专题文档，由 `docs/INDEX.md` / `docs/INDEX_EN.md` 入口发现。
+- P0 bao phủ kiểm kê ngữ cảnh của bảy đường: phân tích thông thường, Agent, cảnh báo, danh mục, backtest, lịch sử, thông báo.
+- P0 cố định bộ từ trạng thái chất lượng trường; P1 đã thêm schema nội bộ `AnalysisContextPack`, nhưng vẫn không thêm builder, không nối vào runtime, không công khai pack đầy đủ.
+- P0 không thêm builder, không thêm mục cấu hình, không thêm trường cơ sở dữ liệu, không thay đổi payload API, báo cáo, lịch sử hay thông báo.
+- P0 không nối vào runtime, không sửa logic phân tích, Agent, cảnh báo, danh mục, backtest hay thông báo trong `src/`.
+- P0 không pack hoá `market_review`, `market_light` hay snapshot chuyên đề đèn giao thông thị trường; chúng chỉ được ghi nhận như `report_kind` khác trong snapshot lịch sử / ranh giới tiêu thụ chuyên đề.
+- P0 lúc đó không đưa `fetch_failed` vào bộ từ trạng thái chất lượng trường; P5 đã bổ sung trạng thái này trong cùng umbrella 1.0, dùng để phân biệt rõ "không hỗ trợ" và "lần lấy dữ liệu này thất bại".
+- P0 không viết thêm chi tiết triển khai vào README; trang này là tài liệu chuyên đề, được tìm thấy qua lối vào `docs/INDEX.md` / `docs/INDEX_EN.md`.
 
-## P1 内部契约
+## Hợp đồng nội bộ P1
 
-P1 落地 `src/schemas/analysis_context_pack.py`，只定义内部 schema/envelope，方便 P2 builder 和 P3 runtime 消费时复用同一结构。P1 不填充运行时数据、不新增 fetcher、不改变 Prompt、不写入 history/task/report metadata，也不把完整 pack 暴露到 API、Web、Bot、Desktop 或通知。
+P1 triển khai `src/schemas/analysis_context_pack.py`, chỉ định nghĩa schema/envelope nội bộ, để builder P2 và tiêu thụ runtime P3 dùng lại cùng một cấu trúc. P1 không điền dữ liệu runtime, không thêm fetcher, không thay đổi Prompt, không ghi vào history/task/report metadata, cũng không lộ pack đầy đủ ra API, Web, Bot, Desktop hay thông báo.
 
-P1 schema 包含：
+Schema P1 gồm:
 
-- `PACK_VERSION = "1.0"`，并通过 `AnalysisContextPack.pack_version` 标记契约版本。
-- `ContextFieldStatus`：P1 首版只允许 `available`、`missing`、`not_supported`、`fallback`、`stale`、`estimated`、`partial`；P5 已追加 `fetch_failed`，表示字段或数据块本次抓取明确失败，不代表整次分析失败。
-- `AnalysisSubject`：顶层身份槽，只包含 `code`、`stock_name`、`market`；`exchange`、`currency`、`industry` 留给后续扩展，P2 builder 不扩 P1 schema，也不重复新增 `identity` block。
-- `AnalysisContextItem`：字段级输入项，包含 `status`、`value`、`source`、`timestamp`、`fallback_from`、`missing_reason`、`warnings`、`metadata`。
-- `AnalysisContextBlock`：数据块级分组，包含 `status`、`items`、`source`、`timestamp`、`warnings`、`metadata`，其中 `items` 是 `Dict[str, AnalysisContextItem]`。
-- `DataQuality`：P1 只保留 `warnings` 与 `metadata` 容器；P5 已追加 `overall_score`、`level`、`block_scores`、`limitations`，仍保持低敏，不承载 raw payload。
-- `AnalysisContextPack`：顶层 envelope，包含 `pack_version`、`subject`、`phase`、`blocks`、`data_quality`、`metadata`、`created_at`。
+- `PACK_VERSION = "1.0"`, và đánh dấu phiên bản hợp đồng qua `AnalysisContextPack.pack_version`.
+- `ContextFieldStatus`: bản đầu của P1 chỉ cho phép `available`, `missing`, `not_supported`, `fallback`, `stale`, `estimated`, `partial`; P5 đã bổ sung `fetch_failed`, biểu thị trường hoặc khối dữ liệu đã lấy thất bại rõ ràng ở lần này, không có nghĩa toàn bộ lần phân tích thất bại.
+- `AnalysisSubject`: slot định danh cấp cao nhất, chỉ gồm `code`, `stock_name`, `market`; `exchange`, `currency`, `industry` để dành cho mở rộng sau, builder P2 không mở rộng schema P1, cũng không thêm lặp block `identity`.
+- `AnalysisContextItem`: mục đầu vào cấp trường, gồm `status`, `value`, `source`, `timestamp`, `fallback_from`, `missing_reason`, `warnings`, `metadata`.
+- `AnalysisContextBlock`: nhóm cấp khối dữ liệu, gồm `status`, `items`, `source`, `timestamp`, `warnings`, `metadata`, trong đó `items` là `Dict[str, AnalysisContextItem]`.
+- `DataQuality`: P1 chỉ giữ container `warnings` và `metadata`; P5 đã bổ sung `overall_score`, `level`, `block_scores`, `limitations`, vẫn giữ ít nhạy cảm, không mang raw payload.
+- `AnalysisContextPack`: envelope cấp cao nhất, gồm `pack_version`, `subject`, `phase`, `blocks`, `data_quality`, `metadata`, `created_at`.
 
-时间字段约定：
+Quy ước trường thời gian:
 
-- `AnalysisContextPack.created_at` 使用 `datetime`，由 `model_dump(mode="json")` 输出 ISO 8601 字符串。
-- `AnalysisContextItem.timestamp` 与 `AnalysisContextBlock.timestamp` 使用 `Optional[str]`，约定为 ISO 8601 datetime 字符串；P1 schema 在构造时校验该格式，date-only、自然语言时间或斜杠分隔日期会被拒绝；P2 builder 复用现有 artifact 时间戳时不做强制二次转换。
+- `AnalysisContextPack.created_at` dùng `datetime`, được `model_dump(mode="json")` xuất thành chuỗi ISO 8601.
+- `AnalysisContextItem.timestamp` và `AnalysisContextBlock.timestamp` dùng `Optional[str]`, quy ước là chuỗi datetime ISO 8601; schema P1 kiểm tra định dạng này khi khởi tạo, chỉ có ngày (date-only), thời gian bằng ngôn ngữ tự nhiên hoặc ngày phân tách bằng dấu gạch chéo sẽ bị từ chối; builder P2 khi dùng lại timestamp của artifact hiện có thì không ép chuyển đổi lần hai.
 
-状态语义：
+Ngữ nghĩa trạng thái:
 
-- `block.status` 表示整块可用性。
-- `item.status` 表示字段级质量。
-- P1 不实现 `item.status` 到 `block.status` 的自动聚合推导。
+- `block.status` biểu thị khả năng dùng được của cả khối.
+- `item.status` biểu thị chất lượng cấp trường.
+- P1 không triển khai suy ra tự động tổng hợp từ `item.status` lên `block.status`.
 
-P1 Block Catalog：
+P1 Block Catalog:
 
-| block key | P1 语义 | P1 边界 |
+| block key | Ngữ nghĩa P1 | Ranh giới P1 |
 | --- | --- | --- |
-| `quote` | 实时行情和报价相关输入 | 只定义可表达位置，不抓取或填充数据。 |
-| `daily_bars` | 完整日线窗口和最近完整日线日期 | P1 不判断 partial bar。 |
-| `technical` | 技术指标、量价结构和形态 | P1 不生成指标。 |
-| `fundamentals` | 估值、成长、盈利、财报和股东回报 | P1 不新增基本面 fetcher。 |
-| `news` | 新闻、公告、舆情和催化事件输入 | P1 不改变新闻搜索。 |
-| `portfolio` | 是否持仓、账户摘要、成本、数量、仓位和 stale 摘要 | P1 不纳入交易流水、现金流水或完整账户隐私数据。 |
-| `chip` / `capital_flow` | 筹码、资金流和主力行为 | 后续扩展键，P1 只允许契约表达。 |
-| `events` / `market_context` | 风险事件、市场宽度、指数、板块和热点环境 | 后续扩展键，不把 `market_review` / `market_light` 作为首版单股 pack。 |
+| `quote` | Đầu vào liên quan tới giá realtime và báo giá | Chỉ định nghĩa vị trí có thể biểu đạt, không lấy hay điền dữ liệu. |
+| `daily_bars` | Cửa sổ nến ngày đầy đủ và ngày của nến ngày đầy đủ gần nhất | P1 không phán đoán partial bar. |
+| `technical` | Chỉ báo kỹ thuật, cấu trúc giá-khối lượng và mô hình | P1 không sinh chỉ báo. |
+| `fundamentals` | Định giá, tăng trưởng, lợi nhuận, báo cáo tài chính và lợi ích cổ đông | P1 không thêm fetcher dữ liệu cơ bản. |
+| `news` | Đầu vào tin tức, công bố thông tin, dư luận và sự kiện xúc tác | P1 không thay đổi tìm kiếm tin tức. |
+| `portfolio` | Có nắm giữ hay không, tóm tắt tài khoản, giá vốn, số lượng, tỷ trọng vị thế và tóm tắt stale | P1 không đưa vào lịch sử giao dịch, dòng tiền mặt hay dữ liệu riêng tư đầy đủ của tài khoản. |
+| `chip` / `capital_flow` | Chip, dòng tiền và hành vi dòng tiền lớn | Khoá mở rộng sau này, P1 chỉ cho phép biểu đạt trong hợp đồng. |
+| `events` / `market_context` | Sự kiện rủi ro, độ rộng thị trường, chỉ số, ngành và môi trường điểm nóng | Khoá mở rộng sau này, không coi `market_review` / `market_light` là pack đơn mã của bản đầu. |
 
-`phase` 字段只接收 #1386 `MarketPhaseContext.to_dict()` 产物，保持 `Dict[str, Any]`，不重新定义 phase enum 或 phase 子模型。
+Trường `phase` chỉ nhận sản phẩm `MarketPhaseContext.to_dict()` của #1386, giữ `Dict[str, Any]`, không định nghĩa lại phase enum hay sub-model của phase.
 
-脱敏边界：
+Ranh giới che giấu dữ liệu:
 
-- `AnalysisContextPack.to_safe_dict()` 先执行 `model_dump(mode="json")`，再调用 `redact_sensitive_mapping()`。
-- `redact_sensitive_mapping()` 只做 dict/list 的 key-based 递归脱敏，命中 `api_key`、`access_token`、`refresh_token`、`authorization_header`、`webhook_url`、`password`、`cookie`、`secret`、`token`、`sendkey`、`license_key` 等敏感键或短语时把值替换为 `[REDACTED]`。
-- P1 不扫描普通字符串值，不做 URL 正则脱敏，不把 `data_api` 或裸 `api` / `key` 当作敏感命中，避免把本契约扩展成通用 secrets engine。
+- `AnalysisContextPack.to_safe_dict()` chạy `model_dump(mode="json")` trước, rồi gọi `redact_sensitive_mapping()`.
+- `redact_sensitive_mapping()` chỉ che giấu đệ quy dict/list dựa trên key, khi khớp các key hoặc cụm nhạy cảm như `api_key`, `access_token`, `refresh_token`, `authorization_header`, `webhook_url`, `password`, `cookie`, `secret`, `token`, `sendkey`, `license_key` thì thay giá trị bằng `[REDACTED]`.
+- P1 không quét giá trị chuỗi thông thường, không che giấu URL bằng regex, không coi `data_api` hay `api` / `key` trần là trúng khoá nhạy cảm, tránh mở rộng hợp đồng này thành một secrets engine tổng quát.
 
-## P2 Builder 契约
+## Hợp đồng Builder P2
 
-P2 新增 `AnalysisContextBuilder`，但首版只做 assembler：从普通分析 pipeline 已经拿到的 artifacts 组装内部 `AnalysisContextPack`。Issue 验收项里的“复用现有数据源”在本 slice 中解释为复用 pipeline 已 fetch 的 `realtime_quote`、`base_context`、`enhanced_context`、`trend_result`、`chip_data`、`fundamental_context`、`news_context` 等 artifacts；builder 本身 zero-fetch，不调用 DB、fetcher、SearchService、Agent 工具或具体 provider。
+P2 thêm `AnalysisContextBuilder`, nhưng bản đầu chỉ làm assembler: lắp ráp `AnalysisContextPack` nội bộ từ các artifact mà pipeline phân tích thông thường đã có. Mục nghiệm thu "dùng lại nguồn dữ liệu hiện có" trong Issue được diễn giải trong slice này là dùng lại các artifact pipeline đã fetch như `realtime_quote`, `base_context`, `enhanced_context`, `trend_result`, `chip_data`, `fundamental_context`, `news_context`; bản thân builder là zero-fetch, không gọi DB, fetcher, SearchService, công cụ Agent hay provider cụ thể nào.
 
-P2 输入契约使用 `PipelineAnalysisArtifacts`：`code`、`stock_name`、`market`、`phase`、`base_context`、`enhanced_context`、`realtime_quote`、`trend_result`、`chip_data`、`fundamental_context`、`news_context`、`news_result_count`、`metadata`。单股 `build()` 与批量 `build_batch()` 复用同一结构，避免 P3 runtime 接入时再次改签名。
+Hợp đồng đầu vào P2 dùng `PipelineAnalysisArtifacts`: `code`, `stock_name`, `market`, `phase`, `base_context`, `enhanced_context`, `realtime_quote`, `trend_result`, `chip_data`, `fundamental_context`, `news_context`, `news_result_count`, `metadata`. `build()` đơn mã và `build_batch()` hàng loạt dùng chung cấu trúc này, tránh phải đổi chữ ký lần nữa khi nối runtime ở P3.
 
-P2 block 组装边界：
+Ranh giới lắp ráp block của P2:
 
-- `subject` 仍只写 `code`、`stock_name`、`market` 三字段，不扩 `AnalysisSubject`。
-- `phase` 只接收传入的 `MarketPhaseContext.to_dict()` 产物，不从 `enhanced_context` 反推。
-- `quote` 从 `realtime_quote` 组装；缺失为 `missing`；`source=fallback` 或显式 `fallback_from` 映射为 `fallback`，但 `source` 保留真实成功源；`fallback_from` 只在 artifact/metadata 显式提供时填写，否则只记录稳定 warning code，不伪造 provider 链。
-- `quote` 会透传 #1386 P3 的 `fetched_at`、`provider_timestamp`、`is_stale`、`stale_seconds`、`fallback_from`。状态优先级固定为 `STALE > FALLBACK > AVAILABLE`：`is_stale=True`、`price_stale`、`quote_stale`、`quote_stale_seconds` 等显式 marker 标为 `stale`；`stale_seconds` 且 `is_stale=False` 只是元数据，不单独推断 stale。builder 只映射上游 artifact，不做质量评分。
-- `daily_bars` 只表达完整日线窗口，优先读 `base_context.today`、`base_context.yesterday`、`base_context.date`、`base_context.data_missing`；date-only 放入 `value` 或 `metadata`，不写入 `timestamp`。
-- `enhanced_context.today` 上的 `is_partial_bar`、`is_estimated`、`estimated_fields` 优先进入 `technical`；缺失时仍兼容 `enhanced_context.today.data_source` 为 `realtime:*` 的旧 heuristic。partial/estimated 只进入 `technical`，`daily_bars` 不承载 partial/estimated，warning 使用 `intraday_realtime_overlay`。
-- `technical` 优先复用 `trend_result.to_dict()`；无 trend artifact 时为 `missing`。
-- `chip` 复用 `chip_data.to_dict()`；无 chip artifact 默认 `missing`，只有输入 metadata/artifact 明确 not_supported 时才标 `not_supported`。
-- `fundamentals` 只读 `fundamental_context` 参数；`ok` 映射为 `available`，`not_supported` 映射为 `not_supported`，`partial` 映射为 `partial`，P5 后 `failed` 映射为 `fetch_failed` + 稳定 reason code `fundamental_pipeline_failed`；不写入 `errors[]` 原文。
-- `news` 非空白字符串为 `available`，空白或缺失为 `missing`；`news_result_count` 写入 pack metadata。
+- `subject` vẫn chỉ ghi ba trường `code`, `stock_name`, `market`, không mở rộng `AnalysisSubject`.
+- `phase` chỉ nhận sản phẩm `MarketPhaseContext.to_dict()` được truyền vào, không suy ngược từ `enhanced_context`.
+- `quote` được lắp từ `realtime_quote`; thiếu thì là `missing`; `source=fallback` hoặc `fallback_from` tường minh được ánh xạ thành `fallback`, nhưng `source` giữ nguồn thành công thực tế; `fallback_from` chỉ được điền khi artifact/metadata cung cấp tường minh, nếu không chỉ ghi warning code ổn định, không giả tạo chuỗi provider.
+- `quote` truyền thẳng `fetched_at`, `provider_timestamp`, `is_stale`, `stale_seconds`, `fallback_from` của P3 #1386. Thứ tự ưu tiên trạng thái cố định là `STALE > FALLBACK > AVAILABLE`: các marker tường minh như `is_stale=True`, `price_stale`, `quote_stale`, `quote_stale_seconds` được đánh dấu `stale`; `stale_seconds` kèm `is_stale=False` chỉ là metadata, không tự suy ra stale. Builder chỉ ánh xạ artifact upstream, không chấm điểm chất lượng.
+- `daily_bars` chỉ biểu đạt cửa sổ nến ngày đầy đủ, ưu tiên đọc `base_context.today`, `base_context.yesterday`, `base_context.date`, `base_context.data_missing`; date-only đặt vào `value` hoặc `metadata`, không ghi vào `timestamp`.
+- `is_partial_bar`, `is_estimated`, `estimated_fields` trên `enhanced_context.today` được ưu tiên đưa vào `technical`; khi thiếu vẫn tương thích heuristic cũ là `enhanced_context.today.data_source` có dạng `realtime:*`. partial/estimated chỉ đi vào `technical`, `daily_bars` không mang partial/estimated, warning dùng `intraday_realtime_overlay`.
+- `technical` ưu tiên dùng lại `trend_result.to_dict()`; không có trend artifact thì là `missing`.
+- `chip` dùng lại `chip_data.to_dict()`; không có chip artifact thì mặc định `missing`, chỉ khi metadata/artifact đầu vào ghi rõ not_supported mới đánh dấu `not_supported`.
+- `fundamentals` chỉ đọc tham số `fundamental_context`; `ok` ánh xạ thành `available`, `not_supported` ánh xạ thành `not_supported`, `partial` ánh xạ thành `partial`, sau P5 `failed` ánh xạ thành `fetch_failed` + reason code ổn định `fundamental_pipeline_failed`; không ghi nguyên văn `errors[]`.
+- `news` là chuỗi khác khoảng trắng thì `available`, rỗng/khoảng trắng hoặc thiếu thì `missing`; `news_result_count` ghi vào pack metadata.
 
-P2 不组装 `portfolio`、`events`、`market_context`，也不把 `capital_flow` 拆成独立 block；首版只把它保留在 fundamentals 的 coverage/source chain metadata 中。P2 当时也不改变 Prompt、不让普通分析或 Agent runtime 消费 pack、不写入 history/task/report metadata、不暴露完整 pack 到 API/Web/Bot/Desktop/通知；P5 只在现有 builder 上追加低敏评分、`fetch_failed` 细分和 Prompt 限制，不新增 fetcher。
+P2 không lắp `portfolio`, `events`, `market_context`, cũng không tách `capital_flow` thành block độc lập; bản đầu chỉ giữ nó trong coverage/source chain metadata của fundamentals. P2 lúc đó cũng không thay đổi Prompt, không để phân tích thông thường hay runtime Agent tiêu thụ pack, không ghi vào history/task/report metadata, không lộ pack đầy đủ ra API/Web/Bot/Desktop/thông báo; P5 chỉ bổ sung trên builder hiện có phần chấm điểm ít nhạy cảm, phân loại chi tiết `fetch_failed` và giới hạn Prompt, không thêm fetcher.
 
 ## P3 Runtime Consumption
 
-P3 在 P2 `AnalysisContextBuilder` 之后接入运行态消费，但消费面限定为低敏 `analysis_context_pack_summary`。`StockAnalysisPipeline` 是 summary 的唯一生产者：在普通分析路径和 Agent 路径内完成 `PipelineAnalysisArtifacts` -> `AnalysisContextBuilder.build()` -> `format_analysis_context_pack_prompt_section()`，下游 analyzer、single-agent、multi-agent 只接收 summary 字符串，不自行构造完整 pack，也不读取 `AnalysisContextPack.to_safe_dict()` 的 block item 原始值。
+P3 nối tiêu thụ runtime sau `AnalysisContextBuilder` của P2, nhưng bề mặt tiêu thụ giới hạn ở `analysis_context_pack_summary` ít nhạy cảm. `StockAnalysisPipeline` là bên sản xuất duy nhất của summary: trong đường phân tích thông thường và đường Agent, nó hoàn tất `PipelineAnalysisArtifacts` -> `AnalysisContextBuilder.build()` -> `format_analysis_context_pack_prompt_section()`, các bên downstream analyzer, single-agent, multi-agent chỉ nhận chuỗi summary, không tự xây pack đầy đủ, cũng không đọc giá trị gốc của block item trong `AnalysisContextPack.to_safe_dict()`.
 
-普通分析 Prompt 的顺序固定为：基础信息 -> #1386 `market_phase_context` 渲染区块 -> `analysis_context_pack_summary` -> 技术面、实时行情、新闻等既有区块。`analysis_context_pack_summary` 只包含 subject、`pack_version`、block `status` / `source` / `warnings` / `missing_reason`、`metadata.news_result_count`、`data_quality.warnings` 和 P5 低敏数据限制，不得输出 `news.content`、`trend_result`、`chip`、`fundamental_context` 等原始 payload。
+Thứ tự Prompt của phân tích thông thường cố định là: thông tin cơ bản -> khối render `market_phase_context` của #1386 -> `analysis_context_pack_summary` -> các khối sẵn có như kỹ thuật, giá realtime, tin tức. `analysis_context_pack_summary` chỉ gồm subject, `pack_version`, `status` / `source` / `warnings` / `missing_reason` của block, `metadata.news_result_count`, `data_quality.warnings` và giới hạn dữ liệu ít nhạy cảm của P5, không được xuất raw payload như `news.content`, `trend_result`, `chip`, `fundamental_context`.
 
-Agent 路径同样只传 summary。`AgentExecutor._build_user_message()` 在 market phase 段之后、pre-fetched JSON 之前插入 summary；`AgentOrchestrator._build_context()` 只把 summary 放入 `ctx.meta["analysis_context_pack_summary"]`，禁止写入 `ctx.data`；`BaseAgent._build_messages()` 在 market phase user message 之后、`_inject_cached_data()` 之前插入 summary。Agent 路径会在 `_ensure_agent_history()` 预取后读取一次 `storage.get_analysis_context()` 作为 `daily_bars` 的低敏状态来源，读取失败或无可用上下文时才标记 `daily_bars_missing`，该读取 fail-open 且不把日线原始 payload 写入 Agent runtime context。Agent 首轮没有复用普通分析新闻检索，`news` block 为 `missing` 是当前 P3 的预期状态。
+Đường Agent cũng chỉ truyền summary. `AgentExecutor._build_user_message()` chèn summary sau đoạn market phase, trước pre-fetched JSON; `AgentOrchestrator._build_context()` chỉ đặt summary vào `ctx.meta["analysis_context_pack_summary"]`, cấm ghi vào `ctx.data`; `BaseAgent._build_messages()` chèn summary sau user message của market phase, trước `_inject_cached_data()`. Đường Agent sau bước prefetch `_ensure_agent_history()` sẽ đọc `storage.get_analysis_context()` một lần làm nguồn trạng thái ít nhạy cảm cho `daily_bars`, chỉ khi đọc thất bại hoặc không có ngữ cảnh khả dụng mới đánh dấu `daily_bars_missing`, lần đọc này fail-open và không ghi raw payload nến ngày vào runtime context của Agent. Lượt đầu của Agent không dùng lại tìm kiếm tin tức của phân tích thông thường, nên block `news` là `missing` là trạng thái dự kiến của P3 hiện tại.
 
-P3 当时不持久化完整 pack，不新增 API/Web/Bot/Desktop 字段，不改变报告 JSON schema，不把 summary 写入 `analysis_history.context_snapshot`、task status 或 report metadata；history snapshot 和 diagnostic snapshot 会剥离 `market_phase_context`、`analysis_context_pack`、`analysis_context_pack_summary` 等 runtime prompt key。P4 在此基础上新增低敏 overview，可见性只覆盖历史详情、同步分析响应、completed task status 和 Web 报告页；P5 继续复用 summary 消费路径，不改 LLM 输出 JSON schema。Agent 工具级 pack cache 复用仍是后续工作。
+P3 lúc đó không lưu trữ pack đầy đủ, không thêm trường API/Web/Bot/Desktop, không thay đổi JSON schema của báo cáo, không ghi summary vào `analysis_history.context_snapshot`, task status hay report metadata; history snapshot và diagnostic snapshot sẽ loại bỏ các runtime prompt key như `market_phase_context`, `analysis_context_pack`, `analysis_context_pack_summary`. P4 trên nền đó thêm overview ít nhạy cảm, khả năng hiển thị chỉ bao phủ chi tiết lịch sử, phản hồi phân tích đồng bộ, completed task status và trang báo cáo Web; P5 tiếp tục dùng lại đường tiêu thụ summary, không đổi JSON schema đầu ra của LLM. Việc dùng lại pack cache ở cấp công cụ Agent vẫn là việc sau này.
 
 ## #1381 Daily Market Context
 
-#1381 在 AnalysisContextPack 之外新增一个小型每日大盘环境摘要通道，避免把 `market_review` / `market_light` 直接 pack 化。`DAILY_MARKET_CONTEXT_ENABLED` 默认开启；当 `MARKET_REVIEW_ENABLED=true` 且 `DAILY_MARKET_CONTEXT_ENABLED=true` 时，`StockAnalysisPipeline` 会按个股市场（`cn` / `hk` / `us`）加载当日大盘上下文：优先复用 `analysis_history(code=MARKET, report_type=market_review)` 中同日同市场记录；没有同日记录时才调用 `run_market_review(..., return_structured=True, send_notification=False)` 生成本次上下文，且通过进程内 cache 避免同一 Pipeline 重复生成，并在 CLI/定时任务并发路径上通过 market review lock 串行化生成。`DAILY_MARKET_CONTEXT_ENABLED=false` 只关闭个股分析的低敏摘要注入与保守护栏，不关闭大盘复盘本身。
+#1381 thêm một kênh tóm tắt môi trường thị trường hằng ngày cỡ nhỏ bên ngoài AnalysisContextPack, tránh pack hoá trực tiếp `market_review` / `market_light`. `DAILY_MARKET_CONTEXT_ENABLED` mặc định bật; khi `MARKET_REVIEW_ENABLED=true` và `DAILY_MARKET_CONTEXT_ENABLED=true`, `StockAnalysisPipeline` sẽ nạp ngữ cảnh thị trường trong ngày theo thị trường của cổ phiếu (`cn` / `hk` / `us`): ưu tiên dùng lại bản ghi cùng ngày cùng thị trường trong `analysis_history(code=MARKET, report_type=market_review)`; chỉ khi không có bản ghi cùng ngày mới gọi `run_market_review(..., return_structured=True, send_notification=False)` để sinh ngữ cảnh cho lần này, đồng thời dùng cache trong tiến trình để tránh cùng một Pipeline sinh lặp, và trên các đường chạy đồng thời của CLI/tác vụ định kỳ thì tuần tự hoá việc sinh bằng market review lock. `DAILY_MARKET_CONTEXT_ENABLED=false` chỉ tắt việc chèn tóm tắt ít nhạy cảm và guardrail thận trọng vào phân tích cổ phiếu, không tắt bản thân tổng kết thị trường.
 
-**Background：**`#1381` 聚焦单股分析的当日大盘上下文复用与回退控制，不改变现有日内阶段、日报或状态建模架构。该段与 `docs/CHANGELOG.md` [Unreleased] 的 #1381 条目保持一致，可作为本轮变更说明的收敛边界。
-**Scope（本轮实现范围）：**`#1381` 仅覆盖后端 runtime 的大盘上下文注入、当日/目标交易日复用控制与保守护栏；不包含独立 API、Web 阶段结果独立展示、四阶段日报结构化持久化或新增日报状态表。涉及主要入口为 `main.py`（调度与 `--no-market-review`）、`src/core/pipeline.py`、`src/core/market_review.py`、`src/services/daily_market_context.py`、`src/analyzer.py`、`src/analysis_context_pack_overview.py`、`src/agent/executor.py`、`src/agent/orchestrator.py`、`src/agent/agents/base_agent.py`、`src/daily_market_context_guardrail.py`；Web 侧仅同步 `DAILY_MARKET_CONTEXT_ENABLED` 设置项文案/帮助，不新增阶段结果展示。
-**验收闭环边界：**本 PR 仅对应 `#1381` 的 runtime 接入与护栏子目标；除非独立 API、Web 阶段展示、四阶段日报持久化和日报状态表已在后续变更中落地并验证，否则不得把 Issue #1381 标记为完整验收通过。
-**Acceptance Criteria（验收边界）：**本轮仅按 runtime 与配置入口验收，不纳入 PR 过程中的 API/Web UI 独立阶段展示验收。当前验收路径限制为 `tests/test_main_schedule_mode.py`、`tests/test_pipeline_daily_market_context.py`、`tests/test_daily_market_context.py`、`tests/test_daily_market_context_guardrail.py`、`tests/test_agent_executor.py`、`tests/test_config_env_compat.py`、`tests/test_config_registry.py` 和 `apps/dsa-web/tests/system_config_i18n.test.ts`。重点覆盖项为：`--no-market-review` 禁止触发大盘复盘生成、`DAILY_MARKET_CONTEXT_ENABLED=false` 关闭个股上下文注入但保留大盘复盘、单次 schedule 复用同一 `target_date`、多市场上下文加载（`cn,us`）、`daily_market_context` 只在同一次分析主链路注入一次、普通分析与 Agent 路径应用护栏且不泄漏原始 `market_review_payload`。
-**Compatibility/Risk（兼容与风险）：**`#1381` 不改变 `provider/model/base_url`、默认模型或配置清理/回填/迁移语义；不新增数据库或运行时配置表变更。`main.py::_bootstrap_environment`、`src/core/pipeline.py`、`src/analyzer.py`、`src/agent/executor.py`、`src/agent/orchestrator.py`、`src/agent/agents/base_agent.py`、`src/services/daily_market_context.py`、`src/daily_market_context_guardrail.py` 只在既有读取链路消费 LLM 与市场复盘上下文，不新增 `SystemConfig` 保存或回写分支。官方兼容依据沿用 `LiteLLM OpenAI-compatible` 与 `OpenAI Chat Completion`（见后文“兼容性证据与核验边界”）；回滚方式为常规发布回滚（撤销相关提交），如必要可配合重启并清理 `env_file` / `--env-file` / 进程级同名环境覆盖项，恢复用户历史持久化配置。
-**兼容性证据与核验边界：**本轮仅复用既有 LLM 配置链路读取配置，不新增 `.env` 写入分支，不新增配置迁移/清理/回写入口。官方依据沿用：`LiteLLM OpenAI-compatible` <https://docs.litellm.ai/docs/providers/openai_compatible>、`OpenAI Chat Completion` <https://platform.openai.com/docs/api-reference/chat/create>；版本约束见 `requirements.txt`（`litellm`、`openai`）当前窗口。可回溯代码路径：`main.py::_bootstrap_environment`、`src/analyzer.py::_init_litellm`、`src/agent/agents/base_agent.py::_get_analyzer_config`（仅读取）、`src/agent/executor.py`、`src/agent/orchestrator.py`、`src/core/pipeline.py`、`src/services/daily_market_context.py`、`src/daily_market_context_guardrail.py`。回归核验点为 `tests/test_config_env_compat.py`、`tests/test_config_registry.py`、`tests/test_system_config_service.py`、`tests/test_system_config_api.py`、`tests/test_llm_channel_config.py`、`tests/test_market_review_runtime.py`。
+**Background:** `#1381` tập trung vào việc dùng lại ngữ cảnh thị trường trong ngày và kiểm soát quay lui cho phân tích đơn mã, không thay đổi kiến trúc giai đoạn trong phiên, báo cáo ngày hay mô hình hoá trạng thái hiện có. Đoạn này nhất quán với mục #1381 trong [Unreleased] của `docs/CHANGELOG.md`, có thể dùng làm ranh giới hội tụ cho mô tả thay đổi của đợt này.
+**Scope (phạm vi triển khai của đợt này):** `#1381` chỉ bao phủ việc chèn ngữ cảnh thị trường ở runtime backend, kiểm soát dùng lại theo ngày hiện tại/ngày giao dịch mục tiêu và guardrail thận trọng; không gồm API độc lập, hiển thị riêng kết quả giai đoạn trên Web, lưu trữ có cấu trúc báo cáo ngày bốn giai đoạn hay bảng trạng thái báo cáo ngày mới. Các lối vào chính liên quan là `main.py` (lập lịch và `--no-market-review`), `src/core/pipeline.py`, `src/core/market_review.py`, `src/services/daily_market_context.py`, `src/analyzer.py`, `src/analysis_context_pack_overview.py`, `src/agent/executor.py`, `src/agent/orchestrator.py`, `src/agent/agents/base_agent.py`, `src/daily_market_context_guardrail.py`; phía Web chỉ đồng bộ văn bản/trợ giúp của mục cài đặt `DAILY_MARKET_CONTEXT_ENABLED`, không thêm hiển thị kết quả giai đoạn.
+**Ranh giới khép vòng nghiệm thu:** PR này chỉ tương ứng mục tiêu con về nối runtime và guardrail của `#1381`; trừ khi API độc lập, hiển thị giai đoạn trên Web, lưu trữ báo cáo ngày bốn giai đoạn và bảng trạng thái báo cáo ngày đã được triển khai và kiểm chứng trong các thay đổi sau, không được đánh dấu Issue #1381 là nghiệm thu hoàn tất.
+**Acceptance Criteria (ranh giới nghiệm thu):** đợt này chỉ nghiệm thu theo runtime và lối vào cấu hình, không bao gồm nghiệm thu hiển thị giai đoạn độc lập trên API/Web UI trong quá trình PR. Đường nghiệm thu hiện giới hạn ở `tests/test_main_schedule_mode.py`, `tests/test_pipeline_daily_market_context.py`, `tests/test_daily_market_context.py`, `tests/test_daily_market_context_guardrail.py`, `tests/test_agent_executor.py`, `tests/test_config_env_compat.py`, `tests/test_config_registry.py` và `apps/dsa-web/tests/system_config_i18n.test.ts`. Các điểm bao phủ trọng tâm là: `--no-market-review` cấm kích hoạt sinh tổng kết thị trường, `DAILY_MARKET_CONTEXT_ENABLED=false` tắt chèn ngữ cảnh cổ phiếu nhưng giữ tổng kết thị trường, một lần schedule dùng lại cùng `target_date`, nạp ngữ cảnh đa thị trường (`cn,us`), `daily_market_context` chỉ được chèn một lần trong cùng luồng chính của một lần phân tích, phân tích thông thường và đường Agent áp dụng guardrail và không làm lộ `market_review_payload` gốc.
+**Compatibility/Risk (tương thích và rủi ro):** `#1381` không thay đổi `provider/model/base_url`, model mặc định hay ngữ nghĩa dọn dẹp/điền ngược/di chuyển cấu hình; không thêm thay đổi cơ sở dữ liệu hay bảng cấu hình runtime. `main.py::_bootstrap_environment`, `src/core/pipeline.py`, `src/analyzer.py`, `src/agent/executor.py`, `src/agent/orchestrator.py`, `src/agent/agents/base_agent.py`, `src/services/daily_market_context.py`, `src/daily_market_context_guardrail.py` chỉ tiêu thụ ngữ cảnh LLM và tổng kết thị trường trên chuỗi đọc sẵn có, không thêm nhánh lưu hay ghi ngược `SystemConfig`. Căn cứ tương thích chính thức tiếp tục dùng `LiteLLM OpenAI-compatible` và `OpenAI Chat Completion` (xem phần "Bằng chứng tương thích và ranh giới kiểm chứng" bên dưới); cách rollback là rollback phát hành thông thường (revert các commit liên quan), nếu cần có thể kết hợp khởi động lại và dọn các mục ghi đè cùng tên từ `env_file` / `--env-file` / biến môi trường cấp tiến trình, để khôi phục cấu hình đã lưu trước đó của người dùng.
+**Bằng chứng tương thích và ranh giới kiểm chứng:** đợt này chỉ dùng lại chuỗi cấu hình LLM sẵn có để đọc cấu hình, không thêm nhánh ghi `.env`, không thêm lối vào di chuyển/dọn dẹp/ghi ngược cấu hình. Căn cứ chính thức tiếp tục dùng: `LiteLLM OpenAI-compatible` <https://docs.litellm.ai/docs/providers/openai_compatible>, `OpenAI Chat Completion` <https://platform.openai.com/docs/api-reference/chat/create>; ràng buộc phiên bản xem cửa sổ hiện tại trong `requirements.txt` (`litellm`, `openai`). Đường code có thể truy vết: `main.py::_bootstrap_environment`, `src/analyzer.py::_init_litellm`, `src/agent/agents/base_agent.py::_get_analyzer_config` (chỉ đọc), `src/agent/executor.py`, `src/agent/orchestrator.py`, `src/core/pipeline.py`, `src/services/daily_market_context.py`, `src/daily_market_context_guardrail.py`. Các điểm kiểm chứng hồi quy là `tests/test_config_env_compat.py`, `tests/test_config_registry.py`, `tests/test_system_config_service.py`, `tests/test_system_config_api.py`, `tests/test_llm_channel_config.py`, `tests/test_market_review_runtime.py`.
 
-普通分析与 Agent 分析只接收低敏字段：`daily_market_context`（region、trade_date、summary、risk_tags、source、可选 position_cap）和 `daily_market_context_summary` Prompt 段，不传递完整 `market_review_payload`、原始新闻、密钥或通知配置。普通分析 Prompt 在市场阶段段落后、技术面数据前插入大盘摘要；Agent 单体与多 Agent 路径在 market phase 后、pre-fetched 数据前插入同一摘要。Agent 自由聊天只在调用方已经提供 `daily_market_context` / `daily_market_context_summary` 时注入，不为每次聊天自动触发大盘复盘。
+Phân tích thông thường và phân tích Agent chỉ nhận các trường ít nhạy cảm: `daily_market_context` (region, trade_date, summary, risk_tags, source, position_cap tuỳ chọn) và đoạn Prompt `daily_market_context_summary`, không truyền `market_review_payload` đầy đủ, tin tức gốc, khoá bí mật hay cấu hình thông báo. Prompt của phân tích thông thường chèn tóm tắt thị trường sau đoạn giai đoạn thị trường, trước dữ liệu kỹ thuật; đường single Agent và đa Agent chèn cùng tóm tắt đó sau market phase, trước dữ liệu pre-fetched. Chat tự do với Agent chỉ chèn khi bên gọi đã cung cấp `daily_market_context` / `daily_market_context_summary`, không tự động kích hoạt tổng kết thị trường cho mỗi lần chat.
 
-结果后处理新增保守大盘环境护栏：当摘要或标签显示 `high_risk`、`market_cooling`、`conservative`、`low_position_cap`，且处于保守/高风险语境下时，模型给出 `buy` 决策（含“立即买入/追高/激进加仓”等买入类建议）会被软化为观望或小仓等待确认，并把高置信度降为中等。该护栏只修改当次 `AnalysisResult` 与 dashboard 中的低敏限制说明，不新增数据库表或 API 字段。回滚方式为撤销 #1381 相关服务、Prompt 注入和 guardrail 代码，既有大盘复盘历史记录保持兼容。
+Hậu xử lý kết quả thêm guardrail môi trường thị trường thận trọng: khi tóm tắt hoặc nhãn cho thấy `high_risk`, `market_cooling`, `conservative`, `low_position_cap`, và đang ở ngữ cảnh thận trọng/rủi ro cao, quyết định `buy` do mô hình đưa ra (gồm các khuyến nghị kiểu mua như "mua ngay/mua đuổi/gia tăng vị thế mạnh tay") sẽ được làm mềm thành quan sát hoặc vị thế nhỏ chờ xác nhận, và hạ độ tin cậy cao xuống trung bình. Guardrail này chỉ sửa `AnalysisResult` của lần đó và phần giải thích giới hạn ít nhạy cảm trong dashboard, không thêm bảng cơ sở dữ liệu hay trường API. Cách rollback là revert service, việc chèn Prompt và code guardrail liên quan của #1381, các bản ghi lịch sử tổng kết thị trường hiện có vẫn giữ tương thích.
 
-## P4 历史记录、任务状态与 Web 可见性
+## P4: bản ghi lịch sử, trạng thái tác vụ và khả năng hiển thị trên Web
 
-P4 把 P3 已构建的 `AnalysisContextPack` 投影为公共低敏 `analysis_context_pack_overview`。该 overview 由专用 renderer 生成，公共 API 不允许直接返回 `AnalysisContextPack.to_safe_dict()` 或完整 pack dump。renderer 只输出白名单字段：`pack_version`、`created_at`、`subject.code` / `stock_name` / `market`、数据块 `key` / `label` / `status` / `source` / `warnings` / `missing_reasons`、按 block status 计数的 `counts`、顶层 `data_quality.warnings` 和 `metadata.trigger_source` / `metadata.news_result_count`。P5 在同一 overview 上追加 `data_quality` 低敏对象，不重复顶层 `warnings`。
+P4 chiếu `AnalysisContextPack` mà P3 đã xây thành `analysis_context_pack_overview` công khai ít nhạy cảm. Overview này được sinh bởi renderer chuyên dụng, API công khai không được trả về trực tiếp `AnalysisContextPack.to_safe_dict()` hay bản dump pack đầy đủ. Renderer chỉ xuất các trường whitelist: `pack_version`, `created_at`, `subject.code` / `stock_name` / `market`, `key` / `label` / `status` / `source` / `warnings` / `missing_reasons` của khối dữ liệu, `counts` đếm theo block status, `data_quality.warnings` cấp cao nhất và `metadata.trigger_source` / `metadata.news_result_count`. P5 bổ sung đối tượng ít nhạy cảm `data_quality` trên cùng overview, không lặp lại `warnings` cấp cao nhất.
 
-overview 不输出 `blocks.*.items`、`items.value`、`news.content`、`trend_result`、`chip`、`fundamental_context` 原始 payload，也不输出 `api_key`、`token`、`cookie`、`webhook_url`、`password`、`secret`、`authorization`、`sendkey`、`license_key` 等敏感键或值。
+Overview không xuất raw payload `blocks.*.items`, `items.value`, `news.content`, `trend_result`, `chip`, `fundamental_context`, cũng không xuất các key hay giá trị nhạy cảm như `api_key`, `token`, `cookie`, `webhook_url`, `password`, `secret`, `authorization`, `sendkey`, `license_key`.
 
-P4 持久化面只在 `analysis_history.context_snapshot` 顶层写入 `analysis_context_pack_overview`。运行态 prompt 字段仍会从 `enhanced_context` 和 history snapshot 中剥离：`market_phase_context`、`analysis_context_pack`、`analysis_context_pack_summary` 不进入公开历史详情或任务状态。`SAVE_CONTEXT_SNAPSHOT=false` 时不持久化整份 `analysis_history.context_snapshot`，因此也不会落库 overview、`market_phase_summary`、`enhanced_context` 或 raw snapshot 字段；旧记录或缺少 overview 的记录继续返回空字段，不影响历史详情读取。
+Bề mặt lưu trữ của P4 chỉ ghi `analysis_context_pack_overview` vào cấp cao nhất của `analysis_history.context_snapshot`. Các trường prompt runtime vẫn bị loại khỏi `enhanced_context` và history snapshot: `market_phase_context`, `analysis_context_pack`, `analysis_context_pack_summary` không đi vào chi tiết lịch sử công khai hay trạng thái tác vụ. Khi `SAVE_CONTEXT_SNAPSHOT=false` thì không lưu toàn bộ `analysis_history.context_snapshot`, do đó cũng không lưu overview, `market_phase_summary`, `enhanced_context` hay các trường raw snapshot; bản ghi cũ hoặc bản ghi thiếu overview tiếp tục trả về trường rỗng, không ảnh hưởng việc đọc chi tiết lịch sử.
 
-公共 API 字段固定为 `report.details.analysis_context_pack_overview`，Web 端经深度 camelCase 后读取 `analysisContextPackOverview`。接线面包括：
+Trường API công khai cố định là `report.details.analysis_context_pack_overview`, phía Web đọc `analysisContextPackOverview` sau khi chuyển camelCase sâu. Các bề mặt nối gồm:
 
-- `GET /api/v1/history/{record_id}` 历史详情。
-- 同步 `POST /api/v1/analysis/analyze` 返回的 `AnalysisResultResponse.report.details`，但 overview 依赖已持久化的 `analysis_history.context_snapshot`；`SAVE_CONTEXT_SNAPSHOT=false` 时，新记录不保证返回 overview。
-- completed `GET /api/v1/analysis/status/{task_id}`，包括内存队列 enrichment 和 DB completed fallback。
+- `GET /api/v1/history/{record_id}` chi tiết lịch sử.
+- `AnalysisResultResponse.report.details` trả về từ `POST /api/v1/analysis/analyze` đồng bộ, nhưng overview phụ thuộc vào `analysis_history.context_snapshot` đã được lưu; khi `SAVE_CONTEXT_SNAPSHOT=false`, bản ghi mới không đảm bảo trả về overview.
+- `GET /api/v1/analysis/status/{task_id}` ở trạng thái completed, gồm enrichment của hàng đợi trong bộ nhớ và DB completed fallback.
 
-API 返回给 Web 的 `details.context_snapshot` 会通过 `sanitize_context_snapshot_for_api()` 剥离顶层 `analysis_context_pack_overview`，避免 raw snapshot 面板重复展示或被当作完整上下文导出；overview 只从 `extract_analysis_context_pack_overview()` 单独取出。Agent 路径与普通分析路径写入同一 overview 形状，Agent 无新闻计数时 `metadata.news_result_count` 可为空。
+`details.context_snapshot` mà API trả cho Web sẽ được `sanitize_context_snapshot_for_api()` loại bỏ `analysis_context_pack_overview` cấp cao nhất, tránh panel raw snapshot hiển thị trùng hoặc bị coi là bản xuất ngữ cảnh đầy đủ; overview chỉ được lấy riêng qua `extract_analysis_context_pack_overview()`. Đường Agent và đường phân tích thông thường ghi cùng một hình dạng overview, khi Agent không có số lượng tin tức thì `metadata.news_result_count` có thể rỗng.
 
-P4 Web 展示只在报告详情页渲染 `AnalysisContextSummary`，位置在策略点位和资讯之后、运行诊断之前；该区域默认折叠，折叠头部展示可用数、缺失数、非零的其他状态计数和触发来源，展开后的每个数据块只展示状态、来源、告警和说明。来源为空时显示“未记录输入来源”；说明行把已知缺失原因翻译为原因、对本次分析的影响和简短处理建议，并在括号中保留诊断码，未知原因则按 block 状态提供通用建议。`fallback`、`stale`、`estimated`、`partial` 等没有缺失原因的降级状态也在同一说明行解释，不新增处理、范围或证据字段。报告页相关资讯由独立接口加载，其有无不能通过 overview 的 `metadata.news_result_count` 推断；资讯区只说明自身是报告页补充资讯，输入数据块只说明新闻是否进入本次 LLM 分析，避免把两套数据范围混为同一结果集。展开区仍展示状态计数和新闻结果数。P5 后折叠头部还会展示质量分/等级，展开后展示 `limitations` 和 `fetch_failed` 状态。无 overview 时不渲染占位。在 #1386 P4b 中，Web 会在同一报告详情页展示 `report.meta.market_phase_summary` 阶段标签，并继续复用该低敏数据质量摘要；不扩大完整 pack、Prompt summary、raw payload 或 snapshot 内部字段的公开面。P4/P5 不覆盖 pending/processing TaskPanel 的 AnalysisContextPack 数据质量摘要或 SSE 进行中 overview 可见性，不改通知摘要、Bot/Desktop 专属展示或 `market_review` overview。
+Hiển thị Web của P4 chỉ render `AnalysisContextSummary` ở trang chi tiết báo cáo, vị trí sau các mốc giá chiến lược và tin tức, trước chẩn đoán vận hành; khu vực này mặc định thu gọn, phần đầu khi thu gọn hiển thị số khả dụng, số thiếu, số đếm các trạng thái khác khác 0 và nguồn kích hoạt, sau khi mở rộng mỗi khối dữ liệu chỉ hiển thị trạng thái, nguồn, cảnh báo và giải thích. Khi nguồn rỗng hiển thị "Không ghi nhận nguồn đầu vào"; dòng giải thích dịch các nguyên nhân thiếu đã biết thành nguyên nhân, ảnh hưởng tới lần phân tích này và gợi ý xử lý ngắn gọn, đồng thời giữ mã chẩn đoán trong ngoặc, với nguyên nhân chưa biết thì đưa gợi ý chung theo trạng thái block. Các trạng thái hạ cấp không có nguyên nhân thiếu như `fallback`, `stale`, `estimated`, `partial` cũng được giải thích trên cùng dòng giải thích, không thêm trường xử lý, phạm vi hay bằng chứng. Tin tức liên quan trên trang báo cáo được nạp qua endpoint độc lập, việc có hay không không thể suy ra từ `metadata.news_result_count` của overview; khu vực tin tức chỉ giải thích bản thân nó là tin tức bổ sung của trang báo cáo, khối dữ liệu đầu vào chỉ giải thích tin tức có đi vào lần phân tích LLM này hay không, tránh gộp hai phạm vi dữ liệu thành cùng một tập kết quả. Khu vực mở rộng vẫn hiển thị số đếm trạng thái và số kết quả tin tức. Sau P5, phần đầu khi thu gọn còn hiển thị điểm/mức chất lượng, sau khi mở rộng hiển thị `limitations` và trạng thái `fetch_failed`. Khi không có overview thì không render placeholder. Trong P4b của #1386, Web hiển thị nhãn giai đoạn `report.meta.market_phase_summary` trên cùng trang chi tiết báo cáo, và tiếp tục dùng lại tóm tắt chất lượng dữ liệu ít nhạy cảm này; không mở rộng bề mặt công khai của pack đầy đủ, Prompt summary, raw payload hay các trường nội bộ của snapshot. P4/P5 không bao phủ tóm tắt chất lượng dữ liệu AnalysisContextPack của TaskPanel ở trạng thái pending/processing hay khả năng hiển thị overview đang chạy qua SSE, không sửa tóm tắt thông báo, hiển thị riêng của Bot/Desktop hay overview của `market_review`.
 
-## P5 数据质量评分与 Prompt 数据限制
+## P5: chấm điểm chất lượng dữ liệu và giới hạn dữ liệu trong Prompt
 
-P5 在不升级 `PACK_VERSION`、不新增 fetcher、不新增配置项、不做历史迁移的前提下补齐三件事：内部低敏数据质量评分、跨模型通用的 Prompt 数据限制区块，以及既有 `analysis_context_pack_overview` 的低敏可见性扩展。#1389 P5 仍不改变 LLM 输出 JSON schema，也不做后处理强制改写；#1386 P5 会消费这里的低敏输入质量，在报告 `dashboard.phase_decision` 中输出盘中动作字段与质量护栏结果。
+P5, với tiền đề không nâng `PACK_VERSION`, không thêm fetcher, không thêm mục cấu hình, không di chuyển lịch sử, bổ sung ba việc: chấm điểm chất lượng dữ liệu nội bộ ít nhạy cảm, khối giới hạn dữ liệu trong Prompt dùng chung cho mọi mô hình, và mở rộng khả năng hiển thị ít nhạy cảm của `analysis_context_pack_overview` hiện có. P5 của #1389 vẫn không thay đổi JSON schema đầu ra của LLM, cũng không ép ghi lại ở hậu xử lý; P5 của #1386 sẽ tiêu thụ chất lượng đầu vào ít nhạy cảm ở đây, và xuất các trường hành động trong phiên cùng kết quả guardrail chất lượng trong `dashboard.phase_decision` của báo cáo.
 
-状态契约新增 `fetch_failed`，用于“当前字段或数据块本次抓取明确失败”。首版只在已有 artifact 明确失败时使用，例如 `fundamental_context.status == "failed"`；空新闻、未配置搜索、无实时 quote artifact 或 chip 缺失仍保持既有 `missing` / `not_supported` 语义，避免把未启用能力误报成抓取失败。`fetch_failed` 不代表整次分析失败。
+Hợp đồng trạng thái thêm `fetch_failed`, dùng cho "trường hoặc khối dữ liệu hiện tại đã lấy thất bại rõ ràng ở lần này". Bản đầu chỉ dùng khi artifact hiện có thất bại rõ ràng, ví dụ `fundamental_context.status == "failed"`; tin tức rỗng, chưa cấu hình tìm kiếm, không có artifact quote realtime hoặc thiếu chip vẫn giữ ngữ nghĩa `missing` / `not_supported` sẵn có, tránh báo nhầm năng lực chưa bật thành lấy dữ liệu thất bại. `fetch_failed` không có nghĩa toàn bộ lần phân tích thất bại.
 
-`DataQuality` 追加以下低敏字段，并保留旧 `warnings` / `metadata`：
+`DataQuality` bổ sung các trường ít nhạy cảm sau, và giữ `warnings` / `metadata` cũ:
 
-- `overall_score: Optional[int]`：0-100 总分。
-- `level: Optional["good"|"usable"|"limited"|"poor"]`：`>=85 good`、`>=70 usable`、`>=55 limited`，否则 `poor`。
-- `block_scores: Dict[str, int]`：固定六块的状态分。
-- `limitations: List[str]`：最多 5 条稳定限制说明，使用 `block: status` 形式。
+- `overall_score: Optional[int]`: tổng điểm 0-100.
+- `level: Optional["good"|"usable"|"limited"|"poor"]`: `>=85 good`, `>=70 usable`, `>=55 limited`, còn lại `poor`.
+- `block_scores: Dict[str, int]`: điểm trạng thái của sáu khối cố định.
+- `limitations: List[str]`: tối đa 5 dòng giải thích giới hạn ổn định, dùng dạng `block: status`.
 
-评分只计算固定六块，不随辅助块缺失重归一化，未来新增 block 不自动影响总分。权重固定为 `quote=25`、`daily_bars=25`、`technical=25`、`news=10`、`fundamentals=10`、`chip=5`；状态分固定为 `available=100`、`partial=75`、`estimated=75`、`not_supported=70`、`fallback=65`、`stale=50`、`missing=35`、`fetch_failed=25`。总分公式为 `round(sum(block_score * weight) / 100)`。
+Chấm điểm chỉ tính sáu khối cố định, không chuẩn hoá lại khi thiếu khối phụ trợ, block mới thêm trong tương lai không tự động ảnh hưởng tổng điểm. Trọng số cố định là `quote=25`, `daily_bars=25`, `technical=25`, `news=10`, `fundamentals=10`, `chip=5`; điểm trạng thái cố định là `available=100`, `partial=75`, `estimated=75`, `not_supported=70`, `fallback=65`, `stale=50`, `missing=35`, `fetch_failed=25`. Công thức tổng điểm là `round(sum(block_score * weight) / 100)`.
 
-`limitations` 优先列出核心块 `quote` / `daily_bars` / `technical` 的 `stale`、`fallback`、`missing`、`fetch_failed`、`partial`、`estimated`；其次列出辅助块 `news` / `fundamentals` / `chip` 的 `fetch_failed`、`fallback`、`stale`。辅助块单纯缺失不进入限制列表，避免把新闻缺失、未配置搜索或不支持能力解释成利好/利空。
+`limitations` ưu tiên liệt kê `stale`, `fallback`, `missing`, `fetch_failed`, `partial`, `estimated` của các khối cốt lõi `quote` / `daily_bars` / `technical`; tiếp theo liệt kê `fetch_failed`, `fallback`, `stale` của các khối phụ trợ `news` / `fundamentals` / `chip`. Khối phụ trợ chỉ đơn thuần thiếu thì không vào danh sách giới hạn, tránh diễn giải việc thiếu tin tức, chưa cấu hình tìm kiếm hay năng lực không hỗ trợ thành tin tốt/tin xấu.
 
-Prompt 数据限制只在 `format_analysis_context_pack_prompt_section()` 内渲染，紧跟 pack summary，因此普通分析、single Agent 和 multi-agent 复用同一消费路径。中文输出 `数据限制`，英文输出 `Data Limitations`；只有真实 score 存在时才输出评分行。若 `quote`、`daily_bars` 或 `technical` 为 degraded 状态，Prompt 明确要求最终 JSON 的 `confidence_level` 不得为 `高` / `High`。Prompt 继续只使用 status/source/warnings/missing_reason/低敏评分，不输出 raw payload、新闻正文、趋势原始值、secret、token 或 webhook。
+Giới hạn dữ liệu trong Prompt chỉ được render trong `format_analysis_context_pack_prompt_section()`, ngay sau pack summary, vì vậy phân tích thông thường, single Agent và multi-agent dùng lại cùng một đường tiêu thụ. Tiêu đề khối trong Prompt luôn là `## Data Limitations` (tiếng Anh, cho mọi ngôn ngữ báo cáo); nhãn hiển thị trong báo cáo tiếng Việt là "Hạn chế dữ liệu". Chỉ khi có score thật mới xuất dòng điểm. Nếu `quote`, `daily_bars` hoặc `technical` ở trạng thái stale/fallback/missing/fetch_failed/partial/estimated, Prompt yêu cầu rõ `confidence_level` của JSON cuối cùng không được là `High` (Cao). Prompt tiếp tục chỉ dùng status/source/warnings/missing_reason/điểm ít nhạy cảm, không xuất raw payload, nội dung tin tức, giá trị gốc của xu hướng, secret, token hay webhook.
 
-#1386 P2-full 在 P5 score/limitations 之后、confidence/safety 之前追加最小的 `phase × degraded data` 交叉约束：当 `AnalysisContextPack.phase` 来自合法 `MarketPhaseContext`，且 `quote`、`daily_bars` 或 `technical` 存在 degraded 状态时，Prompt 只补充当前阶段下数据质量如何限制盘中判断、开盘计划或保守分析；它不替代 P5 的 confidence/safety 规则，也不复述 `market_phase_context` 的 phase-only 文案。`pack.phase` 缺失、非 dict 或包含非法 phase 时 fail-open，仅保留 P5 通用数据限制。
+P2-full của #1386 bổ sung, sau score/limitations của P5 và trước confidence/safety, ràng buộc chéo tối thiểu `phase × degraded data`: khi `AnalysisContextPack.phase` đến từ `MarketPhaseContext` hợp lệ, và `quote`, `daily_bars` hoặc `technical` có trạng thái degraded, Prompt chỉ bổ sung việc chất lượng dữ liệu giới hạn phán đoán trong phiên, kế hoạch mở cửa hay phân tích thận trọng ra sao ở giai đoạn hiện tại; nó không thay thế quy tắc confidence/safety của P5, cũng không nhắc lại văn bản phase-only của `market_phase_context`. Khi `pack.phase` thiếu, không phải dict hoặc chứa phase không hợp lệ thì fail-open, chỉ giữ giới hạn dữ liệu chung của P5.
 
-overview 只扩展现有公开面：`analysis_context_pack_overview.data_quality` 白名单包含 `overall_score`、`level`、`block_scores`、`limitations`，不重复公开 `warnings`。`render_analysis_context_pack_overview()` 与 `extract_analysis_context_pack_overview()` / persisted sanitizer 都会清洗该对象；旧 overview 缺少 `data_quality` 时仍正常读取。`details.context_snapshot` 继续剥离顶层 `analysis_context_pack_overview`，不公开完整 pack。
+Overview chỉ mở rộng bề mặt công khai hiện có: whitelist của `analysis_context_pack_overview.data_quality` gồm `overall_score`, `level`, `block_scores`, `limitations`, không công khai lặp `warnings`. `render_analysis_context_pack_overview()` và `extract_analysis_context_pack_overview()` / persisted sanitizer đều làm sạch đối tượng này; overview cũ thiếu `data_quality` vẫn đọc bình thường. `details.context_snapshot` tiếp tục loại bỏ `analysis_context_pack_overview` cấp cao nhất, không công khai pack đầy đủ.
 
-## P6 告警、持仓、历史和回测联动
+## P6: liên kết cảnh báo, danh mục, lịch sử và backtest
 
-#1386 P6 不新增 pack 版本，也不把完整 pack 暴露到更多公共面。它只复用 P4/P5 已定义的 `analysis_context_pack_overview` 和 #1386 已定义的 `market_phase_summary`：
+P6 của #1386 không thêm phiên bản pack, cũng không lộ pack đầy đủ ra thêm bề mặt công khai nào. Nó chỉ dùng lại `analysis_context_pack_overview` đã định nghĩa ở P4/P5 và `market_phase_summary` đã định nghĩa ở #1386:
 
-- 告警触发记录仍写入现有 `alert_triggers.diagnostics` 文本字段；当 diagnostics 可 JSON 化时，worker 会合并 `analysis_visibility.analysis_context_pack_overview`，来源只允许 evaluator 已带 overview 或最近 30 天历史 snapshot。旧纯文本 diagnostics 不被覆盖，API 派生字段为空且 source 为 `legacy_text`。
-- 持仓手动分析通过 API 构造低敏 `portfolio_context` 并传入 pipeline；builder 会在 pack 中加入可选 `portfolio` block。该 block 只包含账户 ID/name、symbol、market、currency、quantity、avg cost、total cost、unrealized PnL、price source/provider/date/stale/available 和 cost method，不包含交易流水、现金流水、新闻正文、Prompt、密钥或 webhook。
-- `portfolio` block 是辅助块，`metadata={"auxiliary": true, "quality_weighted": false}`，不改变 P5 固定六块 `quote`、`daily_bars`、`technical`、`news`、`fundamentals`、`chip` 的权重、总分或 limitations 口径。
-- `portfolio_context` 只在任务执行内部透传；`TaskInfo.to_dict()`、任务列表、SSE `task_created/task_started/task_completed/task_failed/task_progress` payload 不暴露该对象。
-- 历史列表、单股历史、StockBar 和回测结果只读取 `context_snapshot` 顶层的公开 `market_phase_summary`；旧记录、`SAVE_CONTEXT_SNAPSHOT=false` 或解析失败返回 `null` / `unknown`，不失败。
-- 回测 phase filter 只基于公开 summary 做 bucket：`premarket` 保持 premarket，`intraday|lunch_break|closing_auction` 归入 intraday，`postmarket` 保持 postmarket，`non_trading|missing|invalid` 归入 unknown。带 phase 过滤时 repository 先按 SQL 条件批量读取结果和 snapshot，服务层 bucket 后再分页和统计，避免 API 层分页后临时过滤。
-- 通知摘要只消费 `market_phase_summary` 与 `analysis_context_pack_overview.data_quality`，输出阶段、trigger source、partial-bar warning、质量等级和前两条 limitations；不输出 raw pack、`analysis_context_pack_summary` Prompt 字符串、新闻正文或持仓敏感细节。
+- Bản ghi kích hoạt cảnh báo vẫn ghi vào trường văn bản `alert_triggers.diagnostics` hiện có; khi diagnostics có thể JSON hoá, worker sẽ gộp `analysis_visibility.analysis_context_pack_overview`, nguồn chỉ cho phép overview mà evaluator đã mang theo hoặc snapshot lịch sử trong 30 ngày gần nhất. Diagnostics thuần văn bản cũ không bị ghi đè, trường dẫn xuất của API rỗng và source là `legacy_text`.
+- Phân tích danh mục thủ công xây `portfolio_context` ít nhạy cảm qua API và truyền vào pipeline; builder sẽ thêm block tuỳ chọn `portfolio` vào pack. Block này chỉ gồm ID/name tài khoản, symbol, market, currency, quantity, avg cost, total cost, unrealized PnL, price source/provider/date/stale/available và cost method, không gồm lịch sử giao dịch, dòng tiền mặt, nội dung tin tức, Prompt, khoá bí mật hay webhook.
+- Block `portfolio` là khối phụ trợ, `metadata={"auxiliary": true, "quality_weighted": false}`, không thay đổi trọng số, tổng điểm hay quy ước limitations của sáu khối cố định `quote`, `daily_bars`, `technical`, `news`, `fundamentals`, `chip` của P5.
+- `portfolio_context` chỉ được truyền bên trong quá trình thực thi tác vụ; `TaskInfo.to_dict()`, danh sách tác vụ, payload SSE `task_created/task_started/task_completed/task_failed/task_progress` không lộ đối tượng này.
+- Danh sách lịch sử, lịch sử đơn mã, StockBar và kết quả backtest chỉ đọc `market_phase_summary` công khai ở cấp cao nhất của `context_snapshot`; bản ghi cũ, `SAVE_CONTEXT_SNAPSHOT=false` hoặc phân tích cú pháp thất bại trả về `null` / `unknown`, không thất bại.
+- Bộ lọc phase của backtest chỉ chia bucket dựa trên summary công khai: `premarket` giữ premarket, `intraday|lunch_break|closing_auction` gộp vào intraday, `postmarket` giữ postmarket, `non_trading|missing|invalid` gộp vào unknown. Khi lọc theo phase, repository đọc hàng loạt kết quả và snapshot theo điều kiện SQL trước, tầng service chia bucket rồi mới phân trang và thống kê, tránh lọc tạm thời sau khi tầng API đã phân trang.
+- Tóm tắt thông báo chỉ tiêu thụ `market_phase_summary` và `analysis_context_pack_overview.data_quality`, xuất giai đoạn, trigger source, warning partial-bar, mức chất lượng và hai limitations đầu; không xuất raw pack, chuỗi Prompt `analysis_context_pack_summary`, nội dung tin tức hay chi tiết nhạy cảm của danh mục.
 
-## P6 文档、迁移与回滚
+## P6: tài liệu, di chuyển và rollback
 
-P6 不改变 P1-P5 的运行时行为，只把已经落地的契约、可见性、配置、迁移和回滚边界写成稳定文档。它不新增 pack enable/disable feature flag，不升级 `PACK_VERSION = "1.0"`，不新增 API 参数，不改变报告 JSON schema，也不做数据库迁移。
+P6 không thay đổi hành vi runtime của P1-P5, chỉ viết thành tài liệu ổn định các ranh giới hợp đồng, khả năng hiển thị, cấu hình, di chuyển và rollback đã triển khai. Nó không thêm feature flag bật/tắt pack, không nâng `PACK_VERSION = "1.0"`, không thêm tham số API, không thay đổi JSON schema của báo cáo, cũng không làm migration cơ sở dữ liệu.
 
-四个数据面必须分开理解：
+Bốn bề mặt dữ liệu phải được hiểu tách biệt:
 
-| 数据面 | 位置 | 可见性 | P6 边界 |
+| Bề mặt dữ liệu | Vị trí | Khả năng hiển thị | Ranh giới P6 |
 | --- | --- | --- | --- |
-| 内部完整 pack | `AnalysisContextPack` / `AnalysisContextBuilder` 产物 | 仅内部运行态使用 | 不作为公共 API，不写入历史，不承诺外部稳定 wire contract。 |
-| LLM 低敏摘要 | `analysis_context_pack_summary` | 普通分析、single Agent、multi-agent Prompt | 只包含 subject、pack version、block status/source/warnings/missing reason、新闻结果数和数据限制；不包含 `items.value`、新闻正文、趋势/筹码/基本面 raw payload、secret、token 或 webhook。 |
-| 公共低敏 overview | `report.details.analysis_context_pack_overview` | 历史详情、同步分析响应、completed task status、Web 报告页 | 只输出白名单字段和 `data_quality` 低敏评分；不输出完整 pack、Prompt summary 或 raw payload。 |
-| 历史上下文快照 | `analysis_history.context_snapshot` | 持久化后供历史/API/Web/诊断读取 | `details.context_snapshot` 经 `sanitize_context_snapshot_for_api()` 剥离 `analysis_context_pack_overview` 和 `market_phase_summary`，避免 raw 面板重复公开稳定摘要。 |
+| Pack đầy đủ nội bộ | Sản phẩm của `AnalysisContextPack` / `AnalysisContextBuilder` | Chỉ dùng trong runtime nội bộ | Không làm API công khai, không ghi vào lịch sử, không cam kết wire contract ổn định ra bên ngoài. |
+| Tóm tắt LLM ít nhạy cảm | `analysis_context_pack_summary` | Prompt của phân tích thông thường, single Agent, multi-agent | Chỉ gồm subject, pack version, block status/source/warnings/missing reason, số kết quả tin tức và giới hạn dữ liệu; không gồm `items.value`, nội dung tin tức, raw payload xu hướng/chip/cơ bản, secret, token hay webhook. |
+| Overview công khai ít nhạy cảm | `report.details.analysis_context_pack_overview` | Chi tiết lịch sử, phản hồi phân tích đồng bộ, completed task status, trang báo cáo Web | Chỉ xuất trường whitelist và điểm ít nhạy cảm `data_quality`; không xuất pack đầy đủ, Prompt summary hay raw payload. |
+| Snapshot ngữ cảnh lịch sử | `analysis_history.context_snapshot` | Sau khi lưu, phục vụ đọc lịch sử/API/Web/chẩn đoán | `details.context_snapshot` qua `sanitize_context_snapshot_for_api()` loại bỏ `analysis_context_pack_overview` và `market_phase_summary`, tránh panel raw công khai lặp các tóm tắt ổn định. |
 
-摘要可见性矩阵：
+Ma trận khả năng hiển thị của tóm tắt:
 
-| 消费面 | 暴露内容 | 不暴露内容 |
+| Bề mặt tiêu thụ | Nội dung được lộ | Nội dung không lộ |
 | --- | --- | --- |
-| LLM Prompt | `analysis_context_pack_summary` 低敏状态摘要和数据限制 | 完整 pack、`items.value`、新闻正文、趋势/筹码/基本面 raw payload、secret/token/webhook |
-| `GET /api/v1/history/{record_id}` | `report.details.analysis_context_pack_overview` | 完整 pack、Prompt summary、raw `analysis_context_pack_overview` duplicate |
-| 同步 `POST /api/v1/analysis/analyze` | `report.details.analysis_context_pack_overview`，前提是本次历史已持久化 `analysis_history.context_snapshot` | 完整 pack、Prompt summary |
-| completed `GET /api/v1/analysis/status/{task_id}` | `status.result.report.details.analysis_context_pack_overview` | 完整 pack、Prompt summary |
-| Web 报告页 | 默认折叠的 `AnalysisContextSummary`，展示 block 状态、来源、告警、包含影响/建议/诊断码的说明、质量分和限制 | 完整 pack、raw payload、Prompt summary、报告页独立加载的资讯结果状态 |
-| raw `details.context_snapshot` | 剥离后的历史快照 | 顶层 `analysis_context_pack_overview`、`market_phase_summary` |
-| 通知、Bot、Desktop 专属展示 | P6 不新增专属展示 | 完整 pack、Prompt summary、raw payload |
+| LLM Prompt | Tóm tắt trạng thái ít nhạy cảm `analysis_context_pack_summary` và giới hạn dữ liệu | Pack đầy đủ, `items.value`, nội dung tin tức, raw payload xu hướng/chip/cơ bản, secret/token/webhook |
+| `GET /api/v1/history/{record_id}` | `report.details.analysis_context_pack_overview` | Pack đầy đủ, Prompt summary, bản trùng raw `analysis_context_pack_overview` |
+| `POST /api/v1/analysis/analyze` đồng bộ | `report.details.analysis_context_pack_overview`, với tiền đề lịch sử lần này đã lưu `analysis_history.context_snapshot` | Pack đầy đủ, Prompt summary |
+| `GET /api/v1/analysis/status/{task_id}` completed | `status.result.report.details.analysis_context_pack_overview` | Pack đầy đủ, Prompt summary |
+| Trang báo cáo Web | `AnalysisContextSummary` mặc định thu gọn, hiển thị trạng thái block, nguồn, cảnh báo, giải thích gồm ảnh hưởng/gợi ý/mã chẩn đoán, điểm chất lượng và giới hạn | Pack đầy đủ, raw payload, Prompt summary, trạng thái kết quả tin tức do trang báo cáo nạp độc lập |
+| raw `details.context_snapshot` | Snapshot lịch sử sau khi loại bỏ | `analysis_context_pack_overview`, `market_phase_summary` cấp cao nhất |
+| Hiển thị riêng của thông báo, Bot, Desktop | P6 không thêm hiển thị riêng | Pack đầy đủ, Prompt summary, raw payload |
 
-字段质量状态全集保持为 `available`、`missing`、`not_supported`、`fallback`、`stale`、`estimated`、`partial`、`fetch_failed`。这些状态解释输入数据质量，不表示分析任务、告警、回测或通知投递本身成功或失败。
+Tập đầy đủ trạng thái chất lượng trường giữ là `available`, `missing`, `not_supported`, `fallback`, `stale`, `estimated`, `partial`, `fetch_failed`. Các trạng thái này giải thích chất lượng dữ liệu đầu vào, không biểu thị bản thân tác vụ phân tích, cảnh báo, backtest hay việc gửi thông báo thành công hay thất bại.
 
-脱敏边界：
+Ranh giới che giấu dữ liệu:
 
-- 完整 `AnalysisContextPack` 不进入公共 API、Web、通知、Bot 或 Desktop 专属展示。
-- `AnalysisContextPack.to_safe_dict()` 只作为内部安全序列化 helper；公共 overview 仍必须通过 `render_analysis_context_pack_overview()` 投影。
-- `analysis_context_pack_summary` 与 overview 都不得输出 `items.value`、新闻正文、`trend_result`、`chip`、`fundamental_context` 原始 payload、API key、token、cookie、完整 webhook URL、邮箱密码、secret、authorization、sendkey 或 license key。
-- 已持久化 overview 再读取时必须经过 `extract_analysis_context_pack_overview()` / persisted sanitizer；API 透明度面板必须继续通过 `sanitize_context_snapshot_for_api()` 剥离顶层稳定摘要。
+- `AnalysisContextPack` đầy đủ không đi vào API công khai, Web, thông báo, Bot hay hiển thị riêng của Desktop.
+- `AnalysisContextPack.to_safe_dict()` chỉ là helper tuần tự hoá an toàn nội bộ; overview công khai vẫn phải được chiếu qua `render_analysis_context_pack_overview()`.
+- Cả `analysis_context_pack_summary` lẫn overview đều không được xuất `items.value`, nội dung tin tức, raw payload `trend_result`, `chip`, `fundamental_context`, API key, token, cookie, webhook URL đầy đủ, mật khẩu email, secret, authorization, sendkey hay license key.
+- Khi đọc lại overview đã lưu phải đi qua `extract_analysis_context_pack_overview()` / persisted sanitizer; panel minh bạch của API phải tiếp tục dùng `sanitize_context_snapshot_for_api()` để loại bỏ các tóm tắt ổn định ở cấp cao nhất.
 
-迁移边界：
+Ranh giới di chuyển:
 
-- P6 不做 DB migration；旧历史记录缺少 `analysis_context_pack_overview` 或 `data_quality` 时返回空字段，报告仍正常读取。
-- `SAVE_CONTEXT_SNAPSHOT=true` 是默认行为，会继续把 `analysis_history.context_snapshot` 作为历史透明度和诊断来源持久化。
-- `SAVE_CONTEXT_SNAPSHOT=false` 或 CLI `--no-context-snapshot` 会停止持久化整份 `analysis_history.context_snapshot`；换言之，新历史不持久化整份 `analysis_history.context_snapshot`，包括 `enhanced_context`、`market_phase_summary`、`analysis_context_pack_overview`、`diagnostics`、`realtime_quote_raw` 和其他 raw snapshot 字段。
-- 关闭持久化不影响当次 `AnalysisContextPack` 构建、`analysis_context_pack_summary` 注入 Prompt，也不影响内存中的 `result.diagnostic_context_snapshot`。
+- P6 không làm DB migration; bản ghi lịch sử cũ thiếu `analysis_context_pack_overview` hoặc `data_quality` thì trả về trường rỗng, báo cáo vẫn đọc bình thường.
+- `SAVE_CONTEXT_SNAPSHOT=true` là hành vi mặc định, tiếp tục lưu `analysis_history.context_snapshot` làm nguồn minh bạch lịch sử và chẩn đoán.
+- `SAVE_CONTEXT_SNAPSHOT=false` hoặc CLI `--no-context-snapshot` sẽ ngừng lưu toàn bộ `analysis_history.context_snapshot`; nói cách khác, lịch sử mới không lưu toàn bộ `analysis_history.context_snapshot`, bao gồm `enhanced_context`, `market_phase_summary`, `analysis_context_pack_overview`, `diagnostics`, `realtime_quote_raw` và các trường raw snapshot khác.
+- Tắt lưu trữ không ảnh hưởng việc xây `AnalysisContextPack` của lần đó, việc chèn `analysis_context_pack_summary` vào Prompt, cũng không ảnh hưởng `result.diagnostic_context_snapshot` trong bộ nhớ.
 
-回滚方式：
+Cách rollback:
 
-| 手段 | 作用 | 不能做什么 |
+| Biện pháp | Tác dụng | Không làm được gì |
 | --- | --- | --- |
-| 发布或代码回滚 P3-P5 相关改动 | 移除 pack prompt summary、overview 和数据质量接入 | - |
-| `SAVE_CONTEXT_SNAPSHOT=false` 或 `--no-context-snapshot` | 停止保存新的历史 `context_snapshot`，从而不再从新历史公开 overview / phase summary / raw snapshot | 不能关闭当次 pack 构建或 LLM Prompt 中的低敏 summary |
-| 运行时 pack 总开关 | 当前不存在 | 不能通过 env 一键关闭 P3-P5 pack 接入；需要代码回滚或后续单独设计 |
+| Rollback phát hành hoặc code các thay đổi liên quan P3-P5 | Gỡ bỏ việc nối pack prompt summary, overview và chất lượng dữ liệu | - |
+| `SAVE_CONTEXT_SNAPSHOT=false` hoặc `--no-context-snapshot` | Ngừng lưu `context_snapshot` lịch sử mới, do đó không còn công khai overview / phase summary / raw snapshot từ lịch sử mới | Không thể tắt việc xây pack của lần đó hay summary ít nhạy cảm trong LLM Prompt |
+| Công tắc tổng của pack ở runtime | Hiện không tồn tại | Không thể tắt việc nối pack P3-P5 chỉ bằng một env; cần rollback code hoặc thiết kế riêng sau này |
 
-## 字段质量状态
+## Trạng thái chất lượng trường
 
-未来 pack 的字段质量状态在 P0 先固定七词；P5 在同一 1.0 umbrella 内追加 `fetch_failed`。它们描述字段或数据块的质量，不描述业务流程是否成功。
+Trạng thái chất lượng trường của pack tương lai được P0 cố định bảy từ trước; P5 bổ sung `fetch_failed` trong cùng umbrella 1.0. Chúng mô tả chất lượng của trường hoặc khối dữ liệu, không mô tả quy trình nghiệp vụ có thành công hay không.
 
-| 状态 | 含义 | 示例边界 |
+| Trạng thái | Ý nghĩa | Ví dụ ranh giới |
 | --- | --- | --- |
-| `available` | 字段存在，来源和时间戳可解释，当前路径可正常使用。 | 实时行情返回价格和来源；历史 K 线窗口满足计算需求。 |
-| `missing` | 当前路径需要该字段，但实际未取到或为空。 | DB 无最近日线，普通分析进入 `data_missing` 结果。 |
-| `not_supported` | 当前市场、数据源或路径不支持该字段，不应误报为错误。 | 某些市场无筹码分布或资金流。 |
-| `fallback` | 首选来源不可用，使用了备用来源或旧路径。 | 持仓价格从实时行情 fallback 到历史收盘价。 |
-| `stale` | 字段存在，但时间新鲜度不足。 | 持仓估值中的 `price_stale` / `fx_stale`。 |
-| `estimated` | 字段是估算值，不应当作完整事实。 | 盘中用实时价补今日 bar 后生成技术估计。 |
-| `partial` | 数据块部分可用、部分缺失。 | 大盘红绿灯 `data_quality=partial` 或工具返回 `partial_cache`。 |
-| `fetch_failed` | 当前路径确认尝试过抓取，但本次抓取失败。 | `fundamental_context.status == "failed"` 映射为基本面 block 抓取失败。 |
+| `available` | Trường tồn tại, nguồn và timestamp giải thích được, đường hiện tại dùng bình thường được. | Giá realtime trả về giá và nguồn; cửa sổ nến K lịch sử đáp ứng nhu cầu tính toán. |
+| `missing` | Đường hiện tại cần trường này, nhưng thực tế không lấy được hoặc rỗng. | DB không có nến ngày gần nhất, phân tích thông thường đi vào kết quả `data_missing`. |
+| `not_supported` | Thị trường, nguồn dữ liệu hoặc đường hiện tại không hỗ trợ trường này, không nên báo nhầm là lỗi. | Một số thị trường không có phân bố chip hay dòng tiền. |
+| `fallback` | Nguồn ưu tiên không dùng được, đã dùng nguồn dự phòng hoặc đường cũ. | Giá danh mục fallback từ giá realtime sang giá đóng cửa lịch sử. |
+| `stale` | Trường tồn tại, nhưng độ mới về thời gian không đủ. | `price_stale` / `fx_stale` trong định giá danh mục. |
+| `estimated` | Trường là giá trị ước tính, không nên coi là sự thật đầy đủ. | Trong phiên dùng giá realtime bù bar hôm nay rồi sinh ước tính kỹ thuật. |
+| `partial` | Khối dữ liệu dùng được một phần, thiếu một phần. | Đèn giao thông thị trường `data_quality=partial` hoặc công cụ trả về `partial_cache`. |
+| `fetch_failed` | Đường hiện tại xác nhận đã thử lấy dữ liệu, nhưng lần lấy này thất bại. | `fundamental_context.status == "failed"` được ánh xạ thành block cơ bản lấy dữ liệu thất bại. |
 
-## 现有状态映射
+## Ánh xạ trạng thái hiện có
 
-当前仓库已有不少状态词。P0 只建立映射或不映射关系，避免后续把业务结果状态混入字段质量枚举。
+Repo hiện có khá nhiều từ trạng thái. P0 chỉ xác lập quan hệ ánh xạ hoặc không ánh xạ, tránh sau này trộn trạng thái kết quả nghiệp vụ vào enum chất lượng trường.
 
-| 现有词或字段 | 当前位置 | 建议关系 | 说明 |
+| Từ hoặc trường hiện có | Vị trí hiện tại | Quan hệ đề xuất | Giải thích |
 | --- | --- | --- | --- |
-| `data_missing` | 普通分析缺历史数据结果 | 可映射到 `missing` | 这是核心输入缺失，不是业务成功状态。 |
-| `cache_hit` / `partial_cache` | Agent 历史数据工具 | `partial_cache` 可映射到 `partial` | `cache_hit` 是来源/缓存元数据，不是质量状态。 |
-| `source` / `data_source` / `realtime_source` | 数据源、告警、上下文快照 | 不映射 | 这些是来源元数据，应与字段质量状态并列保存。 |
-| `price_source=missing` | 持仓快照 | 可映射到 `missing` | 表示估值价格不可用。 |
-| `price_stale` / `fx_stale` | 持仓快照 | 可映射到 `stale` | 保留原字段作为业务元数据。 |
-| `triggered` / `skipped` / `degraded` / `failed` | 告警评估与记录 | 不映射 | 这是规则评估或记录结果，不是字段级质量状态。 |
-| `insufficient_data` / `completed` / `error` | 回测服务 | 不映射 | 这是回测执行状态；可在 pack 摘要中解释触发原因。 |
-| `sent` / `no_channel` / `partial_failed` / `all_failed` | 通知发送 | 不映射 | 这是通知投递结果，不能反推分析输入质量。 |
-| `data_quality=ok/partial/unavailable` | 大盘红绿灯 | `partial` 可映射，`unavailable` 视字段场景映射到 `missing` 或 `not_supported` | P0 不把大盘红绿灯纳入首版单股 pack。 |
-| `fetch_failed` | 数据质量细分 | P5 映射为 `fetch_failed` | 只在已有 artifact 明确失败时使用，不代表整次分析失败。 |
+| `data_missing` | Kết quả thiếu dữ liệu lịch sử của phân tích thông thường | Có thể ánh xạ sang `missing` | Đây là thiếu đầu vào cốt lõi, không phải trạng thái nghiệp vụ thành công. |
+| `cache_hit` / `partial_cache` | Công cụ dữ liệu lịch sử của Agent | `partial_cache` có thể ánh xạ sang `partial` | `cache_hit` là metadata nguồn/bộ nhớ đệm, không phải trạng thái chất lượng. |
+| `source` / `data_source` / `realtime_source` | Nguồn dữ liệu, cảnh báo, snapshot ngữ cảnh | Không ánh xạ | Đây là metadata nguồn, nên được lưu song song với trạng thái chất lượng trường. |
+| `price_source=missing` | Snapshot danh mục | Có thể ánh xạ sang `missing` | Biểu thị giá định giá không khả dụng. |
+| `price_stale` / `fx_stale` | Snapshot danh mục | Có thể ánh xạ sang `stale` | Giữ trường gốc làm metadata nghiệp vụ. |
+| `triggered` / `skipped` / `degraded` / `failed` | Đánh giá và ghi nhận cảnh báo | Không ánh xạ | Đây là kết quả đánh giá quy tắc hoặc ghi nhận, không phải trạng thái chất lượng cấp trường. |
+| `insufficient_data` / `completed` / `error` | Dịch vụ backtest | Không ánh xạ | Đây là trạng thái thực thi backtest; có thể giải thích nguyên nhân kích hoạt trong tóm tắt pack. |
+| `sent` / `no_channel` / `partial_failed` / `all_failed` | Gửi thông báo | Không ánh xạ | Đây là kết quả gửi thông báo, không thể suy ngược chất lượng đầu vào phân tích. |
+| `data_quality=ok/partial/unavailable` | Đèn giao thông thị trường | `partial` có thể ánh xạ, `unavailable` tuỳ tình huống trường mà ánh xạ sang `missing` hoặc `not_supported` | P0 không đưa đèn giao thông thị trường vào pack đơn mã bản đầu. |
+| `fetch_failed` | Phân loại chi tiết chất lượng dữ liệu | P5 ánh xạ sang `fetch_failed` | Chỉ dùng khi artifact hiện có thất bại rõ ràng, không có nghĩa toàn bộ lần phân tích thất bại. |
 
-## 七路径盘点
+## Kiểm kê bảy đường
 
-### 普通分析
+### Phân tích thông thường
 
-普通分析主链路在 `src/core/pipeline.py` 中组装输入：先读取 `storage.get_analysis_context()`，再按可用性补充实时行情、筹码、趋势分析、新闻、基本面和报告语言，最后交给 `src/analyzer.py` 渲染 prompt。当前重复点主要是实时字段同时存在于 `enhanced_context.realtime`、`realtime_quote_raw` 和报告 meta；命名上存在 `source`、`data_source`、`realtime_source` 等多种来源字段。
+Luồng chính của phân tích thông thường lắp ráp đầu vào trong `src/core/pipeline.py`: trước tiên đọc `storage.get_analysis_context()`, sau đó tuỳ khả dụng bổ sung giá realtime, chip, phân tích xu hướng, tin tức, dữ liệu cơ bản và ngôn ngữ báo cáo, cuối cùng giao cho `src/analyzer.py` render prompt. Điểm trùng lặp hiện tại chủ yếu là trường realtime đồng thời tồn tại trong `enhanced_context.realtime`, `realtime_quote_raw` và report meta; về đặt tên có nhiều trường nguồn như `source`, `data_source`, `realtime_source`.
 
-首版 pack 可从普通分析路径抽取单股核心身份、行情、日线、技术、新闻、基本面和数据质量摘要；P0 不改变 `_enhance_context()`、`_build_context_snapshot()` 或 analyzer prompt。
+Pack bản đầu có thể trích từ đường phân tích thông thường định danh cốt lõi đơn mã, giá, nến ngày, kỹ thuật, tin tức, cơ bản và tóm tắt chất lượng dữ liệu; P0 không thay đổi `_enhance_context()`, `_build_context_snapshot()` hay analyzer prompt.
 
 ### Agent
 
-Agent 有三层需要分开记录的数据面。`src/core/pipeline.py` 的 Agent 路径会构造 `initial_context`，固定包含 `fundamental_context`，并在可用时加入 `trend_result`，最终作为 Agent 路径的 `context_snapshot` 持久化。`AgentExecutor._build_user_message()` 只适用于 `AGENT_ARCH=single`，首轮消息只显式注入 `realtime_quote`、`chip_distribution`、`news_context` 等已取上下文，不显式注入 `fundamental_context` 或 `trend_result`。`AgentOrchestrator._build_context()` 适用于 `AGENT_ARCH=multi`，可预注入 `realtime_quote`、`daily_history`、`chip_distribution`、`trend_result`、`news_context`，这些进入 `AgentContext` 的字段会作为 pre-fetched data 注入 stage agent 消息；但 orchestrator 不预注入 `fundamental_context`。`trend_result` 不是天然存在，取决于 caller 是否传入。
+Agent có ba lớp bề mặt dữ liệu cần ghi nhận tách biệt. Đường Agent trong `src/core/pipeline.py` xây `initial_context`, cố định gồm `fundamental_context`, và thêm `trend_result` khi khả dụng, cuối cùng được lưu làm `context_snapshot` của đường Agent. `AgentExecutor._build_user_message()` chỉ áp dụng cho `AGENT_ARCH=single`, tin nhắn lượt đầu chỉ chèn tường minh các ngữ cảnh đã lấy như `realtime_quote`, `chip_distribution`, `news_context`, không chèn tường minh `fundamental_context` hay `trend_result`. `AgentOrchestrator._build_context()` áp dụng cho `AGENT_ARCH=multi`, có thể chèn sẵn `realtime_quote`, `daily_history`, `chip_distribution`, `trend_result`, `news_context`, các trường đi vào `AgentContext` này sẽ được chèn vào tin nhắn của stage agent dưới dạng pre-fetched data; nhưng orchestrator không chèn sẵn `fundamental_context`. `trend_result` không mặc nhiên tồn tại, tuỳ vào caller có truyền vào hay không.
 
-Agent 工具还会独立调用 `get_realtime_quote`、`get_daily_history`、`get_chip_distribution`、`get_analysis_context`、`get_stock_info` 等工具，容易与普通分析前置获取产生重复请求。当前 pack 生成只在 Agent 历史预取后复用 `storage.get_analysis_context()` 的日线可用性状态，不复用或暴露完整工具级 pack cache；P5 再决定是否做更深的数据质量评分与工具缓存复用。
+Công cụ Agent còn gọi độc lập các công cụ như `get_realtime_quote`, `get_daily_history`, `get_chip_distribution`, `get_analysis_context`, `get_stock_info`, dễ sinh request trùng với bước lấy trước của phân tích thông thường. Việc sinh pack hiện tại chỉ dùng lại trạng thái khả dụng nến ngày của `storage.get_analysis_context()` sau khi Agent prefetch lịch sử, không dùng lại hay lộ pack cache đầy đủ cấp công cụ; P5 mới quyết định có làm chấm điểm chất lượng dữ liệu sâu hơn và dùng lại cache công cụ hay không.
 
-### 告警
+### Cảnh báo
 
-告警链路在 `src/services/alert_worker.py` 中评估规则、记录触发历史并分发通知，具体字段语义见 [实时告警中心](alerts.md)。告警状态如 `triggered`、`skipped`、`degraded`、`failed` 是规则评估或记录状态，不能直接写入字段质量枚举。
+Luồng cảnh báo trong `src/services/alert_worker.py` đánh giá quy tắc, ghi lịch sử kích hoạt và phân phối thông báo, ngữ nghĩa trường cụ thể xem [Trung tâm cảnh báo realtime](alerts.md). Các trạng thái cảnh báo như `triggered`, `skipped`, `degraded`, `failed` là trạng thái đánh giá quy tắc hoặc ghi nhận, không được ghi trực tiếp vào enum chất lượng trường.
 
-首版 pack 不把告警规则评估作为输入数据块；告警后续只消费 pack 的字段质量摘要，例如核心行情是否 fallback、是否 stale、是否 partial。
+Pack bản đầu không coi việc đánh giá quy tắc cảnh báo là khối dữ liệu đầu vào; cảnh báo sau này chỉ tiêu thụ tóm tắt chất lượng trường của pack, ví dụ giá cốt lõi có fallback, có stale, có partial hay không.
 
-### 持仓
+### Danh mục
 
-持仓快照在 `src/services/portfolio_service.py` 中聚合账户、仓位、成本、价格、汇率和风险输入，API 输出结构在 `api/v1/schemas/portfolio.py`。当前已有 `price_source`、`price_provider`、`price_date`、`price_stale`、`price_available`、`fx_stale` 等字段。
+Snapshot danh mục tổng hợp tài khoản, vị thế, giá vốn, giá, tỷ giá và đầu vào rủi ro trong `src/services/portfolio_service.py`, cấu trúc đầu ra API nằm ở `api/v1/schemas/portfolio.py`. Hiện đã có các trường như `price_source`, `price_provider`, `price_date`, `price_stale`, `price_available`, `fx_stale`.
 
-首版 pack 可记录“是否持仓、账户摘要、成本、数量、仓位、浮盈浮亏、价格/汇率 stale 摘要”，但不纳入交易流水、现金流水、公司行动或完整账户隐私数据。
+Pack bản đầu có thể ghi "có nắm giữ hay không, tóm tắt tài khoản, giá vốn, số lượng, tỷ trọng vị thế, lãi/lỗ chưa thực hiện, tóm tắt stale của giá/tỷ giá", nhưng không đưa vào lịch sử giao dịch, dòng tiền mặt, sự kiện doanh nghiệp hay dữ liệu riêng tư đầy đủ của tài khoản.
 
-### 回测
+### Backtest
 
-回测服务在 `src/services/backtest_service.py` 和 `src/repositories/backtest_repo.py` 中消费历史分析记录与日线数据。现有 `parse_analysis_date_from_snapshot()` 依赖 `analysis_history.context_snapshot.enhanced_context.date` 解析分析日期。
+Dịch vụ backtest tiêu thụ bản ghi phân tích lịch sử và dữ liệu nến ngày trong `src/services/backtest_service.py` và `src/repositories/backtest_repo.py`. `parse_analysis_date_from_snapshot()` hiện có dựa vào `analysis_history.context_snapshot.enhanced_context.date` để phân tích ngày phân tích.
 
-P0 必须把 `enhanced_context.date` 标为兼容边界。后续 pack 可以新增更清晰的日期字段，但不能无迁移地删除或改名当前历史快照中的日期位置。
+P0 phải đánh dấu `enhanced_context.date` là ranh giới tương thích. Pack sau này có thể thêm trường ngày rõ ràng hơn, nhưng không được xoá hay đổi tên vị trí ngày trong snapshot lịch sử hiện tại mà không có di chuyển.
 
-### 历史
+### Lịch sử
 
-历史详情在 `src/services/history_service.py`、`api/v1/endpoints/history.py`、`api/v1/schemas/history.py` 中返回 `raw_result`、`news_content`、`context_snapshot` 等字段。同步 analysis/status 响应也会在 `api/v1/endpoints/analysis.py` 中读取 `context_snapshot.enhanced_context`、`realtime_quote_raw` 和基本面 fallback。
+Chi tiết lịch sử trả về các trường như `raw_result`, `news_content`, `context_snapshot` trong `src/services/history_service.py`, `api/v1/endpoints/history.py`, `api/v1/schemas/history.py`. Phản hồi analysis/status đồng bộ cũng đọc `context_snapshot.enhanced_context`, `realtime_quote_raw` và fallback dữ liệu cơ bản trong `api/v1/endpoints/analysis.py`.
 
-P0 只记录历史消费面。完整 pack 不应默认公开到历史详情或公共 API；后续 P4 如需展示，应优先暴露摘要、来源和降级说明。
+P0 chỉ ghi nhận bề mặt tiêu thụ lịch sử. Pack đầy đủ không nên mặc định công khai ra chi tiết lịch sử hay API công khai; nếu P4 sau này cần hiển thị, nên ưu tiên lộ tóm tắt, nguồn và giải thích hạ cấp.
 
-### 通知
+### Thông báo
 
-通知链路在 `src/notification.py` 中消费 `AnalysisResult`、dashboard、market snapshot、data_sources 等输出，并记录 `sent`、`no_channel`、`partial_failed`、`all_failed` 等投递状态；渠道配置与边界见 [通知能力基线](notifications.md)。
+Luồng thông báo trong `src/notification.py` tiêu thụ các đầu ra như `AnalysisResult`, dashboard, market snapshot, data_sources, và ghi các trạng thái gửi như `sent`, `no_channel`, `partial_failed`, `all_failed`; cấu hình kênh và ranh giới xem [Đường cơ sở năng lực thông báo](notifications.md).
 
-通知不是事实数据层，不能把投递失败误写成输入质量失败。后续只应在必要时消费 pack 摘要，例如“实时行情已降级”“基本面缺失”“新闻源不足”。
+Thông báo không phải tầng dữ liệu sự thật, không được ghi nhầm lỗi gửi thành lỗi chất lượng đầu vào. Sau này chỉ nên tiêu thụ tóm tắt pack khi cần, ví dụ "giá realtime đã bị hạ cấp", "thiếu dữ liệu cơ bản", "nguồn tin tức không đủ".
 
-## 源码锚点
+## Mốc mã nguồn
 
-| 域 | 锚点 |
+| Miền | Mốc |
 | --- | --- |
-| 普通分析 | `src/core/pipeline.py`, `src/storage.py`, `src/analyzer.py` |
+| Phân tích thông thường | `src/core/pipeline.py`, `src/storage.py`, `src/analyzer.py` |
 | Agent | `src/agent/orchestrator.py`, `src/agent/executor.py`, `src/agent/tools/data_tools.py` |
-| 告警 | `src/services/alert_worker.py`, `docs/alerts.md` |
-| 持仓 | `src/services/portfolio_service.py`, `api/v1/schemas/portfolio.py` |
-| 回测 | `src/services/backtest_service.py`, `src/repositories/backtest_repo.py` |
-| 历史 | `src/services/history_service.py`, `api/v1/endpoints/history.py`, `api/v1/endpoints/analysis.py`, `api/v1/schemas/history.py` |
-| 通知 | `src/notification.py`, `docs/notifications.md` |
+| Cảnh báo | `src/services/alert_worker.py`, `docs/alerts.md` |
+| Danh mục | `src/services/portfolio_service.py`, `api/v1/schemas/portfolio.py` |
+| Backtest | `src/services/backtest_service.py`, `src/repositories/backtest_repo.py` |
+| Lịch sử | `src/services/history_service.py`, `api/v1/endpoints/history.py`, `api/v1/endpoints/analysis.py`, `api/v1/schemas/history.py` |
+| Thông báo | `src/notification.py`, `docs/notifications.md` |
 
-## 兼容与安全边界
+## Ranh giới tương thích và bảo mật
 
-- `analysis_history.context_snapshot.enhanced_context.date` 是当前回测日期解析兼容点，P1/P2 不能在没有迁移的情况下破坏。
-- 完整 pack 不默认公开到历史、API、Web 或通知；P4/P5 只公开 `analysis_context_pack_overview` 低敏摘要、来源、fallback、stale、missing reason、block status count 和 `data_quality` 低敏评分。
-- pack、日志、历史快照和 API 响应不得记录 API key、token、cookie、完整 webhook URL、邮箱密码、私有环境变量或其他密钥。
-- `source`、`timestamp`、`fallback`、`stale`、`partial` 等质量元数据只用于解释输入限制，不用于阻断分析；除非现有核心路径本来就是 fail-fast。
-- #1386 的盘前 / 盘中 phase 感知是后续 `phase` / `data_quality` 字段的重要背景；P0 只记录关系，不接入 runtime。
+- `analysis_history.context_snapshot.enhanced_context.date` là điểm tương thích phân tích ngày backtest hiện tại, P1/P2 không được phá vỡ khi không có di chuyển.
+- Pack đầy đủ không mặc định công khai ra lịch sử, API, Web hay thông báo; P4/P5 chỉ công khai tóm tắt ít nhạy cảm `analysis_context_pack_overview`, nguồn, fallback, stale, missing reason, block status count và điểm ít nhạy cảm `data_quality`.
+- Pack, log, snapshot lịch sử và phản hồi API không được ghi API key, token, cookie, webhook URL đầy đủ, mật khẩu email, biến môi trường riêng tư hay khoá bí mật khác.
+- Metadata chất lượng như `source`, `timestamp`, `fallback`, `stale`, `partial` chỉ dùng để giải thích giới hạn đầu vào, không dùng để chặn phân tích; trừ khi đường cốt lõi hiện có vốn đã là fail-fast.
+- Nhận biết phase trước phiên / trong phiên của #1386 là bối cảnh quan trọng cho các trường `phase` / `data_quality` sau này; P0 chỉ ghi nhận quan hệ, không nối vào runtime.

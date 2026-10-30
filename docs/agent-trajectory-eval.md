@@ -1,82 +1,82 @@
-# Agent Trajectory 评估(最小版,Refs #1956)
+# Đánh giá Agent Trajectory (bản tối thiểu, Refs #1956)
 
-## 定位
+## Định vị
 
-`evals/agent_trajectory/` 提供一套**离线可运行的最小轨迹评估管线**:用真实 `tool_calls_log + AgentResult` 跑一个 golden 样例,输出结构化 JSON 报告与简短可读文本摘要。评估结果是 **reporter 而非 gate** —— 指标违规只反映在报告里,不会让进程失败,也不进入 CI 门禁。
+`evals/agent_trajectory/` cung cấp một **pipeline đánh giá quỹ đạo tối thiểu chạy được offline**: dùng `tool_calls_log + AgentResult` thật để chạy một mẫu golden, xuất báo cáo JSON có cấu trúc và tóm tắt văn bản ngắn dễ đọc. Kết quả đánh giá là **reporter chứ không phải gate** —— vi phạm chỉ số chỉ phản ánh trong báo cáo, không làm tiến trình thất bại và cũng không đưa vào cổng chặn CI.
 
-- 指标层(`metrics.py`)是纯函数:只消费轨迹日志与 golden 样例,不 import `src/`,不触网、不调 LLM,可离线单测。
-- 入口(`run_eval.py`)通过 `build_agent_executor()` 构建真实执行器,与 `src/core/pipeline.py` 使用同一个执行捕获钩子,消费真实产物。
-- 入口只支持**单 agent 运行**(`AGENT_ARCH=single`,默认):`AGENT_ARCH=multi` 时 factory 返回 orchestrator,其轨迹是各 stage 局部步号的拼接、`total_steps` 为 stage 数,与单 runner 指标契约不兼容——入口在构建前明确报错并退出(退出码 1)。
-- 入口用真实工具注册表校验 golden:`expected_tools` 拼错或过期会被判为无效样例(退出码 1),而不是静默按低命中继续评分。
-- 本次冻结**最小指标契约**,股票 guard、Codex `arguments_summary` 等扩展语义明确留给后续 PR(见文末「不在范围」)。
+- Tầng chỉ số (`metrics.py`) là hàm thuần: chỉ tiêu thụ log quỹ đạo và mẫu golden, không import `src/`, không truy cập mạng, không gọi LLM, có thể kiểm thử đơn vị offline.
+- Entry point (`run_eval.py`) dựng executor thật qua `build_agent_executor()`, dùng cùng hook bắt thực thi với `src/core/pipeline.py`, tiêu thụ sản phẩm thật.
+- Entry point chỉ hỗ trợ **chạy agent đơn** (`AGENT_ARCH=single`, mặc định): khi `AGENT_ARCH=multi` thì factory trả về orchestrator, quỹ đạo của nó là phần ghép số bước cục bộ của từng stage, `total_steps` là số stage, không tương thích với hợp đồng chỉ số của runner đơn——entry point báo lỗi rõ ràng và thoát trước khi dựng (mã thoát 1).
+- Entry point dùng registry công cụ thật để kiểm tra golden: `expected_tools` viết sai hoặc đã lỗi thời sẽ bị coi là mẫu không hợp lệ (mã thoát 1), thay vì lặng lẽ tiếp tục chấm điểm theo tỷ lệ trúng thấp.
+- Lần này cố định **hợp đồng chỉ số tối thiểu**; guard theo cổ phiếu, `arguments_summary` của Codex và các ngữ nghĩa mở rộng khác được để rõ ràng cho PR sau (xem «Không thuộc phạm vi» ở cuối tài liệu).
 
-## 快速开始
+## Bắt đầu nhanh
 
 ```bash
-# 跑单个样例(真实 LLM,依赖本地已配置的模型)
+# Chạy một mẫu (LLM thật, phụ thuộc mô hình đã cấu hình cục bộ)
 python evals/agent_trajectory/run_eval.py --sample HPG_technical
 
-# 跑全部样例,并输出结构化 JSON(按样例 id 键控)
+# Chạy toàn bộ mẫu và xuất JSON có cấu trúc (khoá theo id mẫu)
 python evals/agent_trajectory/run_eval.py --all --json-out eval_report.json
 ```
 
-参数:
+Tham số:
 
-| 参数 | 说明 |
+| Tham số | Giải thích |
 | --- | --- |
-| `--sample ID` / `--all` | 二选一必填:跑单个 golden 样例或全部 |
-| `--golden-path PATH` | 自定义 golden JSON 路径(默认模块旁 `golden_samples.json`) |
-| `--json-out PATH` | 写结构化 JSON 报告(`--all` 时为键控对象) |
+| `--sample ID` / `--all` | Bắt buộc chọn một trong hai: chạy một mẫu golden hoặc toàn bộ |
+| `--golden-path PATH` | Đường dẫn JSON golden tuỳ chỉnh (mặc định `golden_samples.json` cạnh module) |
+| `--json-out PATH` | Ghi báo cáo JSON có cấu trúc (khi `--all` là object khoá theo id) |
 
-退出码:`0` 运行成功(含违规);`1` golden 加载(含 `expected_tools` 不在真实工具注册表)/ 样例选择 / 工具注册表加载失败 / 执行器构建(含 `AGENT_ARCH=multi` 拒绝)/ 运行失败(含执行器返回 `success=false`,如 provider 未配置、LLM 错误、超时、max_steps 耗尽、dashboard 解析失败);`2` 用法错误。
+Mã thoát: `0` chạy thành công (kể cả có vi phạm); `1` tải golden (kể cả `expected_tools` không có trong registry công cụ thật) / chọn mẫu / tải registry công cụ thất bại / dựng executor (kể cả từ chối `AGENT_ARCH=multi`) / chạy thất bại (kể cả executor trả về `success=false`, như chưa cấu hình provider, lỗi LLM, timeout, cạn max_steps, phân tích dashboard thất bại); `2` dùng sai cú pháp.
 
-## 冻结的最小指标契约
+## Hợp đồng chỉ số tối thiểu được cố định
 
-对每条 `tool_calls_log`(runner 契约:每项含 `step / tool / arguments / success / duration / result_length / cached`,可选 `timeout` / `guarded`),只统计:
+Với mỗi mục `tool_calls_log` (hợp đồng runner: mỗi mục gồm `step / tool / arguments / success / duration / result_length / cached`, tuỳ chọn `timeout` / `guarded`), chỉ thống kê:
 
-| 指标 | 定义 |
+| Chỉ số | Định nghĩa |
 | --- | --- |
-| `expected_hit_rate` / `missing_expected` | 期望工具按**工具名**命中(本版不做股票维度判定);`expected_total` 为去重后的期望数 |
-| `optional_tools_used` | 期望集合之外实际调用的工具;`allow_optional_tools=false` 时记为违规 |
-| `redundant_calls` | 同一 (tool, args-key) 对在首次出现之后的每一次出现(不论成败)。args-key = `json.dumps(arguments, sort_keys=True, default=str)`,与运行时缓存键同思路 |
-| `retries` | 紧跟**失败**之后重试同一 (tool, args-key) 对;`retries ⊆ redundant_calls`。成功会清除该对的失败态:`fail → success → success` 只计 1 次 retry(后一次 success 仅计冗余) |
-| `failed_calls` | `success=false` 的条目数 |
-| `cached_calls` | `cached=true` 的条目数(runner 语义:复用不可重试的失败结果) |
-| `distinct_steps` / `max_steps_touched` | 日志 step 与 `AgentResult.total_steps` 取较大者(最后纯回答轮不产生工具调用,日志会低估);`max_steps_touched` 为 `max(step) >= allowed_max_steps` 的启发式 |
+| `expected_hit_rate` / `missing_expected` | Công cụ kỳ vọng được tính trúng theo **tên công cụ** (bản này không xét theo chiều cổ phiếu); `expected_total` là số kỳ vọng sau khi khử trùng lặp |
+| `optional_tools_used` | Công cụ thực tế được gọi nằm ngoài tập kỳ vọng; khi `allow_optional_tools=false` thì ghi là vi phạm |
+| `redundant_calls` | Mỗi lần xuất hiện của cùng cặp (tool, args-key) sau lần xuất hiện đầu tiên (bất kể thành công hay thất bại). args-key = `json.dumps(arguments, sort_keys=True, default=str)`, cùng ý tưởng với khoá cache runtime |
+| `retries` | Thử lại cùng cặp (tool, args-key) ngay sau một lần **thất bại**; `retries ⊆ redundant_calls`. Thành công sẽ xoá trạng thái thất bại của cặp đó: `fail → success → success` chỉ tính 1 lần retry (lần success sau chỉ tính là dư thừa) |
+| `failed_calls` | Số mục có `success=false` |
+| `cached_calls` | Số mục có `cached=true` (ngữ nghĩa runner: dùng lại kết quả thất bại không thể thử lại) |
+| `distinct_steps` / `max_steps_touched` | Lấy giá trị lớn hơn giữa step trong log và `AgentResult.total_steps` (vòng trả lời thuần cuối cùng không sinh lượt gọi công cụ, log sẽ đánh giá thấp); `max_steps_touched` là heuristic `max(step) >= allowed_max_steps` |
 
-## Golden 样例 schema
+## Schema mẫu golden
 
-`golden_samples.json` 是一个数组,字段:
+`golden_samples.json` là một mảng, các trường:
 
-| 字段 | 类型 | 说明 |
+| Trường | Kiểu | Giải thích |
 | --- | --- | --- |
-| `id` | string | 唯一样例 id(必填) |
-| `task_description` | string | 交给执行器的任务文本(必填) |
-| `stock_code` | string | 原样传入 runner context(`{"stock_code": ...}`);空串 = 无 context;不参与打分 |
-| `expected_tools` | string[] | 期望工具名(必填,非空、无重复) |
-| `allowed_max_steps` | int | 步数预算启发式(默认 10,>= 1) |
-| `allow_optional_tools` | bool | 是否容忍期望外工具(默认 true) |
+| `id` | string | id mẫu duy nhất (bắt buộc) |
+| `task_description` | string | Văn bản tác vụ giao cho executor (bắt buộc) |
+| `stock_code` | string | Truyền nguyên dạng vào runner context (`{"stock_code": ...}`); chuỗi rỗng = không có context; không tham gia chấm điểm |
+| `expected_tools` | string[] | Tên công cụ kỳ vọng (bắt buộc, không rỗng, không trùng lặp) |
+| `allowed_max_steps` | int | Heuristic ngân sách số bước (mặc định 10, >= 1) |
+| `allow_optional_tools` | bool | Có chấp nhận công cụ ngoài kỳ vọng hay không (mặc định true) |
 
-校验:加载路径(`load_golden_samples`)直接拒绝非法样例;直接构造路径(`compute_trajectory_metrics`)以 validator 完全相同的措辞逐条上报违规,两条路径的契约按构造保持一致。`known_tool_names` 可注入真实工具注册表做成员校验(metrics 层自身不 import `src/`);`run_eval.py` 入口会自动注入真实工具注册表。
+Kiểm tra: đường tải (`load_golden_samples`) từ chối trực tiếp mẫu không hợp lệ; đường dựng trực tiếp (`compute_trajectory_metrics`) báo từng vi phạm với câu chữ hoàn toàn giống validator, hợp đồng của hai đường được giữ nhất quán theo cấu trúc. `known_tool_names` có thể được inject registry công cụ thật để kiểm tra thành viên (bản thân tầng metrics không import `src/`); entry point `run_eval.py` sẽ tự động inject registry công cụ thật.
 
-## JSON 报告 schema
+## Schema báo cáo JSON
 
-单个样例:
+Một mẫu:
 
 ```json
 {
   "sample_id": "HPG_technical",
   "task_description": "…",
   "stock_code": "HPG",
-  "metrics": { "expected_hit_rate": …, "expected_total": …, "…": "… 共 11 个字段" },
+  "metrics": { "expected_hit_rate": …, "expected_total": …, "…": "… tổng cộng 11 trường" },
   "violations": ["…"]
 }
 ```
 
-`--all --json-out` 时外层为 `{sample_id: <上述对象>}` 键控对象。
+Khi `--all --json-out` thì lớp ngoài là object khoá theo `{sample_id: <object ở trên>}`.
 
-## 不在范围(后续 PR)
+## Không thuộc phạm vi (PR sau)
 
-- 股票维度命中判定与 guard 拦截语义(`guarded` / 越界调用违规)
-- Codex App Server 的 `arguments_summary` 方言识别
-- 任何 `.env` / 运行时配置与 CI 门禁(本 PR 零 `src/` 改动,不影响现有分析流程)
+- Xét trúng theo chiều cổ phiếu và ngữ nghĩa chặn của guard (`guarded` / vi phạm gọi vượt ranh giới)
+- Nhận diện phương ngữ `arguments_summary` của Codex App Server
+- Bất kỳ `.env` / cấu hình runtime và cổng chặn CI nào (PR này không thay đổi `src/`, không ảnh hưởng luồng phân tích hiện có)

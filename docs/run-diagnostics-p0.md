@@ -1,48 +1,48 @@
-# 运行诊断与数据可靠性 1.0（Phase 0）
+# Chẩn đoán lượt chạy và độ tin cậy dữ liệu 1.0 (Phase 0)
 
-本文档定义 #1391 的 **Phase 0（P0）**：在不引入新页面、不改变全局分析策略与 fallback 核心语义前提下，收敛契约边界并限定本轮运行时修复范围。
+Tài liệu này định nghĩa **Phase 0 (P0)** của #1391: không đưa vào trang mới, không thay đổi chiến lược phân tích toàn cục và ngữ nghĩa cốt lõi của fallback; trong tiền đề đó, thu hẹp ranh giới hợp đồng và giới hạn phạm vi sửa runtime của vòng này.
 
-## 目标
+## Mục tiêu
 
-- 给后续实现提供统一术语：`trace_id`、关键链路记录、诊断摘要、脱敏排障信息。
-- 明确第一阶段范围，避免把需求扩成“完整可观测平台”。
-- 固化 fail-open、安全与 retention 基线，降低回归风险。
+- Cung cấp thuật ngữ thống nhất cho phần triển khai sau: `trace_id`, bản ghi chuỗi xử lý chính, tóm tắt chẩn đoán, thông tin xử lý sự cố đã che dữ liệu nhạy cảm.
+- Làm rõ phạm vi giai đoạn đầu, tránh mở rộng yêu cầu thành "nền tảng quan sát hoàn chỉnh".
+- Cố định baseline fail-open, an toàn và retention, giảm rủi ro hồi quy.
 
-## 当前文档范围（本轮）
+## Phạm vi tài liệu hiện tại (vòng này)
 
 - Ghi chú (VN-only): phần sửa phân loại mã A-share cho `baostock_fetcher.py`, `pytdx_fetcher.py`, `tushare_fetcher.py` trong vòng P0 không còn hiệu lực vì các fetcher này đã bị xoá; hệ thống chỉ còn mã Việt Nam (xem [market-support.md](market-support.md)). Các hợp đồng `trace_id` / chẩn đoán bên dưới vẫn áp dụng.
 
-## 非目标
+## Ngoài mục tiêu
 
-- 不做 OpenTelemetry / APM / Grafana 风格监控系统。
-- 不在首版展示 p95、全量 Provider 调用明细、完整运维面板。
-- 不改变现有数据源优先级、分析策略、通知策略。
-- 不变更 LLM provider 列表、Base URL、`llm_call` 运行时参数、`REPORT_*` 配置语义与迁移路径；本轮改动限定在诊断字段边界。
+- Không làm hệ thống giám sát kiểu OpenTelemetry / APM / Grafana.
+- Phiên bản đầu không hiển thị p95, chi tiết toàn bộ lượt gọi Provider, bảng điều khiển vận hành hoàn chỉnh.
+- Không thay đổi thứ tự ưu tiên nguồn dữ liệu, chiến lược phân tích, chiến lược thông báo hiện có.
+- Không thay đổi danh sách LLM provider, Base URL, tham số runtime của `llm_call`, ngữ nghĩa cấu hình `REPORT_*` và lộ trình di chuyển; thay đổi của vòng này giới hạn ở ranh giới trường chẩn đoán.
 
-## 术语与契约（P0 草案）
+## Thuật ngữ và hợp đồng (bản nháp P0)
 
 ### 1) `trace_id`
 
-- 含义：一次分析运行链路的统一关联 ID。
-- 要求：
-  - 每次分析任务仅有一个 `trace_id`。
-  - 可由入口生成，或由已有任务 ID 映射（例如 Web 任务）。
-  - 出现在日志/结构化诊断中用于排障关联。
+- Ý nghĩa: ID liên kết thống nhất cho chuỗi xử lý của một lượt phân tích.
+- Yêu cầu:
+  - Mỗi tác vụ phân tích chỉ có một `trace_id`.
+  - Có thể được sinh ở entry point, hoặc ánh xạ từ ID tác vụ sẵn có (ví dụ tác vụ Web).
+  - Xuất hiện trong log / chẩn đoán có cấu trúc để liên kết khi xử lý sự cố.
 
 ### 2) `RunDiagnosticSummary`
 
-- 含义：给用户看的简短运行诊断摘要。
-- 建议字段（首版保持最小）：
+- Ý nghĩa: tóm tắt chẩn đoán lượt chạy ngắn gọn cho người dùng xem.
+- Trường đề xuất (phiên bản đầu giữ tối thiểu):
   - `trace_id`
-  - `status`：`ok` / `degraded` / `failed`
-  - `data_status`：关键数据路径是否降级
-  - `notify_status`：通知结果摘要
-  - `error_hint`：脱敏后的简要原因
-- 说明：这是用户可感知能力，不等于内部全量事件日志。
+  - `status`: `ok` / `degraded` / `failed`
+  - `data_status`: đường dữ liệu chính có bị hạ cấp hay không
+  - `notify_status`: tóm tắt kết quả thông báo
+  - `error_hint`: nguyên nhân ngắn gọn đã che dữ liệu nhạy cảm
+- Giải thích: đây là năng lực người dùng cảm nhận được, không đồng nghĩa với log sự kiện nội bộ đầy đủ.
 
-### 3) 关键链路记录（最小集合）
+### 3) Bản ghi chuỗi xử lý chính (tập tối thiểu)
 
-首版只要求记录以下关键节点结果（成功/失败/降级 + 简短原因）：
+Phiên bản đầu chỉ yêu cầu ghi kết quả của các nút chính sau (thành công / thất bại / hạ cấp + lý do ngắn gọn):
 
 - `realtime_quote`
 - `daily_data`
@@ -50,39 +50,39 @@
 - `report_persist`
 - `notification_dispatch`
 
-> 说明：`news`、`fundamental`、`capital_flow` 等放到后续扩展，不作为首版阻断项。
+> Giải thích: `news`, `fundamental`, `capital_flow` v.v. để cho phần mở rộng sau, không phải hạng mục chặn của phiên bản đầu.
 
-## 安全与稳定性边界（P0 必须遵守）
+## Ranh giới an toàn và ổn định (P0 bắt buộc tuân thủ)
 
 ### Fail-open
 
-- 诊断记录失败不应阻断主分析流程。
-- 即使诊断写入失败，也必须继续产出分析结果（除非主流程本身失败）。
+- Ghi bản ghi chẩn đoán thất bại không được chặn luồng phân tích chính.
+- Kể cả khi ghi chẩn đoán thất bại, vẫn phải tiếp tục đưa ra kết quả phân tích (trừ khi chính luồng chính thất bại).
 
-### 脱敏
+### Che dữ liệu nhạy cảm
 
-- 复制排障信息中禁止包含密钥、token、完整 webhook URL、用户账号标识。
-- 错误文案输出以摘要为主，避免泄露第三方返回的敏感原文。
+- Thông tin xử lý sự cố được sao chép không được chứa khoá bí mật, token, webhook URL đầy đủ, định danh tài khoản người dùng.
+- Thông báo lỗi chủ yếu là tóm tắt, tránh làm lộ nguyên văn nhạy cảm do bên thứ ba trả về.
 
 ### Retention
 
-- 诊断数据保留周期应可配置或可统一清理。
-- 默认策略优先保守（例如仅保留必要时间窗），避免无限增长。
+- Thời gian lưu giữ dữ liệu chẩn đoán phải có thể cấu hình hoặc có thể dọn dẹp thống nhất.
+- Chiến lược mặc định ưu tiên thận trọng (ví dụ chỉ giữ trong khoảng thời gian cần thiết), tránh tăng trưởng vô hạn.
 
-### 兼容性
+### Tương thích
 
-- 新字段应优先追加，不破坏现有 API / Web / Desktop 读取路径。
-- 旧历史记录缺少新字段时应可安全回退。
+- Trường mới nên ưu tiên thêm vào, không phá vỡ đường đọc API / Web / Desktop hiện có.
+- Khi bản ghi lịch sử cũ thiếu trường mới thì phải fallback an toàn được.
 
-## Phase 0 交付清单
+## Danh sách bàn giao Phase 0
 
-- [x] 明确目标/非目标，防止范围失控。
-- [x] 定义 `trace_id` 与 `RunDiagnosticSummary` 最小契约。
-- [x] 明确首版关键链路覆盖范围。
-- [x] 固化 fail-open、脱敏、retention、兼容性基线。
+- [x] Làm rõ mục tiêu / ngoài mục tiêu, ngăn phạm vi vượt kiểm soát.
+- [x] Định nghĩa hợp đồng tối thiểu của `trace_id` và `RunDiagnosticSummary`.
+- [x] Làm rõ phạm vi bao phủ chuỗi xử lý chính của phiên bản đầu.
+- [x] Cố định baseline fail-open, che dữ liệu nhạy cảm, retention, tương thích.
 
-## 后续阶段（仅说明，不在 P0 实现）
+## Các giai đoạn tiếp theo (chỉ mô tả, không triển khai trong P0)
 
-- Phase 1：`trace_id` 贯通与关键链路最小记录落地。
-- Phase 2：生成并持久化 `RunDiagnosticSummary`，支持复制脱敏排障信息。
-- Phase 3：Web 侧最小展示（默认折叠），并补齐文档和回滚说明。
+- Phase 1: xuyên suốt `trace_id` và triển khai ghi tối thiểu chuỗi xử lý chính.
+- Phase 2: sinh và lưu trữ `RunDiagnosticSummary`, hỗ trợ sao chép thông tin xử lý sự cố đã che dữ liệu nhạy cảm.
+- Phase 3: hiển thị tối thiểu phía Web (mặc định thu gọn), đồng thời bổ sung tài liệu và hướng dẫn rollback.

@@ -1,53 +1,53 @@
-# 通知能力基线
+# Baseline năng lực thông báo
 
 > Phạm vi hiện tại: các kênh WeChat Work / Feishu / DingTalk / PushPlus / ServerChan3 / AstrBot đã bị gỡ; biến môi trường cũ của chúng bị bỏ qua. Các kênh còn lại: Telegram, Email, Pushover, ntfy, Gotify, Custom Webhook, Discord, Slack.
 
-本文档记录通知能力 P0-P7 终态：渠道、配置 key、GitHub Actions 映射、Web 设置元数据、CLI 诊断口径、Web 一键测试、自定义 Webhook Body 模板语义、通知路由策略、降噪机制、聚合报告失败隔离、ntfy / Gotify 一等渠道、WebPush / Apprise 评估，以及本地 / Docker / GitHub Actions / Desktop 场景化配置说明。P0 只做基线与只读诊断；P1 增加 Web 单渠道真实测试；P2 产品化现有 Body 模板；P3 增加 report / alert / system_error 路由；P4 增加进程内降噪；P5 强化测试诊断和聚合报告逐渠道失败隔离；P6-A 新增 ntfy；P6-C 新增 Gotify；P6-D 只评估 WebPush / Apprise；P7 收口文档与 Actions env 对照表自动化，不新增运行时依赖、配置入口、per-URL 模板、跨进程持久化、真实每日摘要或重试循环。
+Tài liệu này ghi lại trạng thái cuối P0-P7 của năng lực thông báo: kênh, cấu hình key, ánh xạ GitHub Actions, metadata cài đặt Web, cách chẩn đoán qua CLI, kiểm tra một chạm trên Web, ngữ nghĩa template Body của Custom Webhook, chiến lược định tuyến thông báo, cơ chế giảm nhiễu, cô lập lỗi báo cáo tổng hợp, ntfy / Gotify là kênh hạng nhất, đánh giá WebPush / Apprise, cùng hướng dẫn cấu hình theo kịch bản local / Docker / GitHub Actions / Desktop. P0 chỉ làm baseline và chẩn đoán chỉ đọc; P1 thêm kiểm tra gửi thật từng kênh trên Web; P2 sản phẩm hoá template Body sẵn có; P3 thêm định tuyến report / alert / system_error; P4 thêm giảm nhiễu trong tiến trình; P5 tăng cường chẩn đoán kiểm tra và cô lập lỗi theo từng kênh cho báo cáo tổng hợp; P6-A thêm ntfy; P6-C thêm Gotify; P6-D chỉ đánh giá WebPush / Apprise; P7 hoàn thiện tài liệu và tự động hoá bảng đối chiếu env của Actions, không thêm dependency runtime, entry point cấu hình, template theo từng URL, lưu trữ bền vững xuyên tiến trình, bản tóm tắt hằng ngày thật hay vòng lặp retry.
 
-## 渠道基线
+## Baseline kênh
 
-| 渠道 | 类型 | Minimal key | Advanced key | 说明 |
+| Kênh | Loại | Minimal key | Advanced key | Ghi chú |
 | --- | --- | --- | --- | --- |
-| Telegram | 静态配置 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `TELEGRAM_MESSAGE_THREAD_ID` | token 与 chat id 必须同时存在 |
-| 邮件 | 静态配置 | `EMAIL_SENDER`, `EMAIL_PASSWORD` | `EMAIL_RECEIVERS`, `EMAIL_SENDER_NAME` | `EMAIL_RECEIVERS` 留空时发给自己 |
-| Pushover | 静态配置 | `PUSHOVER_USER_KEY`, `PUSHOVER_API_TOKEN` | - | 两个 key 必须同时存在 |
-| ntfy | 静态配置 | `NTFY_URL` | `NTFY_TOKEN`, `WEBHOOK_VERIFY_SSL` | `NTFY_URL` 必须包含 topic path，例如 `https://ntfy.sh/my-topic` |
-| Gotify | 静态配置 | `GOTIFY_URL`, `GOTIFY_TOKEN` | `WEBHOOK_VERIFY_SSL` | `GOTIFY_URL` 是 server base URL，不包含 `/message`；token 通过 `X-Gotify-Key` Header 发送 |
-| 自定义 Webhook | 静态配置 | `CUSTOM_WEBHOOK_URLS` | `CUSTOM_WEBHOOK_BEARER_TOKEN`, `CUSTOM_WEBHOOK_BODY_TEMPLATE`, `WEBHOOK_VERIFY_SSL` | 支持多个 URL，逗号分隔 |
-| Discord | 静态配置 | `DISCORD_WEBHOOK_URL` 或 `DISCORD_BOT_TOKEN` + `DISCORD_MAIN_CHANNEL_ID` | `DISCORD_INTERACTIONS_PUBLIC_KEY` | Webhook 与 Bot 均可启用发送 |
-| Slack | 静态配置 | `SLACK_WEBHOOK_URL` 或 `SLACK_BOT_TOKEN` + `SLACK_CHANNEL_ID` | - | Bot 优先用于文本与图片同频道发送 |
-| `UNKNOWN` | 兜底枚举 | - | - | 仅为未知渠道兜底，不由静态环境变量启用 |
-| Telegram 会话 | 运行时上下文 | - | - | 从来源消息上下文提取，交互式命令结果仅回到来源会话 |
+| Telegram | Cấu hình tĩnh | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `TELEGRAM_MESSAGE_THREAD_ID` | token và chat id phải cùng tồn tại |
+| Email | Cấu hình tĩnh | `EMAIL_SENDER`, `EMAIL_PASSWORD` | `EMAIL_RECEIVERS`, `EMAIL_SENDER_NAME` | Khi `EMAIL_RECEIVERS` để trống thì gửi cho chính mình |
+| Pushover | Cấu hình tĩnh | `PUSHOVER_USER_KEY`, `PUSHOVER_API_TOKEN` | - | Hai key phải cùng tồn tại |
+| ntfy | Cấu hình tĩnh | `NTFY_URL` | `NTFY_TOKEN`, `WEBHOOK_VERIFY_SSL` | `NTFY_URL` phải chứa topic path, ví dụ `https://ntfy.sh/my-topic` |
+| Gotify | Cấu hình tĩnh | `GOTIFY_URL`, `GOTIFY_TOKEN` | `WEBHOOK_VERIFY_SSL` | `GOTIFY_URL` là server base URL, không chứa `/message`; token được gửi qua Header `X-Gotify-Key` |
+| Custom Webhook | Cấu hình tĩnh | `CUSTOM_WEBHOOK_URLS` | `CUSTOM_WEBHOOK_BEARER_TOKEN`, `CUSTOM_WEBHOOK_BODY_TEMPLATE`, `WEBHOOK_VERIFY_SSL` | Hỗ trợ nhiều URL, phân tách bằng dấu phẩy |
+| Discord | Cấu hình tĩnh | `DISCORD_WEBHOOK_URL` hoặc `DISCORD_BOT_TOKEN` + `DISCORD_MAIN_CHANNEL_ID` | `DISCORD_INTERACTIONS_PUBLIC_KEY` | Cả Webhook và Bot đều có thể bật để gửi |
+| Slack | Cấu hình tĩnh | `SLACK_WEBHOOK_URL` hoặc `SLACK_BOT_TOKEN` + `SLACK_CHANNEL_ID` | - | Bot được ưu tiên để gửi văn bản và hình ảnh vào cùng kênh |
+| `UNKNOWN` | Enum dự phòng | - | - | Chỉ làm dự phòng cho kênh không xác định, không được bật bằng biến môi trường tĩnh |
+| Phiên Telegram | Ngữ cảnh runtime | - | - | Trích từ ngữ cảnh tin nhắn nguồn, kết quả lệnh tương tác chỉ quay về phiên nguồn |
 
-Discord 长报告发送复用现有分片链路：单条 `content` 运行时不会超过 Discord 2000 字符限制，Webhook 与 Bot API 都会逐片发送并在片与片之间短暂等待；遇到 429 时按 Discord 返回的 `retry_after` 或 `Retry-After` 做有限重试，避免中途限流后只收到前半段报告。
+Việc gửi báo cáo dài qua Discord tái sử dụng luồng chia đoạn sẵn có: mỗi `content` lúc chạy sẽ không vượt giới hạn 2000 ký tự của Discord, cả Webhook và Bot API đều gửi từng đoạn và chờ ngắn giữa các đoạn; khi gặp 429 sẽ retry có giới hạn theo `retry_after` hoặc `Retry-After` mà Discord trả về, tránh việc bị giới hạn tốc độ giữa chừng và chỉ nhận được nửa đầu báo cáo.
 
-## Minimal / Advanced 分层
+## Phân tầng Minimal / Advanced
 
-- Minimal key：足以启用一个通知渠道的最小配置。
-- Advanced key：只影响认证、安全、格式、线程、群组、证书校验或展示行为，不能单独启用渠道。
-- P3 的 `NOTIFICATION_*_CHANNELS` 属于 Advanced key：只收窄已启用渠道，不会单独启用渠道。
-- P4 的 `NOTIFICATION_DEDUP_TTL_SECONDS`、`NOTIFICATION_COOLDOWN_SECONDS`、`NOTIFICATION_QUIET_HOURS`、`NOTIFICATION_TIMEZONE`、`NOTIFICATION_MIN_SEVERITY`、`NOTIFICATION_DAILY_DIGEST_ENABLED` 属于 Advanced key：只影响已启用静态渠道的发送策略，不会单独启用渠道。
-- `REPORT_SHOW_LLM_MODEL` 是报告展示开关：默认 `true` 时在通知报告底部显示本次分析使用的 LLM 模型，设为 `false` 时隐藏。该参数仅影响报告渲染，不会更改运行时的 provider/model/Base URL、LiteLLM 路由、模型保存、迁移或清理逻辑；回退方式为改回 `true` 或删除该变量。
-- `WEBHOOK_VERIFY_SSL` 是读取该配置的 webhook-style HTTPS 通知请求共用的证书校验开关。
-- WebPush、Apprise、更细粒度路由、跨进程降噪和真实每日摘要暂不进入运行时实现；相关配置如未来引入，应先更新本文档、`.env.example`、Web 元数据与回归测试。
-- Bark 保持 custom webhook 基线，不新增 `BARK_*` 一等配置。
+- Minimal key: cấu hình tối thiểu đủ để bật một kênh thông báo.
+- Advanced key: chỉ ảnh hưởng đến xác thực, bảo mật, định dạng, thread, nhóm, kiểm tra chứng chỉ hoặc hành vi hiển thị, không thể tự mình bật kênh.
+- `NOTIFICATION_*_CHANNELS` của P3 thuộc Advanced key: chỉ thu hẹp các kênh đã bật, không tự mình bật kênh.
+- `NOTIFICATION_DEDUP_TTL_SECONDS`, `NOTIFICATION_COOLDOWN_SECONDS`, `NOTIFICATION_QUIET_HOURS`, `NOTIFICATION_TIMEZONE`, `NOTIFICATION_MIN_SEVERITY`, `NOTIFICATION_DAILY_DIGEST_ENABLED` của P4 thuộc Advanced key: chỉ ảnh hưởng đến chiến lược gửi của các kênh tĩnh đã bật, không tự mình bật kênh.
+- `REPORT_SHOW_LLM_MODEL` là công tắc hiển thị của báo cáo: mặc định `true` sẽ hiển thị mô hình LLM dùng cho lần phân tích này ở cuối báo cáo thông báo, đặt `false` thì ẩn. Tham số này chỉ ảnh hưởng đến việc render báo cáo, không thay đổi provider/model/Base URL lúc chạy, routing LiteLLM, logic lưu, migrate hay dọn dẹp mô hình; cách rollback là đổi lại `true` hoặc xoá biến này.
+- `WEBHOOK_VERIFY_SSL` là công tắc kiểm tra chứng chỉ dùng chung cho các request thông báo HTTPS kiểu webhook có đọc cấu hình này.
+- WebPush, Apprise, định tuyến chi tiết hơn, giảm nhiễu xuyên tiến trình và bản tóm tắt hằng ngày thật tạm thời chưa đưa vào triển khai runtime; nếu sau này đưa vào cấu hình liên quan, cần cập nhật tài liệu này, `.env.example`, metadata Web và test regression trước.
+- Bark giữ baseline custom webhook, không thêm cấu hình hạng nhất `BARK_*`.
 
-## 报告渲染与分片
+## Render báo cáo và chia đoạn
 
-当前默认推送报告的入口、内容来源和整体版式保持不变。本阶段只收敛通知渲染的技术路线：沉淀渠道能力画像、发送前消息结构和结构感知分片能力，避免后续按渠道扩展时继续在各 sender 中堆叠平行逻辑。
+Entry point, nguồn nội dung và bố cục tổng thể của báo cáo thông báo mặc định hiện tại giữ nguyên. Giai đoạn này chỉ hội tụ hướng kỹ thuật cho việc render thông báo: đúc kết hồ sơ năng lực kênh, cấu trúc tin nhắn trước khi gửi và năng lực chia đoạn có nhận biết cấu trúc, tránh việc sau này mở rộng theo kênh lại tiếp tục chồng logic song song trong từng sender.
 
-默认发送路径沿用既有 sender 行为，不接入新增 renderer：Telegram 继续使用原有兼容转换，Slack 继续使用原有分片逻辑，避免改变线上可见报告版式。新增的渠道能力画像、PreparedMessage、renderer preset 和结构感知分片仅作为后续扩展基础；如需启用 Telegram、Slack 等渠道专用 renderer，应通过显式配置、真实发送验证和回归测试逐步接入。
+Đường gửi mặc định giữ hành vi sender sẵn có, không nối vào renderer mới: Telegram tiếp tục dùng chuyển đổi tương thích ban đầu, Slack tiếp tục dùng logic chia đoạn ban đầu, tránh thay đổi bố cục báo cáo đang hiển thị thực tế. Hồ sơ năng lực kênh, PreparedMessage, renderer preset và chia đoạn có nhận biết cấu trúc mới thêm chỉ làm nền tảng cho mở rộng sau này; nếu cần bật renderer chuyên dụng cho Telegram, Slack và các kênh khác, cần đưa vào dần thông qua cấu hình tường minh, kiểm chứng gửi thật và test regression.
 
-兼容性排除说明：
-- 本轮未改动 `src/notification_sender/slack_sender.py`、`src/notification_sender/telegram_sender.py` 的发送路径。
-- `model_used` 只在报告渲染末尾展示，不参与 provider/model/base_url 的 runtime 选择、保存、清理或迁移。若某次 CI 扫描到“provider/API 兼容迁移”类关键词，命中范围应优先回归到测试夹具中的 `model_used` 示例与报告快照 fixture（`tests/fixtures/notification_reports/*.md`），以及 `src/notification.py` 对 `report_show_llm_model` 的仅展示开关逻辑。
-- `REPORT_SHOW_LLM_MODEL` 与 `report_renderer_enabled` 均为展示/降级策略开关：关闭仅影响报告可见结构，不会触发配置迁移或运行时参数回退；回退方式为恢复 `true`（或移除该项）或恢复默认配置。
+Ghi chú loại trừ về tương thích:
+- Vòng này không thay đổi đường gửi của `src/notification_sender/slack_sender.py`, `src/notification_sender/telegram_sender.py`.
+- `model_used` chỉ hiển thị ở cuối phần render báo cáo, không tham gia lựa chọn, lưu, dọn dẹp hay migrate provider/model/base_url lúc chạy. Nếu một lần quét CI bắt gặp từ khoá kiểu "migrate tương thích provider/API", phạm vi trúng nên được quy về trước hết là ví dụ `model_used` trong test fixture và fixture snapshot báo cáo (`tests/fixtures/notification_reports/*.md`), cùng logic công tắc chỉ hiển thị `report_show_llm_model` trong `src/notification.py`.
+- `REPORT_SHOW_LLM_MODEL` và `report_renderer_enabled` đều là công tắc chiến lược hiển thị/hạ cấp: tắt chỉ ảnh hưởng đến cấu trúc hiển thị của báo cáo, không kích hoạt migrate cấu hình hay fallback tham số runtime; cách rollback là khôi phục `true` (hoặc gỡ mục đó) hoặc khôi phục cấu hình mặc định.
 
 > Ghi chú (VN-only): khối "ngành / concept liên quan" (`belong_boards`, `sector_rankings`, `concept_rankings`) chỉ có ở A-share và đã bị gỡ khỏi báo cáo; báo cáo mã Việt Nam không còn hiển thị bảng ngành.
 
-## GitHub Actions 映射
+## Ánh xạ GitHub Actions
 
-仓库自带 `.github/workflows/00-daily-analysis.yml` 只显式导入固定变量名。P0/P3/P4/P6 已把 Body 模板、安全项、路由、降噪、ntfy 和 Gotify 等通知 key 纳入默认 workflow。下面的表格由 `scripts/generate_notification_actions_env_table.py` 从 workflow `env:` 和通知诊断元数据生成，避免手写对照表和真实 Actions 映射继续漂移。
+`.github/workflows/00-daily-analysis.yml` có sẵn trong repo chỉ nhập tường minh các tên biến cố định. P0/P3/P4/P6 đã đưa các key thông báo như template Body, mục bảo mật, định tuyến, giảm nhiễu, ntfy và Gotify vào workflow mặc định. Bảng dưới đây được `scripts/generate_notification_actions_env_table.py` sinh ra từ `env:` của workflow và metadata chẩn đoán thông báo, tránh để bảng đối chiếu viết tay tiếp tục lệch khỏi ánh xạ Actions thật.
 
 <!-- notification-actions-env-table:start -->
 
@@ -88,61 +88,61 @@ Discord 长报告发送复用现有分片链路：单条 `content` 运行时不�
 
 <!-- notification-actions-env-table:end -->
 
-默认 workflow 仍不映射 `MARKDOWN_TO_IMAGE_CHANNELS` 与 `MERGE_EMAIL_NOTIFICATION`。它们是发送形态或聚合行为开关，不是渠道凭证；在 Actions 中自动开始读取同名 Secret/Variable 会引入额外行为变化。
+Workflow mặc định vẫn không ánh xạ `MARKDOWN_TO_IMAGE_CHANNELS` và `MERGE_EMAIL_NOTIFICATION`. Chúng là công tắc hình thức gửi hoặc hành vi gộp, không phải thông tin xác thực kênh; tự động bắt đầu đọc Secret/Variable cùng tên trong Actions sẽ gây ra thay đổi hành vi ngoài ý muốn.
 
-## 图片报告分享模板
+## Template ảnh báo cáo để chia sẻ
 
-配置 `MARKDOWN_TO_IMAGE_CHANNELS` 后，个股分析、聚合报告与大盘复盘会沿用现有通知路由，在转图阶段套用 1080px 宽的品牌分享模板。单只个股按“结论—点位—技术—风险—持仓”生成决策卡，大盘按“信号—指数—宽度—强弱板块—资金观察—重点跟踪—策略—风险”生成复盘卡；多股报告保留聚合布局。底部展示 GitHub 仓库地址、可选的小红书账号区域，以及“仅供研究交流，不构成投资建议”的风险提示。
+Sau khi cấu hình `MARKDOWN_TO_IMAGE_CHANNELS`, phân tích từng mã, báo cáo tổng hợp và tổng kết thị trường sẽ dùng theo định tuyến thông báo sẵn có, và áp template chia sẻ mang thương hiệu rộng 1080px ở bước chuyển sang ảnh. Mỗi mã đơn lẻ sinh thẻ quyết định theo thứ tự "kết luận — vùng giá — kỹ thuật — rủi ro — vị thế", thị trường chung sinh thẻ tổng kết theo thứ tự "tín hiệu — chỉ số — độ rộng — nhóm ngành mạnh/yếu — quan sát dòng tiền — theo dõi trọng điểm — chiến lược — rủi ro"; báo cáo nhiều mã giữ bố cục tổng hợp. Phần chân hiển thị địa chỉ repo GitHub, vùng tài khoản Xiaohongshu tuỳ chọn, và cảnh báo rủi ro "Nội dung do AI tạo, chỉ phục vụ nghiên cứu, không phải khuyến nghị đầu tư. Thị trường luôn có rủi ro.".
 
-- 小红书 URL、昵称与二维码路径可由 `SHARE_IMAGE_XIAOHONGSHU_*` 配置覆盖；二维码下方只显示昵称，不显示数字 ID。全部留空时显示内置二维码和昵称 `@霸天土小豆`。二维码转图时嵌入 HTML，不依赖外部图片服务或运行时网络。
-- 模板只展示报告已有的 0–100 评分、八态动作和 `battle_plan.sniper_points` 点位；理想/次优买入点、止损位和目标位会使用专门的高对比交易卡片，不生成额外评分或多空占比。
-- 结构化字段、缺失值行为、个股/大盘映射和本地预览示例见 [分享图片模板与数据填充](share-images.md)。
-- `wkhtmltoimage`、`markdown-to-file` 与 `playwright` 使用同一份海报 HTML；现有 `MD2IMG_ENGINE`、`MARKDOWN_TO_IMAGE_MAX_CHARS` 和转换失败后回退文本的行为不变。Playwright 模式需先安装 Web 依赖并执行 `npx playwright install chromium`。
-- 模板按正文长度生成长图，不会为适配固定画幅而截断报告。内容超过 `MARKDOWN_TO_IMAGE_MAX_CHARS` 时仍跳过转图。
-- GitHub Actions 默认仍不映射 `MARKDOWN_TO_IMAGE_CHANNELS`；如需在 fork 的工作流中启用，应显式补充环境变量映射并安装所选转图工具。
+- URL, nickname và đường dẫn mã QR Xiaohongshu có thể được ghi đè bằng cấu hình `SHARE_IMAGE_XIAOHONGSHU_*`; bên dưới mã QR chỉ hiển thị nickname, không hiển thị ID số. Khi để trống tất cả thì hiển thị mã QR tích hợp sẵn và nickname `@霸天土小豆`. Mã QR được nhúng vào HTML khi chuyển sang ảnh, không phụ thuộc dịch vụ ảnh bên ngoài hay mạng lúc chạy.
+- Template chỉ hiển thị điểm 0–100, hành động tám trạng thái và các vùng giá `battle_plan.sniper_points` sẵn có trong báo cáo; điểm mua lý tưởng/thứ cấp, mức cắt lỗ và mức mục tiêu dùng thẻ giao dịch độ tương phản cao chuyên dụng, không sinh thêm điểm số hay tỷ lệ mua/bán.
+- Trường có cấu trúc, hành vi khi thiếu giá trị, ánh xạ từng mã/thị trường chung và ví dụ xem trước cục bộ xem [Template ảnh chia sẻ và điền dữ liệu](share-images.md).
+- `wkhtmltoimage`, `markdown-to-file` và `playwright` dùng chung một HTML poster; hành vi sẵn có của `MD2IMG_ENGINE`, `MARKDOWN_TO_IMAGE_MAX_CHARS` và việc fallback về văn bản khi chuyển đổi thất bại giữ nguyên. Chế độ Playwright cần cài dependency Web trước và chạy `npx playwright install chromium`.
+- Template sinh ảnh dài theo độ dài nội dung, không cắt báo cáo để vừa khung hình cố định. Khi nội dung vượt `MARKDOWN_TO_IMAGE_MAX_CHARS` vẫn bỏ qua bước chuyển sang ảnh.
+- GitHub Actions mặc định vẫn không ánh xạ `MARKDOWN_TO_IMAGE_CHANNELS`; nếu cần bật trong workflow của fork, cần bổ sung tường minh ánh xạ biến môi trường và cài công cụ chuyển ảnh đã chọn.
 
-## CLI 诊断
+## Chẩn đoán qua CLI
 
 ```bash
 python main.py --check-notify
 ```
 
-该命令只读配置，不发送通知，不写入 `.env`。它会在配置加载和日志初始化后立即执行，完成后直接退出，不再进入 Web、调度、大盘复盘或默认分析流程。
+Lệnh này chỉ đọc cấu hình, không gửi thông báo, không ghi vào `.env`. Nó chạy ngay sau khi nạp cấu hình và khởi tạo log, xong thì thoát luôn, không đi vào Web, lập lịch, tổng kết thị trường hay luồng phân tích mặc định.
 
-- 返回码 `0`：没有 error 级诊断。
-- 返回码 `1`：存在 error，例如 0 个静态通知渠道已配置，或成对 key 只配置了一半。
+- Mã trả về `0`: không có chẩn đoán mức error.
+- Mã trả về `1`: có error, ví dụ 0 kênh thông báo tĩnh được cấu hình, hoặc cặp key chỉ cấu hình một nửa.
 
-## Web 一键测试
+## Kiểm tra một chạm trên Web
 
-Web 设置页的“通知渠道”分类提供单渠道测试入口。测试会使用当前页面草稿值合成临时配置，发送一条真实测试通知，但不会保存 `.env`，也不会修改运行时全局配置。
+Mục «Thông báo» trên trang cài đặt Web cung cấp entry point kiểm tra từng kênh. Kiểm tra sẽ dùng giá trị nháp trên trang hiện tại để tổng hợp cấu hình tạm, gửi một thông báo kiểm tra thật, nhưng không lưu `.env`, cũng không sửa cấu hình toàn cục lúc chạy.
 
-- 测试范围：14 个静态通知渠道，不包含 `UNKNOWN` 和运行时上下文渠道。
-- 普通渠道：返回单次发送结果、耗时和通用错误码。
-- 自定义 Webhook：按 URL 顺序返回 attempts，展示每个 URL 的成功/失败、HTTP 状态、耗时和错误码；多个 URL 部分成功时，顶层 message 会标出成功数 / 总数。
-- 返回结果会脱敏 token、secret、password、Bearer、完整 webhook query 和疑似 path token。
-- 配置缺失或发送失败返回 `success=false`，不会影响已保存配置和默认分析流程。
+- Phạm vi kiểm tra: 14 kênh thông báo tĩnh, không gồm `UNKNOWN` và kênh ngữ cảnh runtime.
+- Kênh thông thường: trả về kết quả gửi một lần, thời gian và mã lỗi chung.
+- Custom Webhook: trả về attempts theo thứ tự URL, hiển thị thành công/thất bại, trạng thái HTTP, thời gian và mã lỗi của từng URL; khi nhiều URL thành công một phần, message cấp ngoài cùng sẽ ghi số thành công / tổng số.
+- Kết quả trả về sẽ che token, secret, password, Bearer, query webhook đầy đủ và path token nghi ngờ.
+- Thiếu cấu hình hoặc gửi thất bại trả về `success=false`, không ảnh hưởng đến cấu hình đã lưu và luồng phân tích mặc định.
 
-## 自定义 Webhook Body 模板
+## Template Body của Custom Webhook
 
-`CUSTOM_WEBHOOK_BODY_TEMPLATE` 是自定义 Webhook 的全局 JSON body 模板。配置后，它会先于 URL 自动识别生效，因此会覆盖 Bark、Slack、Discord 等自动 payload。未配置时仍使用原有 URL 自动识别；渲染后不是合法 JSON object 时会记录错误并回退默认 payload，不中断主通知流程。
+`CUSTOM_WEBHOOK_BODY_TEMPLATE` là template JSON body toàn cục của Custom Webhook. Sau khi cấu hình, nó có hiệu lực trước việc tự nhận diện theo URL, do đó sẽ ghi đè payload tự động của Bark, Slack, Discord, v.v. Khi chưa cấu hình vẫn dùng cách tự nhận diện URL ban đầu; nếu sau khi render không phải JSON object hợp lệ sẽ ghi lỗi và fallback về payload mặc định, không làm gián đoạn luồng thông báo chính.
 
-可用占位符：
+Các placeholder có thể dùng:
 
-- `$content_json`：JSON 转义后的通知正文，推荐默认使用。
-- `$title_json`：JSON 转义后的通知标题，推荐默认使用。
-- `$content` / `$title`：原始字符串，不做 JSON 转义。正文含双引号、反斜杠或换行时可能导致 JSON 无效并触发 fallback。
+- `$content_json`: nội dung thông báo đã escape JSON, khuyến nghị dùng mặc định.
+- `$title_json`: tiêu đề thông báo đã escape JSON, khuyến nghị dùng mặc định.
+- `$content` / `$title`: chuỗi gốc, không escape JSON. Khi nội dung chứa dấu ngoặc kép, dấu gạch chéo ngược hoặc xuống dòng có thể khiến JSON không hợp lệ và kích hoạt fallback.
 
-Docker Compose 部署中，Web 设置页保存该模板到 `.env` 时会自动把应用占位符写成 `$$content_json`、`$$title_json`、`$$content`、`$$title`，避免 Compose 将其当作宿主环境变量展开为空；应用运行时会还原为单个 `$` 占位符。若手工编辑 Docker 使用的 `.env`，也请按 `$$content_json` 形式保存。
+Trong triển khai Docker Compose, khi trang cài đặt Web lưu template này vào `.env` sẽ tự động ghi placeholder của ứng dụng thành `$$content_json`, `$$title_json`, `$$content`, `$$title`, tránh việc Compose coi chúng là biến môi trường của máy chủ và khai triển thành rỗng; lúc chạy ứng dụng sẽ khôi phục về placeholder một dấu `$`. Nếu tự sửa `.env` mà Docker dùng, cũng hãy lưu theo dạng `$$content_json`.
 
-该特性仅影响通知体渲染，不涉及 LLM `provider` / `model` / `base URL` / LiteLLM 路由的保存、迁移或清理语义；若某次结构化扫描出现 provider/API 兼容语义命中，命中范围应退回到本文件的报告模型展示与通知配置分离说明，而不是本次 webhook 修复链路本身。
+Tính năng này chỉ ảnh hưởng đến việc render body thông báo, không liên quan đến ngữ nghĩa lưu, migrate hay dọn dẹp LLM `provider` / `model` / `base URL` / routing LiteLLM; nếu một lần quét có cấu trúc trúng ngữ nghĩa tương thích provider/API, phạm vi trúng nên quy về phần giải thích tách biệt hiển thị mô hình báo cáo và cấu hình thông báo trong file này, chứ không phải bản thân luồng sửa webhook lần này.
 
-通用 webhook 示例：
+Ví dụ webhook chung:
 
 ```env
 CUSTOM_WEBHOOK_BODY_TEMPLATE={"title":$title_json,"content":$content_json}
 ```
 
-Bark 通过 custom webhook 使用时，直接把 Bark endpoint 放入 `CUSTOM_WEBHOOK_URLS`，不需要额外 `BARK_*` 配置。未配置全局模板时，系统会按 `api.day.app` 自动生成 `title` / `body` / `group`；如果配置全局模板，需要自己写出 Bark body：
+Khi dùng Bark qua custom webhook, đặt thẳng endpoint Bark vào `CUSTOM_WEBHOOK_URLS`, không cần thêm cấu hình `BARK_*`. Khi chưa cấu hình template toàn cục, hệ thống sẽ tự sinh `title` / `body` / `group` theo `api.day.app`; nếu cấu hình template toàn cục, cần tự viết body Bark:
 
 ```env
 CUSTOM_WEBHOOK_URLS=https://api.day.app/YOUR_BARK_KEY
@@ -158,14 +158,14 @@ CUSTOM_WEBHOOK_BODY_TEMPLATE={"title":$title_json,"body":$content_json,"group":"
 CUSTOM_WEBHOOK_BODY_TEMPLATE={"content":$content_json}
 ```
 
-ntfy 已是一等通知渠道，优先使用 `NTFY_URL` 和可选的 `NTFY_TOKEN`。`NTFY_URL` 表示完整 topic endpoint，例如 `https://ntfy.sh/my-topic` 或 `https://self-hosted:port/my-topic`；系统会解析最后一个 path segment 作为 topic，并向 server root 发送 JSON publish：
+ntfy đã là kênh thông báo hạng nhất, ưu tiên dùng `NTFY_URL` và `NTFY_TOKEN` tuỳ chọn. `NTFY_URL` biểu thị topic endpoint đầy đủ, ví dụ `https://ntfy.sh/my-topic` hoặc `https://self-hosted:port/my-topic`; hệ thống sẽ phân tích path segment cuối cùng làm topic, và gửi JSON publish tới server root:
 
 ```env
 NTFY_URL=https://ntfy.sh/my-topic
 NTFY_TOKEN=
 ```
 
-Gotify 已是一等通知渠道，优先使用 `GOTIFY_URL` 和 `GOTIFY_TOKEN`。`GOTIFY_URL` 表示 Gotify server base URL，可包含反向代理 path prefix，但不包含 `/message`；系统发送时会拼接固定 `/message` API，并通过 `X-Gotify-Key` Header 发送 application token。`NTFY_URL` 是完整 topic endpoint，而 `GOTIFY_URL` 是 server base URL，这是两个服务 API 设计差异导致的刻意选择：
+Gotify đã là kênh thông báo hạng nhất, ưu tiên dùng `GOTIFY_URL` và `GOTIFY_TOKEN`. `GOTIFY_URL` biểu thị Gotify server base URL, có thể chứa path prefix của reverse proxy, nhưng không chứa `/message`; khi gửi hệ thống sẽ nối API cố định `/message`, và gửi application token qua Header `X-Gotify-Key`. `NTFY_URL` là topic endpoint đầy đủ, còn `GOTIFY_URL` là server base URL, đây là lựa chọn có chủ ý do khác biệt trong thiết kế API của hai dịch vụ:
 
 ```env
 GOTIFY_URL=https://gotify.example
@@ -173,137 +173,137 @@ GOTIFY_TOKEN=app-token
 ```
 
 ```env
-# 反向代理 path prefix 示例；实际请求会发送到 https://example.com/gotify/message
+# Ví dụ path prefix của reverse proxy; request thực tế sẽ gửi tới https://example.com/gotify/message
 GOTIFY_URL=https://example.com/gotify
 GOTIFY_TOKEN=app-token
 ```
 
-NapCat / OneBot HTTP API 需要按实际 endpoint 和目标类型调整。下面只是常见 body 形态示例，`user_id`、`group_id`、URL 路径和鉴权方式都应以你的 NapCat 配置为准：
+NapCat / OneBot HTTP API cần điều chỉnh theo endpoint thực tế và loại đích. Dưới đây chỉ là ví dụ hình dạng body thường gặp, `user_id`, `group_id`, đường dẫn URL và cách xác thực đều căn cứ vào cấu hình NapCat của bạn:
 
 ```env
-# 私聊：CUSTOM_WEBHOOK_URLS=http://127.0.0.1:3000/send_private_msg
+# Chat riêng: CUSTOM_WEBHOOK_URLS=http://127.0.0.1:3000/send_private_msg
 CUSTOM_WEBHOOK_BODY_TEMPLATE={"user_id":123456,"message":$content_json}
 ```
 
 ```env
-# 群聊：CUSTOM_WEBHOOK_URLS=http://127.0.0.1:3000/send_group_msg
+# Chat nhóm: CUSTOM_WEBHOOK_URLS=http://127.0.0.1:3000/send_group_msg
 CUSTOM_WEBHOOK_BODY_TEMPLATE={"group_id":123456789,"message":$content_json}
 ```
 
-## 通知路由策略
+## Chiến lược định tuyến thông báo
 
-P3 新增三类通知路由配置：
+P3 thêm ba loại cấu hình định tuyến thông báo:
 
-| 路由类型 | 配置 key | 当前生产者 |
+| Loại định tuyến | Cấu hình key | Nguồn phát hiện tại |
 | --- | --- | --- |
-| `report` | `NOTIFICATION_REPORT_CHANNELS` | 单股推送、聚合日报、大盘复盘、合并推送 |
-| `alert` | `NOTIFICATION_ALERT_CHANNELS` | EventMonitor 触发通知 |
-| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | 预留能力；当前不新增自动系统错误生产者 |
+| `report` | `NOTIFICATION_REPORT_CHANNELS` | Thông báo từng mã, báo cáo ngày tổng hợp, tổng kết thị trường, thông báo gộp |
+| `alert` | `NOTIFICATION_ALERT_CHANNELS` | Thông báo do EventMonitor kích hoạt |
+| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | Năng lực dự trữ; hiện không thêm nguồn phát lỗi hệ thống tự động |
 
-配置值为逗号分隔渠道枚举：`wechat,dingtalk,feishu,telegram,email,pushover,ntfy,gotify,pushplus,serverchan3,custom,discord,slack,astrbot`。
+Giá trị cấu hình là các enum kênh phân tách bằng dấu phẩy: `wechat,dingtalk,feishu,telegram,email,pushover,ntfy,gotify,pushplus,serverchan3,custom,discord,slack,astrbot`.
 
-- 留空或未配置：保持旧行为，发送到所有已配置静态渠道。
-- 非空：只发送到路由列表与已配置渠道的交集；交集为空时不会 fallback 到全渠道。
-- `send_to_context()` 不受路由限制，机器人会话上下文仍会收到触发任务的回复。
-- 交互式命令（Telegram 会话等）带有来源上下文时，会跳过静态通知渠道；`SCHEDULE`、CLI、API 或无来源上下文的任务仍按 report 路由发送。
-- 路由过滤发生在 Markdown 转图片前，`MARKDOWN_TO_IMAGE_CHANNELS` 只对路由后的渠道子集生效。
-- `MERGE_EMAIL_NOTIFICATION` 不需要额外配置；只要 `email` 仍在 report 路由后的渠道中，现有合并邮件行为保持不变。
-- `--check-notify` 会把未知渠道值报为 error，把合法但未启用的路由目标报为 warning。
+- Để trống hoặc không cấu hình: giữ hành vi cũ, gửi tới tất cả kênh tĩnh đã cấu hình.
+- Không rỗng: chỉ gửi tới giao của danh sách định tuyến và các kênh đã cấu hình; khi giao rỗng sẽ không fallback về tất cả kênh.
+- `send_to_context()` không chịu giới hạn định tuyến, ngữ cảnh phiên bot vẫn nhận được phản hồi của tác vụ được kích hoạt.
+- Lệnh tương tác (phiên Telegram, v.v.) mang ngữ cảnh nguồn sẽ bỏ qua các kênh thông báo tĩnh; tác vụ `SCHEDULE`, CLI, API hoặc không có ngữ cảnh nguồn vẫn gửi theo định tuyến report.
+- Lọc định tuyến diễn ra trước khi chuyển Markdown sang ảnh, `MARKDOWN_TO_IMAGE_CHANNELS` chỉ có hiệu lực với tập con kênh sau định tuyến.
+- `MERGE_EMAIL_NOTIFICATION` không cần cấu hình thêm; chỉ cần `email` vẫn nằm trong các kênh sau định tuyến report, hành vi gộp email sẵn có giữ nguyên.
+- `--check-notify` sẽ báo giá trị kênh không xác định là error, và báo đích định tuyến hợp lệ nhưng chưa bật là warning.
 
-## 聚合报告失败隔离
+## Cô lập lỗi báo cáo tổng hợp
 
-P5 强化聚合报告通知路径的失败边界：`_send_notifications()` 在 report 路由过滤后对每个静态通知渠道单独发送。某个渠道抛异常会记录日志并视为该渠道失败，但不会跳过后续渠道，也不会中断分析主流程。
+P5 tăng cường ranh giới lỗi của đường thông báo báo cáo tổng hợp: `_send_notifications()` gửi riêng tới từng kênh thông báo tĩnh sau khi lọc định tuyến report. Một kênh ném ngoại lệ sẽ được ghi log và coi là kênh đó thất bại, nhưng không bỏ qua các kênh tiếp theo, cũng không làm gián đoạn luồng phân tích chính.
 
-- 邮件按 receiver group 单独隔离；某个收件人分组失败时，后续分组仍会继续发送。
-- 任一静态渠道发送成功时，P4 降噪 reservation 会写入正式记录；全部静态渠道失败或抛异常时，会释放 reservation。
-- `send_to_context()` 仍独立于静态渠道 route 和降噪记录，用于回复触发任务的 Bot 会话上下文。
+- Email được cô lập riêng theo receiver group; khi một nhóm người nhận thất bại, các nhóm tiếp theo vẫn tiếp tục gửi.
+- Khi bất kỳ kênh tĩnh nào gửi thành công, reservation giảm nhiễu của P4 sẽ được ghi thành bản ghi chính thức; khi tất cả kênh tĩnh thất bại hoặc ném ngoại lệ, reservation sẽ được giải phóng.
+- `send_to_context()` vẫn độc lập với route của kênh tĩnh và bản ghi giảm nhiễu, dùng để trả lời ngữ cảnh phiên Bot đã kích hoạt tác vụ.
 
-#1390 P6 的决策信号摘要沿用同一失败隔离边界：分析报告通知和告警通知只追加低敏 `decision_signal_summary` 摘要（hành động, khung thời gian, báo cáo nguồn, độ tin cậy/điểm, vùng mua/cắt lỗ/mục tiêu, lý do, điều kiện theo dõi, điều kiện vô hiệu, rủi ro, chất xúc tác, hạn hiệu lực và câu miễn trừ đầu tư; chi tiết xem `docs/decision-signals.md`），不会输出 signal `metadata`、`evidence`、raw diagnostics 或 webhook/token。告警通知发送失败只记录通知尝试或 dispatch fallback，不回滚已经写入的 trigger 或 DecisionSignal。
+Bản tóm tắt tín hiệu quyết định của #1390 P6 dùng chung ranh giới cô lập lỗi này: thông báo báo cáo phân tích và thông báo cảnh báo chỉ nối thêm bản tóm tắt `decision_signal_summary` ít nhạy cảm (hành động, khung thời gian, báo cáo nguồn, độ tin cậy/điểm, vùng mua/cắt lỗ/mục tiêu, lý do, điều kiện theo dõi, điều kiện vô hiệu, rủi ro, chất xúc tác, hạn hiệu lực và câu miễn trừ đầu tư; chi tiết xem `docs/decision-signals.md`), không xuất `metadata`, `evidence`, raw diagnostics hay webhook/token của signal. Gửi thông báo cảnh báo thất bại chỉ ghi lại lần thử thông báo hoặc dispatch fallback, không rollback trigger hay DecisionSignal đã được ghi.
 
-DecisionSignal 通知摘要字段、敏感信息边界、迁移与回滚说明见 [DecisionSignal 决策信号专题](decision-signals.md)。
+Trường tóm tắt thông báo DecisionSignal, ranh giới thông tin nhạy cảm, hướng dẫn migrate và rollback xem [Chuyên đề tín hiệu quyết định DecisionSignal](decision-signals.md).
 
-## 通知降噪机制
+## Cơ chế giảm nhiễu thông báo
 
-P4 新增进程内降噪，只影响静态配置渠道，不影响 `send_to_context()` 的机器人触发会话回执。默认所有配置关闭，未设置时保持旧行为。
+P4 thêm giảm nhiễu trong tiến trình, chỉ ảnh hưởng đến kênh cấu hình tĩnh, không ảnh hưởng đến phản hồi phiên do bot kích hoạt của `send_to_context()`. Mặc định mọi cấu hình đều tắt, khi không đặt thì giữ hành vi cũ.
 
-| 配置 key | 默认值 | 说明 |
+| Cấu hình key | Giá trị mặc định | Ghi chú |
 | --- | --- | --- |
-| `NOTIFICATION_DEDUP_TTL_SECONDS` | `0` | 同一稳定去重 key 在 TTL 内只发送一次；`0` 关闭 |
-| `NOTIFICATION_COOLDOWN_SECONDS` | `0` | 同一冷却 key 在窗口内限频；`0` 关闭 |
-| `NOTIFICATION_QUIET_HOURS` | 空 | 静默时段，格式 `HH:MM-HH:MM`，支持跨午夜 |
-| `NOTIFICATION_TIMEZONE` | 空 | 静默时段时区，如 `Asia/Shanghai`；留空使用 Python 运行时本地时区（通常由进程 `TZ` 或系统时区决定） |
-| `NOTIFICATION_MIN_SEVERITY` | 空 | `info`, `warning`, `error`, `critical`；留空不过滤 |
-| `NOTIFICATION_DAILY_DIGEST_ENABLED` | `false` | 预留配置；当前不会发送每日摘要或持久化摘要内容 |
+| `NOTIFICATION_DEDUP_TTL_SECONDS` | `0` | Cùng một dedup key ổn định chỉ gửi một lần trong TTL; `0` là tắt |
+| `NOTIFICATION_COOLDOWN_SECONDS` | `0` | Giới hạn tần suất cùng một cooldown key trong cửa sổ; `0` là tắt |
+| `NOTIFICATION_QUIET_HOURS` | Rỗng | Khung giờ yên lặng, định dạng `HH:MM-HH:MM`, hỗ trợ vắt qua nửa đêm |
+| `NOTIFICATION_TIMEZONE` | Rỗng | Múi giờ của khung giờ yên lặng, ví dụ `Asia/Shanghai`; để trống thì dùng múi giờ cục bộ của runtime Python (thường do `TZ` của tiến trình hoặc múi giờ hệ thống quyết định) |
+| `NOTIFICATION_MIN_SEVERITY` | Rỗng | `info`, `warning`, `error`, `critical`; để trống thì không lọc |
+| `NOTIFICATION_DAILY_DIGEST_ENABLED` | `false` | Cấu hình dự trữ; hiện không gửi bản tóm tắt hằng ngày hay lưu trữ nội dung tóm tắt |
 
-严重级别默认值：
+Giá trị mặc định của mức nghiêm trọng:
 
-- `report`：`info`
-- `alert`：`warning`
-- `system_error`：`error`
-- 未知或未设置路由：`info`
+- `report`: `info`
+- `alert`: `warning`
+- `system_error`: `error`
+- Định tuyến không xác định hoặc chưa đặt: `info`
 
-实现边界：
+Ranh giới triển khai:
 
-- 去重 / 冷却状态是当前 Python 进程内 dict，适用于 `main.py` 单进程和 `--serve` 单 worker。
-- `uvicorn --workers N`、多容器或多台机器场景下状态不共享，降噪为 per-worker 近似生效。
-- pipeline 单股和聚合报告路径使用稳定 key，避免报告内生成时间变化击穿去重；其他未显式传入 `dedup_key` 的 report 通知按内容 hash 去重。
-- 未显式传入 `cooldown_key` 的调用按路由和严重级别共享默认冷却槽位，例如 report / info 的普通通知会共用同一个槽位。
-- 同一进程内相同 key 的并发发送会先占用短生命周期 in-flight 槽位，避免突发重复发送；静态渠道全部失败时释放该槽位，不写入正式去重 / 冷却状态。
-- 降噪判断异常时 fail-open：记录日志并继续发送静态渠道。
-- `NOTIFICATION_TIMEZONE` 留空时使用 `datetime.now().astimezone()` 解析到的运行时本地时区；Actions / Docker 场景建议显式配置 `NOTIFICATION_TIMEZONE` 以避免时区歧义。
+- Trạng thái dedup / cooldown là dict trong tiến trình Python hiện tại, áp dụng cho `main.py` đơn tiến trình và `--serve` một worker.
+- Trong kịch bản `uvicorn --workers N`, nhiều container hoặc nhiều máy, trạng thái không được chia sẻ, giảm nhiễu chỉ có hiệu lực gần đúng theo từng worker.
+- Đường báo cáo từng mã và báo cáo tổng hợp của pipeline dùng key ổn định, tránh việc thời gian sinh trong báo cáo thay đổi làm vô hiệu hoá dedup; các thông báo report khác không truyền tường minh `dedup_key` sẽ dedup theo hash nội dung.
+- Các lời gọi không truyền tường minh `cooldown_key` sẽ dùng chung slot cooldown mặc định theo định tuyến và mức nghiêm trọng, ví dụ các thông báo thông thường report / info sẽ dùng chung một slot.
+- Các lần gửi đồng thời cùng key trong cùng tiến trình sẽ chiếm trước một slot in-flight có vòng đời ngắn, tránh gửi trùng đột biến; khi tất cả kênh tĩnh thất bại sẽ giải phóng slot này, không ghi vào trạng thái dedup / cooldown chính thức.
+- Khi đánh giá giảm nhiễu gặp ngoại lệ thì fail-open: ghi log và tiếp tục gửi tới kênh tĩnh.
+- Khi `NOTIFICATION_TIMEZONE` để trống thì dùng múi giờ cục bộ runtime mà `datetime.now().astimezone()` phân giải được; trong kịch bản Actions / Docker nên cấu hình tường minh `NOTIFICATION_TIMEZONE` để tránh mơ hồ về múi giờ.
 
-## WebPush / Apprise 评估
+## Đánh giá WebPush / Apprise
 
-P6-D 只做设计评估，不新增依赖、`.env` 配置或运行时通知路径。结论是两者都不适合在本轮直接混入渠道实现 PR。
+P6-D chỉ làm đánh giá thiết kế, không thêm dependency, cấu hình `.env` hay đường thông báo runtime. Kết luận là cả hai đều không phù hợp để trộn trực tiếp vào PR triển khai kênh trong vòng này.
 
-WebPush 后续如要实现，需要先单独设计订阅生命周期与安全边界：
+Nếu sau này triển khai WebPush, cần thiết kế riêng trước vòng đời đăng ký và ranh giới bảo mật:
 
-- 需要 Web 前端注册 Service Worker；Service Worker / `PushManager.subscribe()` 依赖 secure context，生产环境通常必须走 HTTPS，本地开发可使用 localhost。
-- 需要 VAPID 公私钥；订阅时要下发 public key，服务端发送时要持有 private key 并保护好密钥轮换策略。
-- 需要浏览器权限交互，订阅必须由用户手势触发，不能在后台静默开启。
-- `PushSubscription` 包含 endpoint 和加密 key，endpoint 属于 capability URL，应按 secret 处理并脱敏展示。
-- 需要持久化订阅、处理订阅失效和设备解绑；当前 `.env` / 单进程配置模型不适合直接塞多个用户/设备订阅。
-- 提交、删除、更新订阅的 API 要有认证和 CSRF 防护，不能只靠前端隐藏入口。
+- Cần Web frontend đăng ký Service Worker; Service Worker / `PushManager.subscribe()` phụ thuộc secure context, môi trường production thường bắt buộc đi qua HTTPS, phát triển cục bộ có thể dùng localhost.
+- Cần cặp khoá công khai/bí mật VAPID; khi đăng ký phải gửi public key xuống, phía server khi gửi phải giữ private key và bảo vệ tốt chiến lược xoay vòng khoá.
+- Cần tương tác cấp quyền trình duyệt, việc đăng ký phải do thao tác của người dùng kích hoạt, không được âm thầm bật ở nền.
+- `PushSubscription` chứa endpoint và khoá mã hoá, endpoint là capability URL, nên xử lý như secret và che khi hiển thị.
+- Cần lưu trữ bền vững đăng ký, xử lý đăng ký hết hiệu lực và huỷ liên kết thiết bị; mô hình cấu hình `.env` / đơn tiến trình hiện tại không phù hợp để nhét trực tiếp nhiều đăng ký người dùng/thiết bị.
+- API gửi, xoá, cập nhật đăng ký cần có xác thực và chống CSRF, không thể chỉ dựa vào việc ẩn entry point ở frontend.
 
-Apprise 后续如要引入，应先作为可选依赖评估，而不是默认依赖：
+Nếu sau này đưa Apprise vào, nên đánh giá trước dưới dạng dependency tuỳ chọn, thay vì dependency mặc định:
 
-- Apprise 是通用通知库，覆盖面广，但会与当前已有 Telegram、Discord、Slack、ntfy、Gotify、Pushover 等一等渠道重叠。
-- 需要评估依赖体积、安装失败路径、Docker 镜像膨胀、GitHub Actions 依赖缓存和可选 extras 策略。
-- secret 传递不能直接暴露完整 Apprise URL；需要统一脱敏、Web 测试目标遮罩和错误日志过滤。
-- 发送失败应隔离在 Apprise 渠道内，不能影响已有渠道的失败隔离语义。
-- 如果采用 Apprise，建议先新增单独 experimental channel 或 CLI-only spike，再决定是否纳入 Web 设置页和 Actions env。
+- Apprise là thư viện thông báo đa dụng, phạm vi bao phủ rộng, nhưng sẽ trùng lặp với các kênh hạng nhất hiện có như Telegram, Discord, Slack, ntfy, Gotify, Pushover.
+- Cần đánh giá dung lượng dependency, đường cài đặt thất bại, phình image Docker, cache dependency của GitHub Actions và chiến lược extras tuỳ chọn.
+- Việc truyền secret không được lộ trực tiếp URL Apprise đầy đủ; cần thống nhất che thông tin nhạy cảm, che đích kiểm tra trên Web và lọc log lỗi.
+- Gửi thất bại nên được cô lập trong kênh Apprise, không được ảnh hưởng đến ngữ nghĩa cô lập lỗi của các kênh hiện có.
+- Nếu áp dụng Apprise, nên thêm trước một experimental channel riêng hoặc CLI-only spike, rồi mới quyết định có đưa vào trang cài đặt Web và env của Actions hay không.
 
-## 本地配置
+## Cấu hình cục bộ
 
-本地运行优先使用项目根目录 `.env`。复制 `.env.example` 后填写至少一个 minimal key 即可启用对应静态通知渠道；advanced key 只改变认证、安全、格式、路由或降噪行为，不会单独启用渠道。
+Chạy cục bộ ưu tiên dùng `.env` ở thư mục gốc dự án. Sao chép `.env.example` rồi điền ít nhất một minimal key là bật được kênh thông báo tĩnh tương ứng; advanced key chỉ thay đổi hành vi xác thực, bảo mật, định dạng, định tuyến hoặc giảm nhiễu, không tự mình bật kênh.
 
 ```bash
 python main.py --check-notify
 ```
 
-`--check-notify` 是只读诊断：不发送通知、不写 `.env`、不进入分析流程。配置好 WebUI 后，也可以在系统设置页用单渠道测试发送真实测试消息；该测试只使用页面草稿临时配置，不保存 `.env`。
+`--check-notify` là chẩn đoán chỉ đọc: không gửi thông báo, không ghi `.env`, không đi vào luồng phân tích. Sau khi cấu hình WebUI xong, cũng có thể dùng kiểm tra từng kênh trên trang cài đặt hệ thống để gửi tin nhắn kiểm tra thật; kiểm tra này chỉ dùng cấu hình tạm từ bản nháp trên trang, không lưu `.env`.
 
 ## Docker
 
-Docker 场景可通过 `--env-file .env` / Compose `env_file` 注入通知相关环境变量。不要把宿主机 `.env` 作为单文件 bind mount 覆盖容器内 `/app/.env`，否则 Web 设置页保存配置时可能因 Docker mount point 限制导致原子替换或权限问题。新版 Web 设置页会在活跃 `.env` 缺少某些键时展示启动注入的同名环境变量作为兜底；如果需要让 WebUI 保存后的通知配置在容器重建后继续保留，请将 `ENV_FILE` 指向 `/app/data/runtime.env` 等可写数据卷文件，并同步更新或移除启动环境中的同名旧值，避免重启后被覆盖。
+Kịch bản Docker có thể đưa các biến môi trường liên quan đến thông báo vào qua `--env-file .env` / `env_file` của Compose. Đừng bind mount `.env` của máy chủ dưới dạng một file đơn để ghi đè `/app/.env` trong container, nếu không khi trang cài đặt Web lưu cấu hình có thể gặp vấn đề thay thế nguyên tử hoặc quyền do giới hạn mount point của Docker. Trang cài đặt Web bản mới sẽ hiển thị biến môi trường cùng tên được inject lúc khởi động làm giá trị dự phòng khi `.env` đang hoạt động thiếu một số key; nếu cần cấu hình thông báo đã lưu qua WebUI tiếp tục được giữ sau khi dựng lại container, hãy trỏ `ENV_FILE` tới file trên volume dữ liệu ghi được như `/app/data/runtime.env`, đồng thời cập nhật hoặc gỡ giá trị cũ cùng tên trong môi trường khởi động, tránh bị ghi đè sau khi khởi động lại.
 
-降噪静默时段建议显式配置 `NOTIFICATION_TIMEZONE`，避免容器默认时区与预期不一致。自签名内网 webhook 可临时使用 `WEBHOOK_VERIFY_SSL=false`，但不要在公网链路关闭证书校验。
+Với khung giờ yên lặng của giảm nhiễu, nên cấu hình tường minh `NOTIFICATION_TIMEZONE`, tránh việc múi giờ mặc định của container không như mong đợi. Webhook nội bộ dùng chứng chỉ tự ký có thể tạm dùng `WEBHOOK_VERIFY_SSL=false`, nhưng đừng tắt kiểm tra chứng chỉ trên đường truyền công cộng.
 
 ## GitHub Actions
 
-默认 `00-daily-analysis.yml` 只读取表格中显式映射的 Secret / Variable。新增 repository Secret 或 Variable 后，只有变量名已经出现在 workflow `env:` 中才会进入运行进程；`STOCK_GROUP_N` / `EMAIL_GROUP_N` 这类任意编号变量不会自动导入。
+`00-daily-analysis.yml` mặc định chỉ đọc các Secret / Variable được ánh xạ tường minh trong bảng. Sau khi thêm repository Secret hoặc Variable, chỉ khi tên biến đã xuất hiện trong `env:` của workflow thì mới vào được tiến trình chạy; các biến đánh số tuỳ ý kiểu `STOCK_GROUP_N` / `EMAIL_GROUP_N` sẽ không được tự động nhập.
 
-Secret 适合 token、password、webhook URL 等敏感项；Variable 适合 `EMAIL_SENDER_NAME`、路由、降噪窗口和时区这类非敏感行为配置。`MARKDOWN_TO_IMAGE_CHANNELS` 与 `MERGE_EMAIL_NOTIFICATION` 默认不映射，如需在自己的 fork 中使用，应显式修改 workflow 并补充对应测试。
+Secret phù hợp với các mục nhạy cảm như token, password, webhook URL; Variable phù hợp với cấu hình hành vi không nhạy cảm như `EMAIL_SENDER_NAME`, định tuyến, cửa sổ giảm nhiễu và múi giờ. `MARKDOWN_TO_IMAGE_CHANNELS` và `MERGE_EMAIL_NOTIFICATION` mặc định không được ánh xạ; nếu cần dùng trong fork của mình, nên sửa tường minh workflow và bổ sung test tương ứng.
 
 ## Desktop
 
-桌面端复用 Web 设置页的通知配置和单渠道测试入口。通知测试会发送真实测试消息，但只使用当前页面草稿值，不会自动保存；需要持久化时仍需点击保存配置。
+Bản desktop tái sử dụng cấu hình thông báo và entry point kiểm tra từng kênh của trang cài đặt Web. Kiểm tra thông báo sẽ gửi tin nhắn kiểm tra thật, nhưng chỉ dùng giá trị nháp của trang hiện tại, không tự động lưu; khi cần lưu bền vững vẫn phải nhấn lưu cấu hình.
 
-桌面端可通过配置导出 / 导入恢复 `.env`。回滚某个通知渠道时，清空该渠道 minimal key 并保存即可；advanced key 留存不会单独启用渠道，但建议同步清理以减少后续排障噪音。
+Bản desktop có thể khôi phục `.env` qua xuất / nhập cấu hình. Khi rollback một kênh thông báo, chỉ cần xoá trắng minimal key của kênh đó rồi lưu; advanced key còn sót lại sẽ không tự mình bật kênh, nhưng nên dọn dẹp đồng thời để giảm nhiễu khi xử lý sự cố sau này.
 
-## 回滚方式
+## Cách rollback
 
-- 本地 / Docker：恢复旧 `.env`，或删除对应渠道 minimal key 后重启进程。
-- GitHub Actions：清空或删除对应 Secret / Variable；未映射的 key 不会进入 workflow 运行进程。
-- Desktop：使用配置备份导入旧 `.env`，或在设置页清空对应渠道配置并保存。
-- 版本回退：P6/P7 新增的 `NTFY_*`、`GOTIFY_*`、路由和降噪 key 在旧版本中会被忽略；若要避免误导，应同时从 `.env` 或 Actions 配置中移除。
+- Local / Docker: khôi phục `.env` cũ, hoặc xoá minimal key của kênh tương ứng rồi khởi động lại tiến trình.
+- GitHub Actions: xoá trắng hoặc xoá Secret / Variable tương ứng; key chưa ánh xạ sẽ không vào tiến trình chạy của workflow.
+- Desktop: dùng bản sao lưu cấu hình để nhập `.env` cũ, hoặc xoá trắng cấu hình kênh tương ứng trên trang cài đặt rồi lưu.
+- Lùi phiên bản: các key `NTFY_*`, `GOTIFY_*`, định tuyến và giảm nhiễu mới thêm ở P6/P7 sẽ bị bỏ qua ở phiên bản cũ; để tránh gây hiểu nhầm, nên đồng thời gỡ chúng khỏi `.env` hoặc cấu hình Actions.

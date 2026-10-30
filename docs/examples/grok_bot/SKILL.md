@@ -1,24 +1,24 @@
 ---
 name: daily-stock-analysis
-description: 调用 daily_stock_analysis API 做股票分析。当用户说「分析 HPG」「analyze FPT」「phân tích VCB」或要大盘复盘时使用。优先用股票代码。
+description: Gọi API daily_stock_analysis để phân tích cổ phiếu. Dùng khi người dùng nói "分析 HPG", "analyze FPT", "phân tích VCB" hoặc muốn tổng kết thị trường. Ưu tiên dùng mã cổ phiếu.
 ---
 
 # daily_stock_analysis
 
-本 Skill 供 Grok Bot（2026-08-11 AI teammate）使用。通过 HTTP 调用已部署的 DSA，不要把 Bot 配成 LiteLLM provider。
+Skill này dành cho Grok Bot (AI teammate ra mắt 2026-08-11). Gọi DSA đã triển khai qua HTTP, đừng cấu hình Bot thành LiteLLM provider.
 
-需要环境变量 `DSA_BASE_URL`（DSA API 根地址，无尾斜杠）。
+Cần biến môi trường `DSA_BASE_URL` (địa chỉ gốc của DSA API, không có dấu gạch chéo ở cuối).
 
-## 何时使用
+## Khi nào sử dụng
 
-- 分析单只或多只股票
-- 查询某股最新 DecisionSignal（早报 / 盯盘 Routine）
-- 大盘复盘
+- Phân tích một hoặc nhiều mã cổ phiếu
+- Truy vấn DecisionSignal mới nhất của một mã (Routine bản tin sáng / theo dõi trong phiên)
+- Tổng kết thị trường
 
-## 工作流程
+## Quy trình làm việc
 
-1. 提取越南股票代码：`HPG`、`FPT.VN`、指数 `VNINDEX`（仅支持越南市场）。只有公司名时先提示用户给代码，或使用常见映射（Hòa Phát → `HPG`）。
-2. 需要完整分析时 POST `{DSA_BASE_URL}/api/v1/analysis/analyze`。**Routine 或预计超过 Bot HTTP 超时的分析，从一开始用异步**，不要先同步再改发异步：同步超时后服务端 `_handle_sync_analysis` 仍会继续跑且不进 `TaskQueue`，再发 `async_mode: true` 会绕过队列去重，重复计费和推送。
+1. Trích xuất mã cổ phiếu Việt Nam: `HPG`, `FPT.VN`, chỉ số `VNINDEX` (chỉ hỗ trợ thị trường Việt Nam). Khi chỉ có tên công ty, trước tiên nhắc người dùng cung cấp mã, hoặc dùng ánh xạ phổ biến (Hòa Phát → `HPG`).
+2. Khi cần phân tích đầy đủ thì POST `{DSA_BASE_URL}/api/v1/analysis/analyze`. **Với Routine hoặc phân tích dự kiến vượt HTTP timeout của Bot, dùng bất đồng bộ ngay từ đầu**, đừng gọi đồng bộ trước rồi mới gửi lại bất đồng bộ: sau khi đồng bộ timeout, `_handle_sync_analysis` phía server vẫn tiếp tục chạy và không vào `TaskQueue`; gửi thêm `async_mode: true` sẽ vượt qua cơ chế khử trùng lặp của hàng đợi, gây tính phí và thông báo trùng lặp.
 
 ```json
 {
@@ -29,31 +29,31 @@ description: 调用 daily_stock_analysis API 做股票分析。当用户说「�
 }
 ```
 
-返回 202 + `task_id` 后轮询 `GET {DSA_BASE_URL}/api/v1/analysis/status/{task_id}`，直到 `status: completed`。完成报告在 `result.report`，不要读响应根上的 `report`。
+Sau khi nhận 202 + `task_id`, polling `GET {DSA_BASE_URL}/api/v1/analysis/status/{task_id}` cho tới khi `status: completed`. Báo cáo hoàn chỉnh nằm ở `result.report`, đừng đọc `report` ở gốc response.
 
-仅当 Bot HTTP 超时 ≥300 秒、且用户在等单次同步结果时，才用 `async_mode: false`。同步超时后不要改发异步重跑；先查询该股是否已有进行中任务（409 / status），或读最新 DecisionSignal。
+Chỉ dùng `async_mode: false` khi HTTP timeout của Bot ≥300 giây và người dùng đang chờ một kết quả đồng bộ duy nhất. Sau khi đồng bộ timeout, đừng chuyển sang gửi lại bất đồng bộ; trước tiên kiểm tra xem mã đó đã có tác vụ đang chạy chưa (409 / status), hoặc đọc DecisionSignal mới nhất.
 
-3. 只需最新建议、不要重跑分析时：`GET {DSA_BASE_URL}/api/v1/decision-signals/latest/{stock_code}`。
-4. 大盘复盘：`POST {DSA_BASE_URL}/api/v1/analysis/market-review` 固定返回 202 + `task_id`，不是复盘正文。轮询同一条 status 接口，完成后读顶层 `market_review_report` 或 `market_review_payload`（不在 `result.report`）。
-5. 健康检查失败先 `GET {DSA_BASE_URL}/api/health`。
+3. Khi chỉ cần khuyến nghị mới nhất, không cần chạy lại phân tích: `GET {DSA_BASE_URL}/api/v1/decision-signals/latest/{stock_code}`.
+4. Tổng kết thị trường: `POST {DSA_BASE_URL}/api/v1/analysis/market-review` luôn trả về 202 + `task_id`, không phải nội dung tổng kết. Polling cùng endpoint status, khi hoàn tất thì đọc `market_review_report` hoặc `market_review_payload` ở cấp trên cùng (không nằm trong `result.report`).
+5. Khi kiểm tra sức khoẻ thất bại, trước tiên `GET {DSA_BASE_URL}/api/health`.
 
-## 如何呈现结果
+## Cách trình bày kết quả
 
-- 同步分析：`report.summary.operation_advice`、`trend_prediction`、`analysis_summary`
-- 异步分析：`result.report.summary.operation_advice`、`result.report.summary.trend_prediction`、`result.report.summary.analysis_summary`
-- 结构化动作：`action` / `action_label`（`buy|add|hold|reduce|sell|watch|avoid|alert`）；异步时在 `result.report.summary`
-- 计划：同步 `report.strategy.ideal_buy` / `stop_loss` / `take_profit`；异步 `result.report.strategy.*`
-- 大盘复盘：`market_review_report`（文本）或 `market_review_payload`（结构化）
-- 缺字段时回退 `operation_advice`；旧三态统计仍看 `decision_type`
-- DecisionSignal 只展示建议，不下单、不调仓
+- Phân tích đồng bộ: `report.summary.operation_advice`, `trend_prediction`, `analysis_summary`
+- Phân tích bất đồng bộ: `result.report.summary.operation_advice`, `result.report.summary.trend_prediction`, `result.report.summary.analysis_summary`
+- Hành động có cấu trúc: `action` / `action_label` (`buy|add|hold|reduce|sell|watch|avoid|alert`); khi bất đồng bộ thì nằm trong `result.report.summary`
+- Kế hoạch: đồng bộ `report.strategy.ideal_buy` / `stop_loss` / `take_profit`; bất đồng bộ `result.report.strategy.*`
+- Tổng kết thị trường: `market_review_report` (văn bản) hoặc `market_review_payload` (có cấu trúc)
+- Thiếu trường thì fallback về `operation_advice`; thống kê ba trạng thái cũ vẫn xem `decision_type`
+- DecisionSignal chỉ hiển thị khuyến nghị, không đặt lệnh, không điều chỉnh danh mục
 
-## 错误
+## Lỗi
 
-| 状态 | 处理 |
+| Trạng thái | Xử lý |
 | --- | --- |
-| 连接失败 | 检查 DSA 是否在跑、`DSA_BASE_URL` 是否正确 |
-| 400 | 检查 `stock_code` |
-| 409 | 该股正在分析，查已有 `existing_task_id` 的 status；不要另开一条分析 |
-| 500 | 看 DSA 日志；确认 `LITELLM_MODEL` 与对应 Key（含可选 `XAI_API_KEY`） |
+| Kết nối thất bại | Kiểm tra DSA có đang chạy không, `DSA_BASE_URL` có đúng không |
+| 400 | Kiểm tra `stock_code` |
+| 409 | Mã này đang được phân tích, tra status của `existing_task_id` đã có; đừng mở thêm một lượt phân tích khác |
+| 500 | Xem log của DSA; xác nhận `LITELLM_MODEL` và Key tương ứng (gồm `XAI_API_KEY` tuỳ chọn) |
 
-若 `ADMIN_AUTH_ENABLED=true`，当前 API 只认 Cookie，不认 Bearer。不要把 `XAI_API_KEY` 当作 DSA API 密钥。
+Nếu `ADMIN_AUTH_ENABLED=true`, API hiện chỉ chấp nhận Cookie, không chấp nhận Bearer. Đừng dùng `XAI_API_KEY` làm khoá cho DSA API.

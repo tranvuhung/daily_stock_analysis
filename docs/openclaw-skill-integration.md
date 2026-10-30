@@ -1,29 +1,29 @@
-# openclaw Skill 集成指南
+# Hướng dẫn tích hợp openclaw Skill
 
-本文档说明如何通过 [openclaw](https://github.com/openclaw/openclaw) Skill 调用 daily_stock_analysis 的 REST API，实现在 openclaw 对话中触发股票分析的能力。
+Tài liệu này hướng dẫn cách gọi REST API của daily_stock_analysis thông qua [openclaw](https://github.com/openclaw/openclaw) Skill, để có thể kích hoạt phân tích cổ phiếu ngay trong hội thoại openclaw.
 
-## 概述
+## Tổng quan
 
-- **集成方式**：openclaw Skill 通过 HTTP 调用 daily_stock_analysis（DSA）REST API
-- **适用场景**：已部署 DSA API 服务，希望在 openclaw 对话中触发分析（如「帮我分析 HPG」「analyze FPT」）
-- **同类消费方**：2026-08-11 上线的 [Grok Bot](https://x.ai/bot)（Skills / Routines / MCP / computer use）走同一套 REST 契约，不要另起平行 API。见 [Grok Bot 集成](grok-bot-integration.md)。
+- **Cách tích hợp**: openclaw Skill gọi REST API của daily_stock_analysis (DSA) qua HTTP
+- **Tình huống áp dụng**: đã triển khai dịch vụ DSA API và muốn kích hoạt phân tích trong hội thoại openclaw (ví dụ «phân tích giúp tôi HPG», «analyze FPT»)
+- **Bên tiêu thụ cùng loại**: [Grok Bot](https://x.ai/bot) ra mắt ngày 2026-08-11 (Skills / Routines / MCP / computer use) dùng cùng một bộ hợp đồng REST, không tạo thêm API song song. Xem [Tích hợp Grok Bot](grok-bot-integration.md).
 
-## 前置条件
+## Điều kiện tiên quyết
 
-1. **daily_stock_analysis 必须已运行**：执行 `python main.py --serve-only` 或通过 Docker 部署，使 API 长期可用
-2. **openclaw 需具备 HTTP 调用能力**：如 `system.run` 执行 curl，或内置 HTTP 工具（如 api-tester 等）
-3. **说明**：GitHub Actions 仅做定时任务，不长期暴露 API，需本地或 Docker 运行 DSA
+1. **daily_stock_analysis phải đang chạy**: chạy `python main.py --serve-only` hoặc triển khai bằng Docker để API luôn sẵn sàng
+2. **openclaw cần có khả năng gọi HTTP**: ví dụ dùng `system.run` để chạy curl, hoặc công cụ HTTP tích hợp sẵn (như api-tester)
+3. **Lưu ý**: GitHub Actions chỉ chạy tác vụ định kỳ, không mở API lâu dài; cần chạy DSA cục bộ hoặc bằng Docker
 
-## 核心 API 参考
+## Tham chiếu API chính
 
-| 接口 | 方法 | 用途 |
+| Endpoint | Phương thức | Mục đích |
 |------|------|------|
-| `/api/v1/analysis/analyze` | POST | 触发分析（主入口） |
-| `/api/v1/analysis/status/{task_id}` | GET | 异步任务状态 |
-| `/api/v1/agent/chat` | POST | Agent 策略问股（需 `AGENT_MODE=true`） |
-| `/api/health` | GET | 健康检查 |
+| `/api/v1/analysis/analyze` | POST | Kích hoạt phân tích (điểm vào chính) |
+| `/api/v1/analysis/status/{task_id}` | GET | Trạng thái tác vụ bất đồng bộ |
+| `/api/v1/agent/chat` | POST | Hỏi đáp cổ phiếu theo chiến lược Agent (cần `AGENT_MODE=true`) |
+| `/api/health` | GET | Kiểm tra sức khỏe |
 
-### 触发分析请求体
+### Request body kích hoạt phân tích
 
 ```json
 {
@@ -34,14 +34,14 @@
 }
 ```
 
-- `stock_code`：股票代码（必填）
-- `report_type`：`simple` | `detailed` | `brief`
-- `force_refresh`：布尔值，是否强制刷新（忽略缓存）
-- `async_mode`：布尔值，`false` 时同步返回，`true` 时返回 202 + `task_id` 需轮询
+- `stock_code`: mã cổ phiếu (bắt buộc)
+- `report_type`: `simple` | `detailed` | `brief`
+- `force_refresh`: kiểu boolean, có buộc làm mới hay không (bỏ qua cache)
+- `async_mode`: kiểu boolean, `false` thì trả kết quả đồng bộ, `true` thì trả về 202 + `task_id` và cần polling
 
-**注意**：`force_refresh`、`async_mode` 为布尔类型，非字符串。
+**Lưu ý**: `force_refresh`, `async_mode` là kiểu boolean, không phải chuỗi.
 
-### 响应示例（同步模式）
+### Ví dụ response (chế độ đồng bộ)
 
 ```json
 {
@@ -67,25 +67,25 @@
 }
 ```
 
-## 重要限制与说明
+## Giới hạn và lưu ý quan trọng
 
-- **仅支持股票代码**：API 不接受公司名称（如「Hòa Phát」），需在 Skill 侧解析或提示用户提供代码（如 HPG、FPT）
-- **同步模式耗时**：`async_mode: false` 时，单次分析约 2–5 分钟，需确保 openclaw 或 HTTP 客户端超时足够
-- **异步模式**：`async_mode: true` 返回 202 + `task_id`，需轮询 `GET /api/v1/analysis/status/{task_id}` 直至 `status: completed`
+- **Chỉ hỗ trợ mã cổ phiếu**: API không nhận tên công ty (ví dụ «Hòa Phát»); cần phân giải ở phía Skill hoặc nhắc người dùng cung cấp mã (như HPG, FPT)
+- **Thời gian ở chế độ đồng bộ**: khi `async_mode: false`, mỗi lần phân tích mất khoảng 2–5 phút; cần bảo đảm timeout của openclaw hoặc HTTP client đủ dài
+- **Chế độ bất đồng bộ**: `async_mode: true` trả về 202 + `task_id`, cần polling `GET /api/v1/analysis/status/{task_id}` cho đến khi `status: completed`
 
-## 股票代码格式
+## Định dạng mã cổ phiếu
 
-| 类型 | 格式 | 示例 |
+| Loại | Định dạng | Ví dụ |
 |------|------|------|
-| 越南股票 | 3 位字母数字（可选 `.VN` 后缀或小写 `vn` 前缀） | `HPG`、`FPT`、`VCB`、`HPG.VN` |
-| ETF / 基金凭证 | 8 位，`FU` 或 `E1VF` 开头 | `FUEVN100`、`E1VFVN30` |
-| 越南指数 | 固定名称 | `VNINDEX`、`VN30`、`HNXIndex` |
+| Cổ phiếu Việt Nam | 3 ký tự chữ/số (có thể thêm hậu tố `.VN` hoặc tiền tố viết thường `vn`) | `HPG`, `FPT`, `VCB`, `HPG.VN` |
+| ETF / chứng chỉ quỹ | 8 ký tự, bắt đầu bằng `FU` hoặc `E1VF` | `FUEVN100`, `E1VFVN30` |
+| Chỉ số Việt Nam | Tên cố định | `VNINDEX`, `VN30`, `HNXIndex` |
 
-> 仅支持越南市场；其他市场代码（`600519`、`hk00700`、`AAPL` 等）会被拒绝。
+> Chỉ hỗ trợ thị trường Việt Nam; mã của thị trường khác (`600519`, `hk00700`, `AAPL`, ...) sẽ bị từ chối.
 
-## 配置方式
+## Cách cấu hình
 
-在 `~/.openclaw/openclaw.json` 中配置：
+Cấu hình trong `~/.openclaw/openclaw.json`:
 
 ```json
 {
@@ -102,80 +102,80 @@
 }
 ```
 
-- 本地部署：`http://localhost:8000` 或 `http://127.0.0.1:8000`
-- 远程部署：替换为实际 URL
-- **建议**：`DSA_BASE_URL` 勿以 `/` 结尾
+- Triển khai cục bộ: `http://localhost:8000` hoặc `http://127.0.0.1:8000`
+- Triển khai từ xa: thay bằng URL thực tế
+- **Khuyến nghị**: `DSA_BASE_URL` không nên kết thúc bằng `/`
 
-## 错误响应格式
+## Định dạng response lỗi
 
-| 状态码 | error 字段 | 说明 |
+| Mã trạng thái | Trường error | Mô tả |
 |--------|-------------|------|
-| 400 | `validation_error` | 参数错误（如缺少 stock_code） |
-| 409 | `duplicate_task` | 该股票正在分析中，拒绝重复提交 |
-| 500 | `internal_error` / `analysis_failed` | 分析过程发生错误 |
+| 400 | `validation_error` | Lỗi tham số (ví dụ thiếu stock_code) |
+| 409 | `duplicate_task` | Cổ phiếu này đang được phân tích, từ chối gửi trùng |
+| 500 | `internal_error` / `analysis_failed` | Có lỗi xảy ra trong quá trình phân tích |
 
-## 完整 SKILL.md 示例
+## Ví dụ SKILL.md đầy đủ
 
-将以下内容保存到 `~/.openclaw/skills/daily-stock-analysis/SKILL.md`：
+Lưu nội dung sau vào `~/.openclaw/skills/daily-stock-analysis/SKILL.md`:
 
 ```markdown
 ---
 name: daily-stock-analysis
-description: 调用 daily_stock_analysis API 进行股票智能分析。当用户询问「分析 HPG」「analyze FPT」「phân tích VCB」等时使用。仅支持越南股票代码，不支持公司名称。
+description: Gọi API daily_stock_analysis để phân tích cổ phiếu thông minh. Dùng khi người dùng hỏi «phân tích HPG», «analyze FPT», «phân tích VCB», v.v. Chỉ hỗ trợ mã cổ phiếu Việt Nam, không hỗ trợ tên công ty.
 metadata:
   {"openclaw": {"requires": {"env": ["DSA_BASE_URL"]}, "primaryEnv": "DSA_BASE_URL"}}
 ---
 
-## 触发条件
+## Điều kiện kích hoạt
 
-当用户请求分析某只股票时（如「分析 HPG」「analyze FPT」「phân tích VCB」），使用本 Skill。
+Khi người dùng yêu cầu phân tích một cổ phiếu (ví dụ «phân tích HPG», «analyze FPT», «phân tích VCB»), dùng Skill này.
 
-## 工作流程
+## Quy trình làm việc
 
-1. **提取股票代码**：从用户消息中识别股票代码（如 HPG、FPT、VCB）。若用户仅提供公司名称（如「Hòa Phát」），需提示用户提供股票代码，或使用常见映射（Hòa Phát→HPG）。
-2. **调用 API**：向 `{DSA_BASE_URL}/api/v1/analysis/analyze` 发送 POST 请求，请求体：
+1. **Trích xuất mã cổ phiếu**: nhận diện mã cổ phiếu trong tin nhắn của người dùng (ví dụ HPG, FPT, VCB). Nếu người dùng chỉ cung cấp tên công ty (ví dụ «Hòa Phát»), cần nhắc người dùng cung cấp mã cổ phiếu, hoặc dùng ánh xạ phổ biến (Hòa Phát→HPG).
+2. **Gọi API**: gửi request POST tới `{DSA_BASE_URL}/api/v1/analysis/analyze`, request body:
    ```json
-   {"stock_code": "<提取的代码>", "report_type": "detailed", "force_refresh": true, "async_mode": false, "skills": ["bull_trend"]}
+   {"stock_code": "<mã-đã-trích-xuất>", "report_type": "detailed", "force_refresh": true, "async_mode": false, "skills": ["bull_trend"]}
    ```
-   > `skills` 为可选策略 ID 数组；历史字段 `strategies` 仍保留兼容，建议优先使用 `skills`。
-3. **等待响应**：同步模式下分析约需 2–5 分钟，请确保 HTTP 客户端超时足够（建议 ≥300 秒）。
-4. **解析结果**：从响应的 `report.summary` 中提取 `operation_advice`、`trend_prediction`、`analysis_summary`，从 `report.strategy` 中提取 `ideal_buy`、`stop_loss`、`take_profit`，以简洁格式呈现给用户。外部集成可继续只读取自由文本 `operation_advice`；若需要结构化展示，可优先读取可选的 `action` / `action_label`（八态：`buy|add|hold|reduce|sell|watch|avoid|alert`）。旧历史缺字段时可回退到 `operation_advice` 文本展示，但该回退不等价于稳定 API action；旧三态统计口径仍以 `decision_type` 为准。
-5. **错误处理**：
-   - 连接失败：提示检查 DSA 是否运行、DSA_BASE_URL 是否正确
-   - 400：检查 stock_code 格式
-   - 409：该股票正在分析中，可稍后重试或查询任务状态
-   - 500：提示查看 DSA 日志排查
+   > `skills` là mảng ID chiến lược tùy chọn; trường lịch sử `strategies` vẫn được giữ để tương thích, khuyến nghị ưu tiên dùng `skills`.
+3. **Chờ response**: ở chế độ đồng bộ, phân tích mất khoảng 2–5 phút, hãy bảo đảm timeout của HTTP client đủ dài (khuyến nghị ≥300 giây).
+4. **Phân tích kết quả**: lấy `operation_advice`, `trend_prediction`, `analysis_summary` từ `report.summary` của response, lấy `ideal_buy`, `stop_loss`, `take_profit` từ `report.strategy`, rồi trình bày cho người dùng dưới dạng ngắn gọn. Tích hợp bên ngoài có thể tiếp tục chỉ đọc văn bản tự do `operation_advice`; nếu cần hiển thị có cấu trúc, có thể ưu tiên đọc `action` / `action_label` tùy chọn (tám trạng thái: `buy|add|hold|reduce|sell|watch|avoid|alert`). Khi lịch sử cũ thiếu trường, có thể fallback về hiển thị văn bản `operation_advice`, nhưng fallback này không tương đương với API action ổn định; cách thống kê ba trạng thái cũ vẫn lấy `decision_type` làm chuẩn.
+5. **Xử lý lỗi**:
+   - Kết nối thất bại: nhắc kiểm tra DSA có đang chạy không, DSA_BASE_URL có đúng không
+   - 400: kiểm tra định dạng stock_code
+   - 409: cổ phiếu này đang được phân tích, có thể thử lại sau hoặc truy vấn trạng thái tác vụ
+   - 500: nhắc xem log của DSA để tìm nguyên nhân
 
-## 股票代码格式
+## Định dạng mã cổ phiếu
 
-- 越南股票：3 位字母数字（HPG、FPT、VCB），可写 HPG.VN
-- ETF / 基金凭证：FUEVN100、E1VFVN30
-- 指数：VNINDEX、VN30、HNXIndex
+- Cổ phiếu Việt Nam: 3 ký tự chữ/số (HPG, FPT, VCB), có thể viết HPG.VN
+- ETF / chứng chỉ quỹ: FUEVN100, E1VFVN30
+- Chỉ số: VNINDEX, VN30, HNXIndex
 ```
 
-## Agent 策略问股（可选）
+## Hỏi đáp cổ phiếu theo chiến lược Agent (tùy chọn)
 
-若 daily_stock_analysis 已启用 `AGENT_MODE=true`，可调用 Agent 策略问股接口，支持多轮对话与多种策略（缠论、均线金叉等）：
+Nếu daily_stock_analysis đã bật `AGENT_MODE=true`, có thể gọi endpoint hỏi đáp cổ phiếu theo chiến lược Agent, hỗ trợ hội thoại nhiều lượt và nhiều chiến lược (lý thuyết Chan, giao cắt vàng đường trung bình, ...):
 
 ```bash
-# 将 {DSA_BASE_URL} 替换为实际配置的 API 地址（如 http://localhost:8000）
+# Thay {DSA_BASE_URL} bằng địa chỉ API đã cấu hình thực tế (ví dụ http://localhost:8000)
 curl -X POST {DSA_BASE_URL}/api/v1/agent/chat \
   -H 'Content-Type: application/json' \
-  -d '{"message": "用缠论分析 HPG", "session_id": "optional-session-id"}'
+  -d '{"message": "Phân tích HPG theo lý thuyết Chan", "session_id": "optional-session-id"}'
 ```
 
-响应包含 `content`（分析结论）和 `session_id`（用于多轮对话）。
+Response gồm `content` (kết luận phân tích) và `session_id` (dùng cho hội thoại nhiều lượt).
 
-## 故障排查
+## Xử lý sự cố
 
-| 现象 | 可能原因 | 处理建议 |
+| Hiện tượng | Nguyên nhân có thể | Đề xuất xử lý |
 |------|----------|----------|
-| 连接失败 | DSA 未运行、端口错误、防火墙 | 确认 `python main.py --serve-only` 已启动，检查 `DSA_BASE_URL` |
-| 400 错误 | stock_code 格式错误或缺失 | 检查代码格式（见上文表格），确保请求体包含 `stock_code` |
-| 500 错误 | AI 配置、数据源、网络问题 | 查看 DSA 日志，确认 `LITELLM_MODEL` 与对应 Key（如 `GEMINI_API_KEY` / `XAI_API_KEY`）已配置 |
-| Agent 400 | Agent 模式未启用 | 在 DSA 的 `.env` 中设置 `AGENT_MODE=true` |
-| 分析超时 | 同步模式等待时间过长 | 增加 HTTP 客户端超时，或改用 `async_mode: true` 轮询状态 |
+| Kết nối thất bại | DSA chưa chạy, sai cổng, tường lửa | Xác nhận `python main.py --serve-only` đã khởi động, kiểm tra `DSA_BASE_URL` |
+| Lỗi 400 | stock_code sai định dạng hoặc bị thiếu | Kiểm tra định dạng mã (xem bảng ở trên), bảo đảm request body có `stock_code` |
+| Lỗi 500 | Vấn đề về cấu hình AI, nguồn dữ liệu, mạng | Xem log của DSA, xác nhận đã cấu hình `LITELLM_MODEL` và Key tương ứng (như `GEMINI_API_KEY` / `XAI_API_KEY`) |
+| Agent 400 | Chưa bật chế độ Agent | Đặt `AGENT_MODE=true` trong `.env` của DSA |
+| Phân tích quá thời gian | Thời gian chờ ở chế độ đồng bộ quá dài | Tăng timeout của HTTP client, hoặc chuyển sang `async_mode: true` và polling trạng thái |
 
-## 认证说明
+## Xác thực
 
-默认情况下 DSA API 无需认证。若在 `.env` 中启用了 `ADMIN_AUTH_ENABLED=true`，则需在 Skill 调用时携带登录后获得的 Cookie，具体方式取决于 openclaw 的 HTTP 工具能力（当前 API 仅支持 Cookie 认证，不支持 Bearer Token）。
+Mặc định DSA API không cần xác thực. Nếu đã bật `ADMIN_AUTH_ENABLED=true` trong `.env`, khi Skill gọi API cần kèm Cookie nhận được sau khi đăng nhập; cách làm cụ thể tùy vào khả năng của công cụ HTTP trong openclaw (API hiện chỉ hỗ trợ xác thực bằng Cookie, không hỗ trợ Bearer Token).

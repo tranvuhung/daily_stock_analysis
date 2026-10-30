@@ -1,26 +1,26 @@
-# 桌面端打包说明 (Electron + React UI)
+# Hướng dẫn đóng gói ứng dụng desktop (Electron + React UI)
 
-本项目可打包为桌面应用，使用 Electron 作为桌面壳，`apps/dsa-web` 的 React UI 作为界面。
+Dự án này có thể đóng gói thành ứng dụng desktop, dùng Electron làm vỏ desktop và React UI của `apps/dsa-web` làm giao diện.
 
-## 架构说明
+## Kiến trúc
 
-- React UI（Vite 构建）由本地 FastAPI 服务托管
-- Electron 启动时自动拉起后端服务，等待 `/api/health` 就绪后加载 UI
-- Windows 便携/安装模式下，用户配置文件 `.env` 和数据库放在 exe 同级目录；macOS 打包版使用 Electron 用户数据目录保存运行时配置
-- 桌面端会自动从本机 `8000-8100` 选择可用端口，并把实际选择的端口同步给内置后端；桌面端不依赖 `.env` 里的 `WEBUI_PORT` 来决定窗口连接地址，避免用户改端口后 Electron 仍等待旧端口导致启动超时
-- 报告“分享”按钮使用 Electron 自带的隐藏 Chromium 窗口渲染本地后端输出的受限 HTML，并保存为 PNG；桌面安装包无需额外携带 `wkhtmltoimage`、`markdown-to-file` 或 Playwright 浏览器。
+- React UI (build bằng Vite) được dịch vụ FastAPI cục bộ phục vụ
+- Khi khởi động, Electron tự bật dịch vụ backend, chờ `/api/health` sẵn sàng rồi mới nạp UI
+- Ở chế độ portable/cài đặt trên Windows, file cấu hình người dùng `.env` và cơ sở dữ liệu nằm cùng thư mục với exe; bản đóng gói macOS dùng thư mục dữ liệu người dùng của Electron để lưu cấu hình runtime
+- Ứng dụng desktop tự chọn một cổng khả dụng trong dải `8000-8100` trên máy và đồng bộ cổng thực tế đã chọn cho backend tích hợp; ứng dụng desktop không dựa vào `WEBUI_PORT` trong `.env` để quyết định địa chỉ kết nối của cửa sổ, tránh việc người dùng đổi cổng xong mà Electron vẫn chờ cổng cũ dẫn tới hết thời gian khởi động
+- Nút "Chia sẻ" của báo cáo dùng một cửa sổ Chromium ẩn có sẵn trong Electron để render HTML giới hạn do backend cục bộ xuất ra, rồi lưu thành PNG; gói cài đặt desktop không cần mang theo `wkhtmltoimage`, `markdown-to-file` hay trình duyệt Playwright.
 
-## 本地开发
+## Phát triển cục bộ
 
-一键启动（开发模式）：
+Khởi động một lệnh (chế độ phát triển):
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\run-desktop.ps1
 ```
 
-或手动执行：
+Hoặc chạy thủ công:
 
-1) 构建 React UI（输出到 `static/`）
+1) Build React UI (xuất ra `static/`)
 
 ```bash
 cd apps/dsa-web
@@ -28,7 +28,7 @@ npm install
 npm run build
 ```
 
-2) 启动 Electron 应用（自动拉起后端）
+2) Khởi động ứng dụng Electron (tự bật backend)
 
 ```bash
 cd apps/dsa-desktop
@@ -36,87 +36,87 @@ npm install
 npm run dev
 ```
 
-首次运行时会自动从 `.env.example` 复制生成 `.env`。
+Lần chạy đầu tiên sẽ tự sao chép `.env.example` để tạo `.env`.
 
-## 打包 (Windows)
+## Đóng gói (Windows)
 
-### 前置条件
+### Điều kiện tiên quyết
 
 - Node.js 18+
 - Python 3.10+
-- 开启 Windows 开发者模式（electron-builder 需要创建符号链接）
-  - 设置 -> 隐私和安全性 -> 开发者选项 -> 开发者模式
+- Bật Developer Mode của Windows (electron-builder cần tạo symbolic link)
+  - Settings -> Privacy & security -> For developers -> Developer Mode
 
-### 一键打包
+### Đóng gói một lệnh
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
 ```
 
-该脚本会依次执行：
-1. 构建 React UI
-2. 安装 Python 依赖
-3. PyInstaller 打包后端
-4. electron-builder 打包桌面应用
+Script này lần lượt thực hiện:
+1. Build React UI
+2. Cài dependency Python
+3. Đóng gói backend bằng PyInstaller
+4. Đóng gói ứng dụng desktop bằng electron-builder
 
-当前 Windows 安装包使用 NSIS 向导式安装流程，仅支持当前用户安装且已禁用管理员提权，安装时可手动选择目标目录（例如非 C 盘）。安装器通过 NSIS `.onVerifyInstDir` 回调在安装器层面阻止选择 `Program Files`、`Windows` 等系统保护目录——选择这些路径时"下一步"按钮会被自动禁用。安装完成后，桌面端仍会按现有逻辑在安装目录旁生成/读取 `.env`、`data/stock_analysis.db`（含 `data/stock_analysis.db-wal` / `data/stock_analysis.db-shm`）和 `logs/desktop.log`。推荐使用默认的 per-user 安装目录。如果不想安装，仍可继续分发 `win-unpacked` 免安装包。
+Gói cài đặt Windows hiện dùng quy trình cài đặt dạng wizard của NSIS, chỉ hỗ trợ cài cho người dùng hiện tại và đã tắt nâng quyền quản trị; khi cài có thể tự chọn thư mục đích (ví dụ ổ khác ổ C). Trình cài đặt dùng callback NSIS `.onVerifyInstDir` để chặn ngay ở tầng trình cài đặt việc chọn các thư mục hệ thống được bảo vệ như `Program Files`, `Windows` — khi chọn các đường dẫn này, nút "Next" sẽ tự bị vô hiệu hoá. Sau khi cài xong, ứng dụng desktop vẫn theo logic hiện có để tạo/đọc `.env`, `data/stock_analysis.db` (gồm `data/stock_analysis.db-wal` / `data/stock_analysis.db-shm`) và `logs/desktop.log` bên cạnh thư mục cài đặt. Khuyến nghị dùng thư mục cài đặt per-user mặc định. Nếu không muốn cài đặt, vẫn có thể tiếp tục phân phối gói không cần cài đặt `win-unpacked`.
 
-## GitHub CI 自动打包并发布 Release
+## GitHub CI tự động đóng gói và phát hành Release
 
-仓库已支持通过 GitHub Actions 自动构建桌面端并上传到 GitHub Releases：
+Repo đã hỗ trợ dùng GitHub Actions để tự động build ứng dụng desktop và tải lên GitHub Releases:
 
-- 工作流：`.github/workflows/desktop-release.yml`
-- 触发方式：
-  - 推送语义化 tag（如 `v3.2.12`）后自动触发
-  - 在 Actions 页面手动触发并指定 `release_tag`
-- 产物：
-  - Windows 安装包：Release 附件和本地 `apps/dsa-desktop/dist/` 中统一为 `daily-stock-analysis-windows-installer-<tag>.exe`
-  - Windows 自动更新元数据：Release 附件会额外保留 `latest.yml` 和 `*.blockmap`，供安装版桌面端后台下载与校验更新；普通用户无需手动下载这些元数据。下载完成后用户确认“重启安装”时，桌面端会先停止内置后端、备份运行时文件，并以静默模式执行安装器。
-  - Windows 免安装包：`daily-stock-analysis-windows-noinstall-<tag>.zip`
-  - macOS Intel：`daily-stock-analysis-macos-x64-<tag>.dmg`
-  - macOS Apple Silicon：`daily-stock-analysis-macos-arm64-<tag>.dmg`
+- Workflow: `.github/workflows/desktop-release.yml`
+- Cách kích hoạt:
+  - Tự động kích hoạt sau khi push tag ngữ nghĩa (ví dụ `v3.2.12`)
+  - Kích hoạt thủ công trên trang Actions và chỉ định `release_tag`
+- Sản phẩm:
+  - Gói cài đặt Windows: tệp đính kèm Release và `apps/dsa-desktop/dist/` cục bộ thống nhất tên `daily-stock-analysis-windows-installer-<tag>.exe`
+  - Metadata tự động cập nhật của Windows: tệp đính kèm Release giữ thêm `latest.yml` và `*.blockmap`, để bản desktop đã cài tải và kiểm tra cập nhật ở nền; người dùng thông thường không cần tải thủ công các metadata này. Sau khi tải xong, khi người dùng xác nhận "重启安装" (khởi động lại và cài đặt), ứng dụng desktop sẽ dừng backend tích hợp trước, sao lưu các file runtime, rồi chạy trình cài đặt ở chế độ im lặng.
+  - Gói Windows không cần cài đặt: `daily-stock-analysis-windows-noinstall-<tag>.zip`
+  - macOS Intel: `daily-stock-analysis-macos-x64-<tag>.dmg`
+  - macOS Apple Silicon: `daily-stock-analysis-macos-arm64-<tag>.dmg`
 
-### macOS 提示“应用已损坏，无法打开”
+### macOS báo "Ứng dụng bị hỏng, không thể mở"
 
-当前 macOS DMG 尚未使用 Apple Developer 证书签名和公证。构建配置会显式生成 unsigned 应用，在 PyInstaller 产物首次执行前清理残缺签名，并通过 electron-builder `afterPack` hook 在 DMG 创建前再次清理完整 `.app`；CI 还会检查 Electron 原始 `.app` 和 DMG 挂载后的 `.app`，阻止再次发布带有 `code has no resources but signature indicates they must be present` 等损坏签名的产物。该处理只能缓解 v3.27.0 的残缺签名缺陷，**不会让应用获得 Apple 信任**。通过浏览器下载后，macOS Gatekeeper 仍可能提示“无法验证开发者”、阻止启动，或要求用户人工确认。
+DMG cho macOS hiện chưa được ký và notarize bằng chứng chỉ Apple Developer. Cấu hình build sẽ tạo rõ ràng ứng dụng unsigned, dọn chữ ký dở dang trước lần chạy đầu của sản phẩm PyInstaller, và dùng hook `afterPack` của electron-builder để dọn lại toàn bộ `.app` trước khi tạo DMG; CI cũng kiểm tra `.app` gốc của Electron và `.app` sau khi mount DMG, chặn việc phát hành lại sản phẩm có chữ ký hỏng như `code has no resources but signature indicates they must be present`. Cách xử lý này chỉ giảm nhẹ lỗi chữ ký dở dang của v3.27.0, **không giúp ứng dụng được Apple tin cậy**. Sau khi tải qua trình duyệt, macOS Gatekeeper vẫn có thể báo "không thể xác minh nhà phát triển", chặn khởi động, hoặc yêu cầu người dùng xác nhận thủ công.
 
-请按以下顺序排查：
+Hãy kiểm tra theo thứ tự sau:
 
-1. 只从项目的 [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) 下载附件，并确认安装包架构与 Mac 一致：Apple 芯片（M1/M2/M3/M4 等）使用 `daily-stock-analysis-macos-arm64-<tag>.dmg`，Intel 芯片使用 `daily-stock-analysis-macos-x64-<tag>.dmg`。不要对第三方转载或来源不明的安装包绕过 Gatekeeper。
-2. 打开 DMG，将 `Daily Stock Analysis` 拖入“应用程序”后尝试启动一次。若被拦截，进入“系统设置 -> 隐私与安全性”，在安全性提示处确认应用名称，然后点击“仍要打开”，按系统提示再次确认。较旧 macOS 的对应入口为“系统偏好设置 -> 安全性与隐私 -> 通用”。
-3. 仅当安装包确认来自上述官方 Release、且“仍要打开”仍无法放行时，打开“终端”清除该应用的下载隔离属性，然后重新启动：
+1. Chỉ tải tệp đính kèm từ [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) của dự án, và xác nhận kiến trúc gói cài đặt khớp với máy Mac: chip Apple (M1/M2/M3/M4, v.v.) dùng `daily-stock-analysis-macos-arm64-<tag>.dmg`, chip Intel dùng `daily-stock-analysis-macos-x64-<tag>.dmg`. Không bỏ qua Gatekeeper với gói cài đặt đăng lại từ bên thứ ba hoặc không rõ nguồn gốc.
+2. Mở DMG, kéo `Daily Stock Analysis` vào "Applications" rồi thử khởi động một lần. Nếu bị chặn, vào "System Settings -> Privacy & Security", xác nhận tên ứng dụng ở mục cảnh báo bảo mật, rồi bấm "Open Anyway" và xác nhận lại theo hướng dẫn của hệ thống. Với macOS cũ hơn, mục tương ứng là "System Preferences -> Security & Privacy -> General".
+3. Chỉ khi đã xác nhận gói cài đặt đến từ Release chính thức nói trên và "Open Anyway" vẫn không cho qua, hãy mở "Terminal" để xoá thuộc tính cách ly tải xuống của ứng dụng, rồi khởi động lại:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Daily Stock Analysis.app"
 open "/Applications/Daily Stock Analysis.app"
 ```
 
-如果应用不在 `/Applications`，请将命令中的路径替换为实际 `.app` 路径。不要对整个“应用程序”目录执行 `xattr`，也不要对来源不明的应用执行此命令。不同 macOS 版本可能仍拒绝 unsigned 应用，清除 quarantine 不保证能够放行。长期彻底消除该提示需要在发布流程中接入 Apple Developer 签名与 notarization（公证），不属于上述临时放行步骤。
+Nếu ứng dụng không nằm trong `/Applications`, hãy thay đường dẫn trong lệnh bằng đường dẫn `.app` thực tế. Không chạy `xattr` trên toàn bộ thư mục "Applications", cũng không chạy lệnh này với ứng dụng không rõ nguồn gốc. Các phiên bản macOS khác nhau vẫn có thể từ chối ứng dụng unsigned; xoá quarantine không đảm bảo sẽ cho qua. Muốn loại bỏ triệt để cảnh báo này về lâu dài cần đưa bước ký Apple Developer và notarization (công chứng) vào quy trình phát hành, việc này không thuộc các bước cho qua tạm thời ở trên.
 
-维护者可用以下命令区分“预期的 unsigned 拒绝”和“不可发布的残缺签名”：
+Maintainer có thể dùng các lệnh sau để phân biệt "từ chối unsigned như dự kiến" với "chữ ký dở dang không được phép phát hành":
 
 ```bash
 codesign -d "/Applications/Daily Stock Analysis.app"
 spctl --assess --type execute --verbose=4 "/Applications/Daily Stock Analysis.app"
 ```
 
-当前 unsigned 产物的 `codesign -d` 预期包含 `code object is not signed at all`，`spctl` 预期拒绝；如果输出 `code has no resources but signature indicates they must be present` 或其它签名损坏信息，应视为发布阻断。
+Với sản phẩm unsigned hiện tại, `codesign -d` dự kiến chứa `code object is not signed at all`, `spctl` dự kiến từ chối; nếu đầu ra là `code has no resources but signature indicates they must be present` hoặc thông tin chữ ký hỏng khác, phải coi là chặn phát hành.
 
-建议发布流程：
+Quy trình phát hành khuyến nghị:
 
-1. 合并代码到 `main`
-2. 由自动打 tag 工作流生成版本（或手动创建 tag）
-3. `desktop-release` 工作流自动构建并把两个平台安装包附加到对应 GitHub Release
+1. Merge code vào `main`
+2. Workflow tự động gắn tag tạo phiên bản (hoặc tạo tag thủ công)
+3. Workflow `desktop-release` tự động build và đính kèm gói cài đặt của hai nền tảng vào GitHub Release tương ứng
 
-## 发版前可复现验证（桌面更新链路）
+## Kiểm chứng tái lập được trước khi phát hành (luồng cập nhật desktop)
 
-桌面端自动更新链路依赖 Windows NSIS 安装产物、`latest.yml` 与 `*.blockmap` 元数据。当前桌面 CI 不覆盖 `desktop-release` 打包产物可发布链路，提交前建议补充如下本地验证：
+Luồng tự động cập nhật của ứng dụng desktop phụ thuộc vào sản phẩm cài đặt Windows NSIS cùng metadata `latest.yml` và `*.blockmap`. CI desktop hiện chưa bao phủ luồng phát hành được của sản phẩm đóng gói `desktop-release`, nên trước khi gửi PR, khuyến nghị bổ sung kiểm chứng cục bộ như sau:
 
-说明：该清单专注于 Windows NSIS 安装版与 `electron-updater` 发布元数据。当前 Linux 环境无法直接产出 Windows 安装包和 updater 元数据（`latest.yml` / `*.blockmap`），此类链路需在 Windows 发布执行器或 Windows 本机环境复核。
+Ghi chú: danh sách này tập trung vào bản cài đặt Windows NSIS và metadata phát hành của `electron-updater`. Môi trường Linux hiện tại không thể trực tiếp tạo gói cài đặt Windows và metadata updater (`latest.yml` / `*.blockmap`); các luồng này cần được rà soát lại trên runner phát hành Windows hoặc máy Windows.
 
-若在非 Windows 环境无法完成上述验证，请在 PR 验收说明中明确补齐 Windows 发布链路复核人、复核时间窗及 `desktop-release` 产物检查结果（release/tag 与 `daily-stock-analysis-windows-installer-<tag>.exe`、`latest.yml`、`*.blockmap` 版本一致性与可下载性）。
+Nếu không thể hoàn tất kiểm chứng trên trong môi trường không phải Windows, hãy ghi rõ trong phần nghiệm thu của PR người rà soát luồng phát hành Windows, khung thời gian rà soát và kết quả kiểm tra sản phẩm `desktop-release` (tính nhất quán phiên bản và khả năng tải về giữa release/tag với `daily-stock-analysis-windows-installer-<tag>.exe`, `latest.yml`, `*.blockmap`).
 
-1. 先构建 Web 静态产物（桌面端主窗口与设置页入口依赖）
+1. Build sản phẩm tĩnh của Web trước (cửa sổ chính và lối vào trang cài đặt của ứng dụng desktop phụ thuộc vào nó)
 
 ```bash
 cd apps/dsa-web
@@ -125,7 +125,7 @@ npm run lint
 npm run build
 ```
 
-2. 回到桌面端，补齐依赖、运行 preload 单测、再执行 Electron 打包
+2. Quay lại ứng dụng desktop, cài đủ dependency, chạy unit test preload, rồi đóng gói Electron
 
 ```bash
 cd ../dsa-desktop
@@ -134,22 +134,22 @@ npm test
 npm run build
 ```
 
-在 Windows 发布复核环境，还可额外执行：
+Trong môi trường rà soát phát hành Windows, có thể chạy thêm:
 
 ```powershell
 ./scripts/verify-desktop-updater-artifacts.ps1 -ReleaseTag v$(node -p "require('./apps/dsa-desktop/package.json').version")
 ```
 
-> 预期当前执行环境不支持生成 Windows NSIS 安装器时，请在交付说明中明确注明平台限制，并要求指定的 Windows 发布链路复核人补齐该项验证。
+> Nếu dự kiến môi trường chạy hiện tại không hỗ trợ tạo trình cài đặt Windows NSIS, hãy ghi rõ giới hạn nền tảng trong ghi chú bàn giao và yêu cầu người rà soát luồng phát hành Windows được chỉ định bổ sung kiểm chứng này.
 
-3. 检查更新元数据是否产出
+3. Kiểm tra metadata cập nhật đã được tạo hay chưa
 
 ```bash
 ls -1 dist | sort
 ls -1 dist/*.yml dist/*.blockmap 2>/dev/null || true
 ```
 
-4. 强制对齐版本与发布附件（可在 Windows 环境或能产出 NSIS 产物的执行器上复核）
+4. Bắt buộc đối chiếu phiên bản với tệp đính kèm phát hành (có thể rà soát trên môi trường Windows hoặc runner tạo được sản phẩm NSIS)
 
 ```bash
 RELEASE_TAG="v$(node -p \"require('./package.json').version\")"
@@ -160,21 +160,21 @@ for f in dist/*latest.yml dist/*.blockmap dist/daily-stock-analysis-windows-inst
 done
 
 if [ -f dist/latest.yml ]; then
-  echo \"---- latest.yml 版本片段 ----\"
+  echo \"---- Đoạn phiên bản trong latest.yml ----\"
   grep -E \"^version:|^files:|^sha512:\" dist/latest.yml
 fi
 
-echo \"---- Release 清单（人工核对）----\"
+echo \"---- Danh sách Release (kiểm tra thủ công)----\"
 echo \"Release Tag: $RELEASE_TAG\"
-echo \"Release 地址: https://github.com/$REPO/releases/tag/$RELEASE_TAG\"
-echo \"应核对附件是否包含:\"
+echo \"Địa chỉ Release: https://github.com/$REPO/releases/tag/$RELEASE_TAG\"
+echo \"Cần kiểm tra file đính kèm có gồm:\"
 echo \"- daily-stock-analysis-windows-installer-*.exe\"
 echo \"- latest.yml\"
 echo \"- *.blockmap\"
-echo \"并确保 latest.yml 中 version 与 tag 的语义化版本一致，path/url 与安装包附件名一致\"
+echo \"và đảm bảo version trong latest.yml khớp phiên bản ngữ nghĩa của tag, path/url khớp tên file cài đặt đính kèm\"
 ```
 
-5a. 建议在 PR 描述里记录的“可复核输出”（Windows）：
+5a. "Đầu ra có thể rà soát" nên ghi lại trong mô tả PR (Windows):
 
 ```bash
 echo "release-tag=${RELEASE_TAG}"
@@ -186,30 +186,30 @@ echo "packaging artifacts:"
 ls -1 dist/*.yml dist/*.blockmap dist/*installer*.exe 2>/dev/null | sort
 ```
 
-Windows 发布链路复核清单（在 PR 后由发布团队/维护者执行）：
+Danh sách rà soát luồng phát hành Windows (đội phát hành/maintainer thực hiện sau PR):
 
-- release/tag 与 `daily-stock-analysis-windows-installer-<tag>.exe` 的版本号一致；
-- `latest.yml`、`daily-stock-analysis-windows-installer-<tag>.exe`、`*.blockmap` 同 tag 同步出现且可下载；
-- `latest.yml` 中 `version` 与 Release tag 语义一致（去掉 `v` 前缀后比对），且 `path` / `files.url` 与安装包附件名一致；
-- 如缺少上述文件或 `release-tag` 不匹配，需标注阻断并补齐 `desktop-release` 打包流程。
+- Số phiên bản của release/tag và `daily-stock-analysis-windows-installer-<tag>.exe` khớp nhau;
+- `latest.yml`, `daily-stock-analysis-windows-installer-<tag>.exe`, `*.blockmap` cùng xuất hiện dưới cùng một tag và tải về được;
+- `version` trong `latest.yml` khớp ngữ nghĩa với Release tag (so sánh sau khi bỏ tiền tố `v`), và `path` / `files.url` khớp với tên tệp đính kèm gói cài đặt;
+- Nếu thiếu các file trên hoặc `release-tag` không khớp, cần đánh dấu là chặn và bổ sung quy trình đóng gói `desktop-release`.
 
-5. Windows/NSIS 产物与发布附件一致性请在 Windows 环境手动验证（可人工触发发布流程），并在升级后核对运行时文件留存：
+5. Tính nhất quán giữa sản phẩm Windows/NSIS và tệp đính kèm phát hành cần được kiểm chứng thủ công trên môi trường Windows (có thể kích hoạt quy trình phát hành bằng tay), và sau khi nâng cấp cần đối chiếu việc giữ lại các file runtime:
 
-   1. 安装前后分别记录安装目录中的 `.env`、`data/stock_analysis.db`、`data/stock_analysis.db-wal`、`data/stock_analysis.db-shm`、`logs/desktop.log` 的 SHA256；
-   2. 确认桌面端下一次启动后，上述文件仍存在且与安装前记录一致；
-   3. 如不一致，可在应用退出后检查用户数据目录中的 `.dsa-desktop-update-backup` 是否清理完整，并结合最新日志串联排查。
+   1. Trước và sau khi cài, ghi lại SHA256 của `.env`, `data/stock_analysis.db`, `data/stock_analysis.db-wal`, `data/stock_analysis.db-shm`, `logs/desktop.log` trong thư mục cài đặt;
+   2. Xác nhận sau lần khởi động kế tiếp của ứng dụng desktop, các file trên vẫn tồn tại và khớp với bản ghi trước khi cài;
+   3. Nếu không khớp, có thể sau khi thoát ứng dụng kiểm tra xem `.dsa-desktop-update-backup` trong thư mục dữ liệu người dùng đã được dọn sạch chưa, và kết hợp log mới nhất để lần theo nguyên nhân.
 
-Windows 平台建议使用 PowerShell 执行：
+Trên nền tảng Windows, khuyến nghị chạy bằng PowerShell:
 
 ```bash
 Get-FileHash .env,data\\stock_analysis.db,data\\stock_analysis.db-wal,data\\stock_analysis.db-shm,logs\\desktop.log -Algorithm SHA256
 ```
 
-说明：应用已在 Windows NSIS 安装版的“重启安装”前停止内置后端、备份安装目录旁上述运行时文件，并以静默模式运行更新安装器，目的是避免安装向导抢先覆盖仍在运行的桌面端进程，同时降低更新过程中文件丢失风险；若恢复失败，桌面端会显示更新安装错误并保留手动下载路径供回退处理。此次修复仅改动 Windows 更新安装链路与内置后端进程生命周期处理，不涉及设置保存语义、模型运行时清理策略或配置迁移行为。
+Ghi chú: trước bước "重启安装" (khởi động lại và cài đặt) của bản cài Windows NSIS, ứng dụng đã dừng backend tích hợp, sao lưu các file runtime nói trên bên cạnh thư mục cài đặt, và chạy trình cài đặt cập nhật ở chế độ im lặng, nhằm tránh việc wizard cài đặt ghi đè trước tiến trình desktop vẫn đang chạy, đồng thời giảm rủi ro mất file trong quá trình cập nhật; nếu khôi phục thất bại, ứng dụng desktop sẽ hiển thị lỗi cài đặt cập nhật và giữ đường dẫn tải thủ công để xử lý quay lui. Lần sửa này chỉ thay đổi luồng cài đặt cập nhật trên Windows và cách xử lý vòng đời tiến trình backend tích hợp, không liên quan tới ngữ nghĩa lưu cài đặt, chiến lược dọn dẹp runtime của model hay hành vi di chuyển cấu hình.
 
-### 分步打包
+### Đóng gói từng bước
 
-1) 构建 React UI
+1) Build React UI
 
 ```bash
 cd apps/dsa-web
@@ -217,15 +217,15 @@ npm install
 npm run build
 ```
 
-2) 按现有脚本打包 Python 后端
+2) Đóng gói backend Python bằng các script hiện có
 
-- Windows：
+- Windows:
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\build-backend.ps1
 ```
 
-- macOS：
+- macOS:
 
 ```bash
 bash scripts/build-backend-macos.sh
@@ -233,7 +233,7 @@ bash scripts/build-backend-macos.sh
 
 Script cài dependency rồi chạy PyInstaller (thu thập dữ liệu `litellm` / `tiktoken`). Sau khi build, file thực thi đóng băng được kiểm tra import `orjson`, số lượng chiến lược trong `strategies/` và tham chiếu static asset. Các bước thu thập engine lọc cổ phiếu, Futu SDK và dữ liệu AkShare đã bị gỡ cùng với các tính năng/nguồn tương ứng; job CI `desktop-futu-package-*` cũng đã bị xoá.
 
-3) 打包 Electron 桌面应用
+3) Đóng gói ứng dụng desktop Electron
 
 ```bash
 cd apps/dsa-desktop
@@ -241,110 +241,110 @@ npm install
 npm run build
 ```
 
-打包产物位于 `apps/dsa-desktop/dist/`。Windows 安装器会生成 `daily-stock-analysis-windows-installer-<tag>.exe`，安装向导中可选择安装目录。
+Sản phẩm đóng gói nằm ở `apps/dsa-desktop/dist/`. Trình cài đặt Windows sẽ tạo `daily-stock-analysis-windows-installer-<tag>.exe`, có thể chọn thư mục cài đặt trong wizard.
 
-## 目录结构
+## Cấu trúc thư mục
 
-Windows 安装包模式下，安装器仅支持当前用户安装且已禁用管理员提权，用户可在安装向导中选择安装目录；安装器会在安装器层面阻止选择 `Program Files`、`Windows` 等系统保护目录（选择时"下一步"按钮自动禁用），安装完成后，应用会在安装目录旁生成/读取 `.env`、`data/stock_analysis.db`（含 `data/stock_analysis.db-wal` / `data/stock_analysis.db-shm`）和 `logs/desktop.log`。请保留默认的 per-user 安装位置或选择其他用户可写目录。
+Ở chế độ gói cài đặt Windows, trình cài đặt chỉ hỗ trợ cài cho người dùng hiện tại và đã tắt nâng quyền quản trị, người dùng có thể chọn thư mục cài đặt trong wizard; trình cài đặt sẽ chặn ở tầng trình cài đặt việc chọn các thư mục hệ thống được bảo vệ như `Program Files`, `Windows` (khi chọn, nút "Next" tự bị vô hiệu hoá). Sau khi cài xong, ứng dụng sẽ tạo/đọc `.env`, `data/stock_analysis.db` (gồm `data/stock_analysis.db-wal` / `data/stock_analysis.db-shm`) và `logs/desktop.log` bên cạnh thư mục cài đặt. Hãy giữ vị trí cài đặt per-user mặc định hoặc chọn một thư mục khác mà người dùng có quyền ghi.
 
-`win-unpacked` 免安装模式下，目录结构如下：
+Ở chế độ không cần cài đặt `win-unpacked`, cấu trúc thư mục như sau:
 
 ```
 win-unpacked/
-  Daily Stock Analysis.exe    <- 双击启动
-  .env                        <- 用户配置文件（首次启动自动生成）
+  Daily Stock Analysis.exe    <- nhấp đúp để khởi động
+  .env                        <- file cấu hình người dùng (tự tạo ở lần khởi động đầu)
   data/
-    stock_analysis.db         <- 数据库主文件
-    stock_analysis.db-wal     <- WAL 日志文件（更新备份/恢复）
-    stock_analysis.db-shm     <- WAL 共享元文件（更新备份/恢复）
+    stock_analysis.db         <- file chính của cơ sở dữ liệu
+    stock_analysis.db-wal     <- file nhật ký WAL (sao lưu/khôi phục khi cập nhật)
+    stock_analysis.db-shm     <- file meta dùng chung của WAL (sao lưu/khôi phục khi cập nhật)
   logs/
-    desktop.log               <- 运行日志
+    desktop.log               <- log runtime
   resources/
-    .env.example              <- 配置模板
+    .env.example              <- mẫu cấu hình
     backend/
-      stock_analysis.exe      <- 后端服务
+      stock_analysis.exe      <- dịch vụ backend
 ```
 
-## 配置文件说明
+## Giải thích file cấu hình
 
-- Windows 桌面端的 `.env` 放在 exe 同目录下
-- macOS 打包版的 `.env`、`data/` 和 `logs/` 放在 Electron 用户数据目录，避免替换 `.app` 时丢失
-- 首次启动时自动从 `.env.example` 复制生成
-- 从旧版本升级时，如果旧 `.app` 包内部的 `.env`、`data/stock_analysis.db` 或日志文件仍可访问，新版本会在目标文件不存在时自动迁移到用户数据目录；已有目标文件不会被覆盖
-- 用户需要编辑 `.env` 配置以下内容：
-  - `GEMINI_API_KEY` 或 `OPENAI_API_KEY`：AI 分析必需
-  - `STOCK_LIST`：自选股列表（逗号分隔）
-  - 其他可选配置参考 `.env.example`
+- `.env` của ứng dụng desktop Windows nằm cùng thư mục với exe
+- `.env`, `data/` và `logs/` của bản đóng gói macOS nằm trong thư mục dữ liệu người dùng của Electron, tránh bị mất khi thay `.app`
+- Lần khởi động đầu tự sao chép từ `.env.example` để tạo
+- Khi nâng cấp từ phiên bản cũ, nếu `.env`, `data/stock_analysis.db` hoặc file log bên trong gói `.app` cũ vẫn truy cập được, phiên bản mới sẽ tự di chuyển chúng sang thư mục dữ liệu người dùng khi file đích chưa tồn tại; file đích đã có sẽ không bị ghi đè
+- Người dùng cần sửa `.env` để cấu hình các mục sau:
+  - `GEMINI_API_KEY` hoặc `OPENAI_API_KEY`: bắt buộc cho phân tích AI
+  - `STOCK_LIST`: danh sách cổ phiếu theo dõi (phân tách bằng dấu phẩy)
+  - Các cấu hình tuỳ chọn khác tham khảo `.env.example`
 
-### 配置备份 / 恢复 `.env`
+### Sao lưu / khôi phục cấu hình `.env`
 
-- WebUI 与桌面端都可以从 `系统设置 -> 配置备份` 看到 `导出 .env` 和 `导入 .env` 按钮
-- WebUI 非桌面运行时需要先开启管理员认证并完成登录；未开启认证时按钮会禁用，API 返回 `403`
-- `导出 .env` 会导出当前**已保存**的 `.env` 备份文件；页面上尚未点击“保存配置”的本地草稿不会被导出
-- `导入 .env` 会读取备份文件中的键值并合并到当前配置中，导入后会立即触发配置重载
-- 导入是“键级覆盖”而不是整文件替换：备份文件中出现的键会覆盖当前值，未出现的键保持不变
-- 如果当前页面还有未保存草稿，导入前会先提示确认，避免把本地草稿和已保存配置混在一起
-- Web 端默认 `ADMIN_AUTH_ENABLED=false` 时，设置页会展示按钮为禁用态并提示先启用管理员鉴权；桌面端不受该配置影响，仍可直接使用配置备份/恢复能力。
+- Cả WebUI lẫn ứng dụng desktop đều thấy nút `Xuất .env` và `Nhập .env` tại `Cài đặt hệ thống -> Sao lưu cấu hình`
+- WebUI khi không chạy trong desktop cần bật xác thực quản trị và đăng nhập trước; khi chưa bật xác thực, các nút bị vô hiệu hoá và API trả về `403`
+- `Xuất .env` xuất file sao lưu `.env` **đã lưu** hiện tại; bản nháp cục bộ trên trang chưa bấm "Lưu cấu hình" sẽ không được xuất
+- `Nhập .env` đọc các cặp khoá-giá trị trong file sao lưu và gộp vào cấu hình hiện tại, sau khi nhập sẽ kích hoạt nạp lại cấu hình ngay
+- Nhập là "ghi đè theo khoá" chứ không phải thay toàn bộ file: khoá xuất hiện trong file sao lưu sẽ ghi đè giá trị hiện tại, khoá không xuất hiện giữ nguyên
+- Nếu trang hiện tại còn bản nháp chưa lưu, trước khi nhập sẽ hỏi xác nhận, tránh trộn lẫn bản nháp cục bộ với cấu hình đã lưu
+- Khi Web mặc định `ADMIN_AUTH_ENABLED=false`, trang cài đặt hiển thị nút ở trạng thái vô hiệu hoá và nhắc bật xác thực quản trị trước; ứng dụng desktop không bị cấu hình này ảnh hưởng, vẫn dùng trực tiếp được khả năng sao lưu/khôi phục cấu hình.
 
-> 建议：从旧版本升级的 macOS 用户仍可在升级前执行一次 `导出 .env` 作为保险；如果旧 `.app` 已经被整体替换，包内旧文件无法凭空恢复，只能通过备份导入。
+> Khuyến nghị: người dùng macOS nâng cấp từ phiên bản cũ vẫn nên chạy `Xuất .env` một lần trước khi nâng cấp để phòng hờ; nếu `.app` cũ đã bị thay toàn bộ, các file cũ trong gói không thể tự khôi phục, chỉ có thể nhập lại từ bản sao lưu.
 
-### 设置页版本信息
+### Thông tin phiên bản trên trang cài đặt
 
-- `系统设置 -> 版本信息` 中的“桌面端版本”由 Electron 主进程的 `app.getVersion()` 提供，并通过 preload bridge 暴露给前端
-- 开发态 `npm run dev` 与打包态 `npm run build` / 安装包都会复用同一条版本注入链路，不再在 `preload.js` 里维护独立硬编码版本号
-- `README.md` 继续保留安装和运行入口说明；这类桌面端运行时细节统一落在本专题文档维护，避免入门文档膨胀
+- "Phiên bản ứng dụng máy tính" trong `Cài đặt hệ thống -> Thông tin phiên bản` do `app.getVersion()` của tiến trình chính Electron cung cấp, và được expose cho frontend qua preload bridge
+- Chế độ phát triển `npm run dev` và chế độ đóng gói `npm run build` / gói cài đặt đều dùng chung một luồng chèn phiên bản, không còn duy trì số phiên bản hardcode riêng trong `preload.js`
+- `README.md` tiếp tục giữ hướng dẫn cài đặt và chạy; các chi tiết runtime như thế này của ứng dụng desktop được duy trì tập trung trong tài liệu chuyên đề này, tránh tài liệu nhập môn phình to
 
-### 局域网访问 Windows 桌面端 WebUI
+### Truy cập WebUI của ứng dụng desktop Windows qua mạng LAN
 
-- 桌面端默认仍按 `WEBUI_HOST=127.0.0.1` 只允许本机访问，避免安装后无意暴露后端服务
-- 如需让同一局域网内其他设备访问，在桌面端 `.env` 或 `系统设置 -> WebUI 监听地址` 中设置 `WEBUI_HOST=0.0.0.0`，保存后重启桌面端
-- 桌面端会自动选择 `8000-8100` 中可用端口并传给后端；常见情况下仍是 `8000`，若端口被占用，可在 `logs/desktop.log` 查看 `Using port ...` 和 `Backend launch command=...`
-- Windows 防火墙或服务器安全组仍需放行实际监听端口；对外暴露前建议同时启用 `ADMIN_AUTH_ENABLED`
-- 即使后端绑定 `0.0.0.0`，桌面窗口自身仍会使用本机可访问地址完成健康检查和页面加载
+- Ứng dụng desktop mặc định vẫn dùng `WEBUI_HOST=127.0.0.1` chỉ cho phép truy cập từ máy này, tránh vô tình để lộ dịch vụ backend sau khi cài
+- Nếu muốn các thiết bị khác trong cùng mạng LAN truy cập, đặt `WEBUI_HOST=0.0.0.0` trong `.env` của ứng dụng desktop hoặc tại `Cài đặt hệ thống -> Địa chỉ WebUI`, lưu rồi khởi động lại ứng dụng desktop
+- Ứng dụng desktop tự chọn cổng khả dụng trong `8000-8100` và truyền cho backend; thường vẫn là `8000`, nếu cổng bị chiếm, có thể xem `Using port ...` và `Backend launch command=...` trong `logs/desktop.log`
+- Windows Firewall hoặc security group của máy chủ vẫn cần mở cổng lắng nghe thực tế; trước khi mở ra bên ngoài, khuyến nghị bật đồng thời `ADMIN_AUTH_ENABLED`
+- Ngay cả khi backend bind `0.0.0.0`, bản thân cửa sổ desktop vẫn dùng địa chỉ truy cập được từ máy này để kiểm tra sức khoẻ và nạp trang
 
-### 桌面端更新提醒
+### Nhắc nhở cập nhật ứng dụng desktop
 
-- 应用在主界面加载完成后会后台检查 GitHub Releases 的最新正式版，并与当前 `app.getVersion()` 做语义化版本比较
-- Windows NSIS 安装版会通过内置 GitHub 更新源自动下载新版本；下载完成后弹出一次性提醒，用户确认后静默重启并安装
-- 自动更新静默安装会复用当前安装目录；如果用户安装时选择了非默认目录或带空格目录，后续自动更新仍会覆盖同一目录
-- 桌面运行时会在全局右上角显示更新入口，可查看状态、手动检查、打开 Release 页或在更新已下载后执行“重启安装”；普通浏览器 WebUI 不显示该入口
-- `系统设置 -> 版本信息` 中的“桌面端更新”区域仍可作为详细入口和兜底；全局入口与设置页共用同一套更新状态，检查中、下载中或安装中时两侧入口都会禁用，不会重复发起手动检查
-- 主进程手动检查路径同样有 in-flight 防重，避免并发请求 GitHub Releases
-- Windows 免安装包、开发态和 macOS DMG 仍保持“提醒 + 跳转下载页”的兼容路径，不会因为网络失败而阻断桌面端启动
-- 版本检查失败、GitHub API 超时、更新元数据缺失或下载安装异常时，会记录到 `logs/desktop.log`，设置页或右上角入口手动检查时会展示错误状态
+- Sau khi giao diện chính nạp xong, ứng dụng kiểm tra ở nền bản chính thức mới nhất trên GitHub Releases và so sánh phiên bản ngữ nghĩa với `app.getVersion()` hiện tại
+- Bản cài Windows NSIS tự tải phiên bản mới qua nguồn cập nhật GitHub tích hợp; tải xong sẽ bật nhắc nhở một lần, người dùng xác nhận thì khởi động lại im lặng và cài đặt
+- Cài đặt im lặng khi tự động cập nhật dùng lại thư mục cài đặt hiện tại; nếu lúc cài người dùng chọn thư mục không mặc định hoặc thư mục có dấu cách, các lần tự động cập nhật sau vẫn ghi đè vào cùng thư mục
+- Runtime desktop hiển thị lối vào cập nhật ở góc trên bên phải toàn cục, cho phép xem trạng thái, kiểm tra thủ công, mở trang Release hoặc thực hiện "重启安装" (khởi động lại và cài đặt) sau khi bản cập nhật đã tải xong; WebUI trên trình duyệt thông thường không hiển thị lối vào này
+- Khu vực "Cập nhật ứng dụng máy tính" trong `Cài đặt hệ thống -> Thông tin phiên bản` vẫn dùng được làm lối vào chi tiết và phương án dự phòng; lối vào toàn cục và trang cài đặt dùng chung một trạng thái cập nhật, khi đang kiểm tra, đang tải hoặc đang cài thì lối vào ở cả hai phía đều bị vô hiệu hoá, không phát lại yêu cầu kiểm tra thủ công
+- Đường kiểm tra thủ công ở tiến trình chính cũng có chống lặp in-flight, tránh gửi đồng thời nhiều request tới GitHub Releases
+- Gói Windows không cần cài đặt, chế độ phát triển và macOS DMG vẫn giữ đường tương thích "nhắc nhở + chuyển tới trang tải", không chặn việc khởi động ứng dụng desktop vì lỗi mạng
+- Khi kiểm tra phiên bản thất bại, GitHub API hết thời gian, thiếu metadata cập nhật hoặc tải/cài đặt bất thường, lỗi sẽ được ghi vào `logs/desktop.log`, và trạng thái lỗi được hiển thị khi kiểm tra thủ công ở trang cài đặt hoặc lối vào góc trên bên phải
 
-## 常见问题
+## Câu hỏi thường gặp
 
-### 启动后一直显示 "Preparing backend..."
+### Sau khi khởi động cứ hiển thị "Preparing backend..."
 
-1. 检查 `logs/desktop.log` 查看错误信息
-2. 确认 `.env` 文件存在且配置正确
-3. 确认端口 8000-8100 未被占用；桌面端会自动选择其中一个可用端口，无需通过 `.env` 手动改 `WEBUI_PORT`
-4. 如果日志里显示 Electron 等待的端口和后端实际监听端口不一致，优先升级到包含桌面端端口同步修复的版本
+1. Kiểm tra `logs/desktop.log` để xem thông tin lỗi
+2. Xác nhận file `.env` tồn tại và cấu hình đúng
+3. Xác nhận các cổng 8000-8100 không bị chiếm; ứng dụng desktop tự chọn một cổng khả dụng trong số đó, không cần sửa `WEBUI_PORT` thủ công qua `.env`
+4. Nếu log cho thấy cổng Electron đang chờ khác với cổng backend thực sự lắng nghe, ưu tiên nâng cấp lên phiên bản có bản sửa đồng bộ cổng của ứng dụng desktop
 
-### 后端启动报 ModuleNotFoundError
+### Backend khởi động báo ModuleNotFoundError
 
-PyInstaller 打包时缺少模块，需要在 Windows 与 macOS 后端构建脚本中同步增加 `--hidden-import`，并对冻结产物执行运行时导入校验。当前脚本会显式安装、冻结并探测 LiteLLM 运行路径需要的 `orjson`；若日志包含 `No module named 'orjson'`，请升级到修复版本并重新构建，不能只在已发布目录中手工安装依赖。
+PyInstaller thiếu module khi đóng gói, cần bổ sung đồng thời `--hidden-import` trong script build backend của cả Windows và macOS, và chạy kiểm tra import runtime trên sản phẩm đóng băng. Script hiện tại cài, đóng băng và dò rõ ràng `orjson` mà đường chạy LiteLLM cần; nếu log chứa `No module named 'orjson'`, hãy nâng cấp lên phiên bản đã sửa và build lại, không được chỉ cài dependency thủ công vào thư mục đã phát hành.
 
-### UI 加载空白
+### UI hiển thị trắng
 
-确认 `static/index.html` 存在，如不存在需重新构建 React UI。
+Xác nhận `static/index.html` tồn tại; nếu không có, cần build lại React UI.
 
-### macOS 升级后配置迁移
+### Di chuyển cấu hình sau khi nâng cấp trên macOS
 
-旧版本曾把运行时 `.env`、数据库和日志写在 `.app` 包内部。新版本改为使用 Electron 用户数据目录，并在旧 `.app` 包内文件仍可访问时做一次性迁移。迁移规则是“目标不存在才复制”，避免覆盖用户已经在新版本中保存的配置。
+Phiên bản cũ từng ghi `.env` runtime, cơ sở dữ liệu và log bên trong gói `.app`. Phiên bản mới chuyển sang dùng thư mục dữ liệu người dùng của Electron, và di chuyển một lần khi các file trong gói `.app` cũ vẫn truy cập được. Quy tắc di chuyển là "chỉ sao chép khi đích chưa tồn tại", tránh ghi đè cấu hình người dùng đã lưu trong phiên bản mới.
 
-如果旧 `.app` 已经被整体替换，旧包内 `.env` 无法由新版本自动恢复。此时可使用升级前导出的 `.env` 在 `系统设置 -> 配置备份` 中手动导入；完成一次迁移或重新配置后，后续版本会继续复用用户数据目录，不再随 `.app` 替换丢失。
+Nếu `.app` cũ đã bị thay toàn bộ, `.env` trong gói cũ không thể được phiên bản mới tự khôi phục. Khi đó có thể dùng file `.env` đã xuất trước khi nâng cấp để nhập thủ công tại `Cài đặt hệ thống -> Sao lưu cấu hình`; sau khi di chuyển hoặc cấu hình lại một lần, các phiên bản sau sẽ tiếp tục dùng thư mục dữ liệu người dùng, không còn bị mất khi thay `.app`.
 
-## 分发给用户
+## Phân phối cho người dùng
 
-Windows 分发现在有两种方式：
+Hiện có hai cách phân phối trên Windows:
 
-1. 安装包：分发 `apps/dsa-desktop/dist/` 下的 `daily-stock-analysis-windows-installer-<tag>.exe`，用户安装时可自行选择目标目录
-2. 免安装包：将 `apps/dsa-desktop/dist/win-unpacked/` 整个文件夹打包发给用户
+1. Gói cài đặt: phân phối `daily-stock-analysis-windows-installer-<tag>.exe` trong `apps/dsa-desktop/dist/`, người dùng có thể tự chọn thư mục đích khi cài
+2. Gói không cần cài đặt: nén toàn bộ thư mục `apps/dsa-desktop/dist/win-unpacked/` rồi gửi cho người dùng
 
-使用 `win-unpacked` 免安装包时，用户只需：
+Khi dùng gói không cần cài đặt `win-unpacked`, người dùng chỉ cần:
 
-1. 解压文件夹
-2. 编辑 `.env` 配置 API Key 和股票列表
-3. 双击 `Daily Stock Analysis.exe` 启动
+1. Giải nén thư mục
+2. Sửa `.env` để cấu hình API Key và danh sách cổ phiếu
+3. Nhấp đúp `Daily Stock Analysis.exe` để khởi động

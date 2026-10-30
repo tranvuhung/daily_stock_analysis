@@ -1,216 +1,216 @@
-# Zeabur 部署指南
+# Hướng dẫn triển khai Zeabur
 
-本指南详细介绍如何在 Zeabur 上部署越南股票自选股智能分析系统，包括 WebUI 和 Discord 机器人功能。
+Hướng dẫn này trình bày chi tiết cách triển khai hệ thống phân tích thông minh danh mục cổ phiếu theo dõi của thị trường Việt Nam trên Zeabur, bao gồm WebUI và tính năng bot Discord.
 
-## 目录
+## Mục lục
 
-- [1. 部署前准备](#1-部署前准备)
-- [2. 在 Zeabur 上部署](#2-在-zeabur-上部署)
-- [3. 配置启动命令](#3-配置启动命令)
-- [4. Discord 机器人部署](#4-discord-机器人部署)
-- [5. 环境变量配置](#5-环境变量配置)
-- [6. 挂载配置](#6-挂载配置)
-- [7. 健康检查](#7-健康检查)
-- [8. 常见问题](#8-常见问题)
+- [1. Chuẩn bị trước khi triển khai](#1-chuẩn-bị-trước-khi-triển-khai)
+- [2. Triển khai trên Zeabur](#2-triển-khai-trên-zeabur)
+- [3. Cấu hình lệnh khởi động](#3-cấu-hình-lệnh-khởi-động)
+- [4. Triển khai bot Discord](#4-triển-khai-bot-discord)
+- [5. Cấu hình biến môi trường](#5-cấu-hình-biến-môi-trường)
+- [6. Cấu hình mount](#6-cấu-hình-mount)
+- [7. Kiểm tra sức khỏe](#7-kiểm-tra-sức-khỏe)
+- [8. Câu hỏi thường gặp](#8-câu-hỏi-thường-gặp)
 
-## 1. 部署前准备
+## 1. Chuẩn bị trước khi triển khai
 
-### 1.1 必要条件
+### 1.1 Điều kiện cần
 
-- Zeabur 账号
-- GitHub 账号（用于连接仓库）
-- Discord 开发者账号（如需部署机器人）
-- 相关 API 密钥（如 Gemini API Key、搜索服务 API Key 等）
+- Tài khoản Zeabur
+- Tài khoản GitHub (dùng để kết nối repository)
+- Tài khoản nhà phát triển Discord (nếu cần triển khai bot)
+- Các API key liên quan (như Gemini API Key, API Key của dịch vụ tìm kiếm, v.v.)
 
-### 1.2 仓库准备
+### 1.2 Chuẩn bị repository
 
-确保你的仓库包含以下文件：
+Đảm bảo repository của bạn có các file sau:
 
-- `.github/workflows/docker-publish.yml`（已自动创建）
-- `docker/Dockerfile`（已存在）
-- 完整的项目代码
+- `.github/workflows/docker-publish.yml` (đã được tạo tự động)
+- `docker/Dockerfile` (đã có sẵn)
+- Mã nguồn đầy đủ của dự án
 
-## 2. 在 Zeabur 上部署
+## 2. Triển khai trên Zeabur
 
-### 2.1 连接 GitHub 仓库
+### 2.1 Kết nối repository GitHub
 
-1. 登录 Zeabur 控制台
-2. 点击「新建项目」
-3. 选择「从 GitHub 导入」
-4. 选择你的仓库和分支（推荐使用 `main` ）
-5. 点击「导入」
+1. Đăng nhập Zeabur Console
+2. Bấm «Tạo dự án mới»
+3. Chọn «Nhập từ GitHub»
+4. Chọn repository và nhánh của bạn (khuyến nghị dùng `main` )
+5. Bấm «Nhập»
 
-### 2.2 配置构建规则
+### 2.2 Cấu hình quy tắc build
 
-Zeabur 会自动检测 `.github/workflows/docker-publish.yml` 文件，并使用 GitHub Actions 构建镜像。
+Zeabur sẽ tự động phát hiện file `.github/workflows/docker-publish.yml` và dùng GitHub Actions để build image.
 
-如果没有自动检测到，可以手动配置：
+Nếu không tự động phát hiện được, bạn có thể cấu hình thủ công:
 
-1. 在项目页面，点击「构建规则」
-2. 选择「Dockerfile」
-3. Dockerfile 路径填写：`docker/Dockerfile`
-4. 点击「保存」
+1. Trên trang dự án, bấm «Quy tắc build»
+2. Chọn «Dockerfile»
+3. Điền đường dẫn Dockerfile: `docker/Dockerfile`
+4. Bấm «Lưu»
 
-### 2.3 启动服务
+### 2.3 Khởi động dịch vụ
 
-1. 等待镜像构建完成
-2. 点击「启动服务」
-3. 服务启动后，你可以在「访问」标签页获取访问地址
+1. Chờ build image hoàn tất
+2. Bấm «Khởi động dịch vụ»
+3. Sau khi dịch vụ khởi động, bạn có thể lấy địa chỉ truy cập ở tab «Truy cập»
 
-### 2.4 前端构建与静态资源
+### 2.4 Build frontend và tài nguyên tĩnh
 
-FastAPI 会自动托管 `static/` 目录下的前端资源。前端打包输出位置由
-`apps/dsa-web/vite.config.ts` 决定，默认输出到项目根目录 `static/`。
+FastAPI sẽ tự động phục vụ tài nguyên frontend trong thư mục `static/`. Vị trí đầu ra khi đóng gói frontend do
+`apps/dsa-web/vite.config.ts` quyết định, mặc định xuất ra `static/` ở thư mục gốc dự án.
 
-Dockerfile 已采用多阶段构建，前端会在镜像构建时自动打包。
-如需覆盖默认静态资源，可在宿主机手动构建并挂载到容器内 `/app/static`。
+Dockerfile đã dùng build nhiều giai đoạn (multi-stage), frontend sẽ được đóng gói tự động khi build image.
+Nếu cần ghi đè tài nguyên tĩnh mặc định, có thể build thủ công trên máy chủ host rồi mount vào `/app/static` trong container.
 
-### 2.5 资源配置建议
+### 2.5 Khuyến nghị cấu hình tài nguyên
 
-Zeabur 服务建议从 `1G` 内存起步；`512M` 仅适合轻量 Web/API、单股、低并发场景，并建议设置 `MAX_WORKERS=1`。
+Dịch vụ Zeabur nên bắt đầu từ `1G` bộ nhớ; `512M` chỉ phù hợp với Web/API nhẹ, một mã cổ phiếu, kịch bản tải đồng thời thấp, và nên đặt `MAX_WORKERS=1`.
 
-- 最低可尝试：`512M`，不要同时运行多个重型任务。
-- 推荐：`1G`，适合单服务常规分析。
-- 高负载：`2G+`，适合同时运行 Web/API 与定时分析、多股票、大盘复盘、新闻扩展或图片报告。
+- Tối thiểu có thể thử: `512M`, không chạy đồng thời nhiều tác vụ nặng.
+- Khuyến nghị: `1G`, phù hợp phân tích thông thường với một dịch vụ.
+- Tải cao: `2G+`, phù hợp khi chạy đồng thời Web/API cùng phân tích định kỳ, nhiều mã cổ phiếu, tổng kết thị trường, mở rộng tin tức hoặc báo cáo dạng ảnh.
 
-如果只能使用 `512M`，请避免同时部署等价于 `server + analyzer` 的多服务组合，并关闭非必要的大盘复盘、新闻扩展和图片报告能力。
+Nếu chỉ có thể dùng `512M`, hãy tránh triển khai đồng thời tổ hợp nhiều dịch vụ tương đương `server + analyzer`, và tắt các tính năng không cần thiết như tổng kết thị trường, mở rộng tin tức và báo cáo dạng ảnh.
 
-## 3. 配置启动命令
+## 3. Cấu hình lệnh khởi động
 
-### 3.1 支持的启动模式
+### 3.1 Các chế độ khởi động được hỗ trợ
 
-系统支持多种启动模式，你可以根据需要配置不同的启动命令：
+Hệ thống hỗ trợ nhiều chế độ khởi động, bạn có thể cấu hình lệnh khởi động khác nhau tùy nhu cầu:
 
-| 模式 | 启动命令 | 描述 |
+| Chế độ | Lệnh khởi động | Mô tả |
 |------|----------|------|
-| 定时任务模式（默认） | `python main.py --schedule` | 按计划执行股票分析 |
-| FastAPI 模式 | `python main.py --serve` | 启动 FastAPI 并执行分析 |
-| 仅 FastAPI 模式 | `python main.py --serve-only` | 仅启动 FastAPI，不执行分析 |
-| 仅大盘复盘 | `python main.py --market-review` | 仅执行大盘复盘分析 |
+| Chế độ tác vụ định kỳ (mặc định) | `python main.py --schedule` | Thực hiện phân tích cổ phiếu theo lịch |
+| Chế độ FastAPI | `python main.py --serve` | Khởi động FastAPI và thực hiện phân tích |
+| Chế độ chỉ FastAPI | `python main.py --serve-only` | Chỉ khởi động FastAPI, không thực hiện phân tích |
+| Chỉ tổng kết thị trường | `python main.py --market-review` | Chỉ thực hiện phân tích tổng kết thị trường |
 
-### 3.2 配置启动命令
+### 3.2 Cấu hình lệnh khởi động
 
-1. 在 Zeabur 控制台，进入服务页面
-2. 点击「设置」
-3. 找到「启动命令」配置项
-4. 输入你需要的启动命令，例如：
-    - 启动 FastAPI：`python main.py --serve`
-    - 仅启动 FastAPI：`python main.py --serve-only --host 0.0.0.0 --port 8000`
-    - 启动定时任务：`python main.py --schedule`
-5. 点击「保存」
-6. 重启服务
+1. Trong Zeabur Console, vào trang dịch vụ
+2. Bấm «Cài đặt»
+3. Tìm mục cấu hình «Lệnh khởi động»
+4. Nhập lệnh khởi động bạn cần, ví dụ:
+    - Khởi động FastAPI: `python main.py --serve`
+    - Chỉ khởi động FastAPI: `python main.py --serve-only --host 0.0.0.0 --port 8000`
+    - Khởi động tác vụ định kỳ: `python main.py --schedule`
+5. Bấm «Lưu»
+6. Khởi động lại dịch vụ
 
-## 4. Discord 机器人部署
+## 4. Triển khai bot Discord
 
-### 4.1 准备工作
+### 4.1 Công tác chuẩn bị
 
-1. 创建 Discord 应用和机器人
-   - 访问 [Discord 开发者平台](https://discord.com/developers/applications)
-   - 点击「New Application」创建新应用
-   - 在「Bot」标签页，点击「Add Bot」创建机器人
-   - 复制机器人 Token
+1. Tạo ứng dụng và bot Discord
+   - Truy cập [Discord Developer Portal](https://discord.com/developers/applications)
+   - Bấm «New Application» để tạo ứng dụng mới
+   - Ở tab «Bot», bấm «Add Bot» để tạo bot
+   - Sao chép Token của bot
 
-2. 配置机器人权限
-   - 在「Bot」标签页，向下滚动到「Privileged Gateway Intents」
-   - 启用「Server Members Intent」和「Message Content Intent」
-   - 在「OAuth2」→「URL Generator」中，选择「bot」范围
-   - 选择所需权限（如「Send Messages」、「Read Messages/View Channels」等）
-   - 复制生成的邀请链接，将机器人添加到你的服务器
+2. Cấu hình quyền cho bot
+   - Ở tab «Bot», cuộn xuống «Privileged Gateway Intents»
+   - Bật «Server Members Intent» và «Message Content Intent»
+   - Trong «OAuth2» → «URL Generator», chọn phạm vi «bot»
+   - Chọn các quyền cần thiết (như «Send Messages», «Read Messages/View Channels», v.v.)
+   - Sao chép liên kết mời được tạo ra và thêm bot vào server của bạn
 
-### 4.2 配置环境变量
+### 4.2 Cấu hình biến môi trường
 
-在 Zeabur 控制台的「环境变量」配置中，添加以下变量：
+Trong mục cấu hình «Biến môi trường» của Zeabur Console, thêm các biến sau:
 
-| 变量名 | 说明 | 示例值 |
+| Tên biến | Mô tả | Giá trị ví dụ |
 |--------|------|--------|
-| `DISCORD_BOT_TOKEN` | Discord 机器人 Token | `MTAxMjM0NTY3ODkwMTEyMzQ1Ng.GhIjKl.MnOpQrStUvWxYz1234567890` |
-| `DISCORD_MAIN_CHANNEL_ID` | 主频道 ID | `123456789012345678` |
-| `DISCORD_WEBHOOK_URL` | Discord Webhook URL（可选） | `https://discord.com/api/webhooks/...` |
+| `DISCORD_BOT_TOKEN` | Token của bot Discord | `MTAxMjM0NTY3ODkwMTEyMzQ1Ng.GhIjKl.MnOpQrStUvWxYz1234567890` |
+| `DISCORD_MAIN_CHANNEL_ID` | ID kênh chính | `123456789012345678` |
+| `DISCORD_WEBHOOK_URL` | Discord Webhook URL (tùy chọn) | `https://discord.com/api/webhooks/...` |
 
-### 4.3 启动机器人
+### 4.3 Khởi động bot
 
-机器人功能默认通过配置启用，无需特殊启动命令。确保你的配置文件中包含机器人相关配置，或通过环境变量设置。
+Tính năng bot mặc định được bật qua cấu hình, không cần lệnh khởi động đặc biệt. Đảm bảo file cấu hình của bạn có cấu hình liên quan đến bot, hoặc thiết lập qua biến môi trường.
 
-## 5. 环境变量配置
+## 5. Cấu hình biến môi trường
 
-### 5.1 基本环境变量
+### 5.1 Biến môi trường cơ bản
 
-| 变量名 | 说明 | 默认值 |
+| Tên biến | Mô tả | Giá trị mặc định |
 |--------|------|--------|
-| `PYTHONUNBUFFERED` | 启用 Python 无缓冲输出 | `1` |
-| `LOG_DIR` | 日志目录 | `/app/logs` |
-| `DATABASE_PATH` | 数据库路径 | `/app/data/stock_analysis.db` |
+| `PYTHONUNBUFFERED` | Bật đầu ra không đệm của Python | `1` |
+| `LOG_DIR` | Thư mục log | `/app/logs` |
+| `DATABASE_PATH` | Đường dẫn cơ sở dữ liệu | `/app/data/stock_analysis.db` |
 
-### 5.2 API 服务配置
+### 5.2 Cấu hình dịch vụ API
 
-| 变量名 | 说明 | 默认值 |
+| Tên biến | Mô tả | Giá trị mặc định |
 |--------|------|--------|
-| `API_HOST` | API 服务监听地址 | `0.0.0.0` |
-| `API_PORT` | API 服务端口 | `8000` |
+| `API_HOST` | Địa chỉ lắng nghe của dịch vụ API | `0.0.0.0` |
+| `API_PORT` | Cổng dịch vụ API | `8000` |
 
-> 旧版 `WEBUI_HOST`/`WEBUI_PORT`/`WEBUI_ENABLED` 环境变量仍兼容，会自动转发到 API 服务。
+> Các biến môi trường cũ `WEBUI_HOST`/`WEBUI_PORT`/`WEBUI_ENABLED` vẫn tương thích và sẽ được tự động chuyển tiếp sang dịch vụ API.
 
-### 5.3 分析相关配置
+### 5.3 Cấu hình liên quan đến phân tích
 
-| 变量名 | 说明 |
+| Tên biến | Mô tả |
 |--------|------|
-| `ANSPIRE_API_KEYS` | Anspire Open API 密钥（大模型与搜索共用，推荐） |
-| `AIHUBMIX_KEY` | AIHubMix API 密钥（一 Key 多模型，推荐） |
-| `GEMINI_API_KEY` | Gemini API 密钥 |
-| `OPENAI_API_KEY` | OpenAI 兼容 API 密钥 |
-| `SERPAPI_API_KEYS` | SerpAPI 密钥（推荐） |
-| `TAVILY_API_KEYS` | Tavily API 密钥（用逗号分隔） |
-| `BRAVE_API_KEYS` | Brave Search API 密钥（用逗号分隔） |
-| `SEARXNG_BASE_URLS` | SearXNG 实例地址（逗号分隔，无配额兜底，需在 settings.yml 启用 format: json）；留空时仅在显式启用公共实例发现后使用 `searx.space` |
-| `SEARXNG_PUBLIC_INSTANCES_ENABLED` | 是否在 `SEARXNG_BASE_URLS` 为空时自动从 `searx.space` 获取公共实例（默认 `false`） |
+| `ANSPIRE_API_KEYS` | API key của Anspire Open (dùng chung cho LLM và tìm kiếm, khuyến nghị) |
+| `AIHUBMIX_KEY` | API key của AIHubMix (một Key dùng nhiều mô hình, khuyến nghị) |
+| `GEMINI_API_KEY` | API key của Gemini |
+| `OPENAI_API_KEY` | API key tương thích OpenAI |
+| `SERPAPI_API_KEYS` | Key của SerpAPI (khuyến nghị) |
+| `TAVILY_API_KEYS` | API key của Tavily (phân tách bằng dấu phẩy) |
+| `BRAVE_API_KEYS` | API key của Brave Search (phân tách bằng dấu phẩy) |
+| `SEARXNG_BASE_URLS` | Địa chỉ instance SearXNG (phân tách bằng dấu phẩy, fallback không giới hạn hạn mức, cần bật format: json trong settings.yml); khi để trống, chỉ dùng `searx.space` sau khi bật rõ ràng tính năng phát hiện instance công khai |
+| `SEARXNG_PUBLIC_INSTANCES_ENABLED` | Có tự động lấy instance công khai từ `searx.space` khi `SEARXNG_BASE_URLS` trống hay không (mặc định `false`) |
 
-### 5.4 配置方法
+### 5.4 Cách cấu hình
 
-在 Zeabur 控制台：
+Trong Zeabur Console:
 
-1. 进入服务页面
-2. 点击「环境变量」
-3. 点击「添加环境变量」
-4. 输入变量名和值
-5. 点击「保存」
-6. 重启服务
+1. Vào trang dịch vụ
+2. Bấm «Biến môi trường»
+3. Bấm «Thêm biến môi trường»
+4. Nhập tên biến và giá trị
+5. Bấm «Lưu»
+6. Khởi động lại dịch vụ
 
-## 6. 挂载配置
+## 6. Cấu hình mount
 
-### 6.1 支持的挂载目录
+### 6.1 Các thư mục mount được hỗ trợ
 
-| 目录 | 说明 |
+| Thư mục | Mô tả |
 |------|------|
-| `/app/data` | 数据库和数据文件 |
-| `/app/logs` | 日志文件 |
-| `/app/reports` | 分析报告 |
+| `/app/data` | Cơ sở dữ liệu và file dữ liệu |
+| `/app/logs` | File log |
+| `/app/reports` | Báo cáo phân tích |
 
-### 6.2 配置挂载
+### 6.2 Cấu hình mount
 
-1. 在 Zeabur 控制台，进入服务页面
-2. 点击「存储」
-3. 点击「添加存储卷」
-4. 选择「持久化存储」
-5. 配置挂载路径：
-   - 存储卷路径：`/app/data`
-   - 容器内路径：`/app/data`
-6. 点击「保存」
-7. 对其他需要挂载的目录重复上述步骤
+1. Trong Zeabur Console, vào trang dịch vụ
+2. Bấm «Lưu trữ»
+3. Bấm «Thêm volume lưu trữ»
+4. Chọn «Lưu trữ bền vững»
+5. Cấu hình đường dẫn mount:
+   - Đường dẫn volume: `/app/data`
+   - Đường dẫn trong container: `/app/data`
+6. Bấm «Lưu»
+7. Lặp lại các bước trên cho các thư mục khác cần mount
 
-### 6.3 注意事项
+### 6.3 Lưu ý
 
-- 挂载后，数据会持久化保存，不会因容器重启而丢失
-- 建议至少挂载 `/app/data` 目录，以保存数据库
+- Sau khi mount, dữ liệu sẽ được lưu bền vững, không bị mất khi container khởi động lại
+- Nên mount ít nhất thư mục `/app/data` để lưu cơ sở dữ liệu
 
-## 7. 健康检查
+## 7. Kiểm tra sức khỏe
 
-系统内置了健康检查机制，默认检查：
+Hệ thống có sẵn cơ chế kiểm tra sức khỏe (health check), mặc định kiểm tra:
 
-- WebUI 模式：检查 `http://localhost:8000/health` 端点
-- FastAPI 模式：检查 `http://localhost:8000/api/health` 端点
-- 非服务模式：始终返回健康状态
+- Chế độ WebUI: kiểm tra endpoint `http://localhost:8000/health`
+- Chế độ FastAPI: kiểm tra endpoint `http://localhost:8000/api/health`
+- Chế độ không phải dịch vụ: luôn trả về trạng thái khỏe mạnh
 
-健康检查配置如下：
+Cấu hình kiểm tra sức khỏe như sau:
 
 ```dockerfile
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
@@ -218,129 +218,129 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     || python -c "import sys; sys.exit(0)"
 ```
 
-## 8. 常见问题
+## 8. Câu hỏi thường gặp
 
-### 8.1 API 服务无法访问
+### 8.1 Không truy cập được dịch vụ API
 
-- 检查启动命令是否包含 `--serve` 或 `--serve-only` 参数
-- 检查「访问」标签页是否已配置域名
-- 检查防火墙设置
+- Kiểm tra lệnh khởi động có chứa tham số `--serve` hoặc `--serve-only` không
+- Kiểm tra tab «Truy cập» đã cấu hình tên miền chưa
+- Kiểm tra cài đặt tường lửa
 
-### 8.2 机器人不响应
+### 8.2 Bot không phản hồi
 
-- 检查 Discord 机器人 Token 是否正确
-- 检查机器人是否已添加到服务器
-- 检查机器人权限是否足够
-- 检查日志文件，查看是否有错误信息
+- Kiểm tra Token của bot Discord có đúng không
+- Kiểm tra bot đã được thêm vào server chưa
+- Kiểm tra bot có đủ quyền không
+- Kiểm tra file log xem có thông báo lỗi không
 
-### 8.3 分析任务不执行
+### 8.3 Tác vụ phân tích không chạy
 
-- 检查定时任务配置是否正确
-- 检查 API 密钥是否有效
-- 检查日志文件，查看是否有错误信息
+- Kiểm tra cấu hình tác vụ định kỳ có đúng không
+- Kiểm tra API key có hợp lệ không
+- Kiểm tra file log xem có thông báo lỗi không
 
-### 8.4 数据丢失
+### 8.4 Mất dữ liệu
 
-- 确保已挂载 `/app/data` 目录
-- 检查存储卷配置是否正确
+- Đảm bảo đã mount thư mục `/app/data`
+- Kiểm tra cấu hình volume lưu trữ có đúng không
 
-## 9. 高级配置
+## 9. Cấu hình nâng cao
 
-### 9.1 多实例部署
+### 9.1 Triển khai nhiều instance
 
-你可以在 Zeabur 上部署多个实例，用于不同的功能：
+Bạn có thể triển khai nhiều instance trên Zeabur cho các chức năng khác nhau:
 
-1. 一个实例用于 API 服务（`python main.py --serve-only`）
-2. 一个实例用于定时任务（`python main.py --schedule`）
-3. 一个实例用于机器人（`python main.py --discord-bot`）
+1. Một instance cho dịch vụ API (`python main.py --serve-only`)
+2. Một instance cho tác vụ định kỳ (`python main.py --schedule`)
+3. Một instance cho bot (`python main.py --discord-bot`)
 
-确保它们共享同一个 `/app/data` 存储卷，以共享数据库。
+Đảm bảo chúng dùng chung một volume lưu trữ `/app/data` để chia sẻ cơ sở dữ liệu.
 
-### 9.2 自定义域名
+### 9.2 Tên miền tùy chỉnh
 
-在 Zeabur 控制台的「访问」标签页，你可以：
+Ở tab «Truy cập» trong Zeabur Console, bạn có thể:
 
-1. 使用自动生成的域名
-2. 绑定自定义域名
-3. 配置 HTTPS
+1. Dùng tên miền được tạo tự động
+2. Gắn tên miền tùy chỉnh
+3. Cấu hình HTTPS
 
-## 10. 更新部署
+## 10. Cập nhật triển khai
 
-### 10.1 自动更新
+### 10.1 Cập nhật tự động
 
-当你向仓库推送新代码时：
+Khi bạn push mã mới lên repository:
 
-1. GitHub Actions 会自动构建新镜像
-2. Zeabur 会检测到新镜像
-3. 你可以选择「自动部署」或手动触发部署
+1. GitHub Actions sẽ tự động build image mới
+2. Zeabur sẽ phát hiện image mới
+3. Bạn có thể chọn «Triển khai tự động» hoặc kích hoạt triển khai thủ công
 
-### 10.2 手动更新
+### 10.2 Cập nhật thủ công
 
-1. 在 Zeabur 控制台，进入服务页面
-2. 点击「部署历史」
-3. 选择「重新部署」
-4. 或点击「更新镜像」
+1. Trong Zeabur Console, vào trang dịch vụ
+2. Bấm «Lịch sử triển khai»
+3. Chọn «Triển khai lại»
+4. Hoặc bấm «Cập nhật image»
 
-## 11. 监控和日志
+## 11. Giám sát và log
 
-### 11.1 查看日志
+### 11.1 Xem log
 
-在 Zeabur 控制台，进入服务页面，点击「日志」标签页，可以查看实时日志和历史日志。
+Trong Zeabur Console, vào trang dịch vụ, bấm tab «Log» để xem log thời gian thực và log lịch sử.
 
-### 11.2 监控指标
+### 11.2 Chỉ số giám sát
 
-Zeabur 提供了基础的监控指标：
+Zeabur cung cấp các chỉ số giám sát cơ bản:
 
-- CPU 使用率
-- 内存使用率
-- 网络流量
-- 磁盘使用率
+- Mức sử dụng CPU
+- Mức sử dụng bộ nhớ
+- Lưu lượng mạng
+- Mức sử dụng ổ đĩa
 
-在「监控」标签页查看详细指标。
+Xem chỉ số chi tiết ở tab «Giám sát».
 
-## 12. 故障排查
+## 12. Xử lý sự cố
 
-### 12.1 查看详细日志
+### 12.1 Xem log chi tiết
 
 ```bash
-# 进入容器
-zeabur exec <服务名> bash
+# Vào container
+zeabur exec <tên-dịch-vụ> bash
 
-# 查看日志文件
+# Xem file log
 cat /app/logs/stock_analysis_20260125.log
 ```
 
-### 12.2 检查配置
+### 12.2 Kiểm tra cấu hình
 
 ```bash
-# 进入容器
-zeabur exec <服务名> bash
+# Vào container
+zeabur exec <tên-dịch-vụ> bash
 
-# 检查环境变量
+# Kiểm tra biến môi trường
 printenv | grep -i discord
 printenv | grep -i webui
 ```
 
-### 12.3 测试连接
+### 12.3 Kiểm tra kết nối
 
 ```bash
-# 测试网络连接
-zeabur exec <服务名> curl -I https://api.discord.com
+# Kiểm tra kết nối mạng
+zeabur exec <tên-dịch-vụ> curl -I https://api.discord.com
 
-# 测试 API 连接
-zeabur exec <服务名> python -c "import requests; print(requests.get('https://api.discord.com').status_code)"
+# Kiểm tra kết nối API
+zeabur exec <tên-dịch-vụ> python -c "import requests; print(requests.get('https://api.discord.com').status_code)"
 ```
 
-## 13. 最佳实践
+## 13. Thực hành tốt nhất
 
-1. **使用持久化存储**：始终挂载 `/app/data` 目录，以保存数据库
-2. **配置合理的健康检查**：根据实际情况调整健康检查参数
-3. **使用环境变量管理敏感信息**：不要将 API 密钥硬编码到代码中
-4. **定期备份数据**：定期下载 `/app/data` 目录的内容进行备份
-5. **使用合适的启动模式**：根据需求选择合适的启动命令
-6. **监控服务状态**：定期检查服务状态和日志
-7. **按负载配置内存**：完整分析推荐 `1G` 起步；`512M` 低配环境设置 `MAX_WORKERS=1`，高负载场景使用 `2G+`
+1. **Dùng lưu trữ bền vững**: luôn mount thư mục `/app/data` để lưu cơ sở dữ liệu
+2. **Cấu hình kiểm tra sức khỏe hợp lý**: điều chỉnh tham số kiểm tra sức khỏe theo tình hình thực tế
+3. **Dùng biến môi trường để quản lý thông tin nhạy cảm**: không hardcode API key vào mã nguồn
+4. **Sao lưu dữ liệu định kỳ**: định kỳ tải nội dung thư mục `/app/data` về để sao lưu
+5. **Dùng chế độ khởi động phù hợp**: chọn lệnh khởi động phù hợp theo nhu cầu
+6. **Giám sát trạng thái dịch vụ**: định kỳ kiểm tra trạng thái và log của dịch vụ
+7. **Cấu hình bộ nhớ theo tải**: phân tích đầy đủ khuyến nghị bắt đầu từ `1G`; môi trường cấu hình thấp `512M` nên đặt `MAX_WORKERS=1`, kịch bản tải cao dùng `2G+`
 
-## 14. 联系方式
+## 14. Liên hệ
 
-如有问题，欢迎联系项目维护者或在 GitHub Issues 中提问。
+Nếu có vấn đề, vui lòng liên hệ người bảo trì dự án hoặc đặt câu hỏi trên GitHub Issues.

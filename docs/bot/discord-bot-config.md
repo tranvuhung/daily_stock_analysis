@@ -1,113 +1,113 @@
-# Discord机器人配置
+# Cấu hình bot Discord
 
-## Discord机器人
-Discord机器人接收消息需要使用Discord Developer Portal创建机器人应用
+## Bot Discord
+Để bot Discord nhận được tin nhắn, bạn cần tạo ứng dụng bot trên Discord Developer Portal
 https://discord.com/developers/applications
 
-Discord机器人支持两种消息发送方式：
-1. **Webhook模式**：配置简单，权限低，适合只需要发送消息的场景
-2. **Bot API模式**：权限高，支持接收命令，需要配置Bot Token和频道ID
+Bot Discord hỗ trợ hai cách gửi tin nhắn:
+1. **Chế độ Webhook**: cấu hình đơn giản, quyền hạn thấp, phù hợp với trường hợp chỉ cần gửi tin nhắn
+2. **Chế độ Bot API**: quyền hạn cao, hỗ trợ nhận lệnh, cần cấu hình Bot Token và ID kênh
 
-## 创建Discord机器人
+## Tạo bot Discord
 
-### 1. 登录Discord Developer Portal
-访问 https://discord.com/developers/applications 并使用你的Discord账号登录
+### 1. Đăng nhập Discord Developer Portal
+Truy cập https://discord.com/developers/applications và đăng nhập bằng tài khoản Discord của bạn
 
-### 2. 创建应用
-点击"New Application"按钮，输入应用名称（例如：VN Stock Analysis Bot），然后点击"Create"
+### 2. Tạo ứng dụng
+Nhấn nút "New Application", nhập tên ứng dụng (ví dụ: VN Stock Analysis Bot), rồi nhấn "Create"
 
-### 3. 配置机器人
-在左侧导航栏中点击"Bot"，然后点击"Add Bot"按钮，确认添加
+### 3. Cấu hình bot
+Nhấn "Bot" ở thanh điều hướng bên trái, rồi nhấn nút "Add Bot" và xác nhận thêm
 
-### 4. 获取Bot Token
-在Bot页面，点击"Reset Token"按钮，然后复制生成的Token（这是你的`DISCORD_BOT_TOKEN`）
+### 4. Lấy Bot Token
+Trên trang Bot, nhấn nút "Reset Token", rồi sao chép Token vừa được tạo (đây là `DISCORD_BOT_TOKEN` của bạn)
 
-### 5. 配置权限
-在Bot页面的"Privileged Gateway Intents"部分，开启以下选项：
+### 5. Cấu hình quyền
+Trong phần "Privileged Gateway Intents" của trang Bot, bật các tuỳ chọn sau:
 - Presence Intent
 - Server Members Intent
 - Message Content Intent
 
-### 6. 添加到服务器
-1. 在左侧导航栏中点击"OAuth2" > "URL Generator"
-2. 在"Scopes"中选择：
+### 6. Thêm vào máy chủ
+1. Nhấn "OAuth2" > "URL Generator" ở thanh điều hướng bên trái
+2. Trong "Scopes", chọn:
    - `bot`
    - `applications.commands`
-3. 在"Bot Permissions"中选择：
+3. Trong "Bot Permissions", chọn:
    - Send Messages
    - Embed Links
    - Attach Files
    - Read Message History
    - Use Slash Commands
-4. 复制生成的URL，在浏览器中打开，选择要添加机器人的服务器
+4. Sao chép URL được tạo, mở trong trình duyệt và chọn máy chủ muốn thêm bot vào
 
-### 7. 获取频道ID
-1. 在Discord客户端中，开启开发者模式：设置 > 高级 > 开发者模式
-2. 右键点击你想要机器人发送消息的频道，选择"Copy ID"（这是你的`DISCORD_MAIN_CHANNEL_ID`）
+### 7. Lấy ID kênh
+1. Trong ứng dụng Discord, bật chế độ nhà phát triển: Cài đặt > Nâng cao > Chế độ nhà phát triển
+2. Nhấp chuột phải vào kênh mà bạn muốn bot gửi tin nhắn, chọn "Copy ID" (đây là `DISCORD_MAIN_CHANNEL_ID` của bạn)
 
-## 配置环境变量
+## Cấu hình biến môi trường
 
-将以下配置添加到你的`.env`文件中：
+Thêm cấu hình sau vào file `.env` của bạn:
 
 ```env
-# Discord 机器人配置
+# Cấu hình bot Discord
 DISCORD_BOT_TOKEN=your-discord-bot-token
 DISCORD_MAIN_CHANNEL_ID=your-channel-id
-DISCORD_WEBHOOK_URL=your-webhook-url (可选)
-DISCORD_INTERACTIONS_PUBLIC_KEY=your-public-key (仅接收入站 Interaction/Webhook 回调时需要)
+DISCORD_WEBHOOK_URL=your-webhook-url (tuỳ chọn)
+DISCORD_INTERACTIONS_PUBLIC_KEY=your-public-key (chỉ cần khi nhận callback Interaction/Webhook chiều vào)
 DISCORD_BOT_STATUS=VN Stock Analysis | /help
 ```
 
-如果你配置了 Discord Interaction / Webhook 入站回调，务必在 Discord Developer Portal 的 `General Information -> Public Key` 复制公钥并填入 `DISCORD_INTERACTIONS_PUBLIC_KEY`；系统会使用该公钥校验每个入站请求的 Ed25519 签名，验签失败会直接拒绝请求。
+Nếu bạn đã cấu hình callback chiều vào Discord Interaction / Webhook, nhất định phải sao chép khoá công khai ở `General Information -> Public Key` trong Discord Developer Portal và điền vào `DISCORD_INTERACTIONS_PUBLIC_KEY`; hệ thống sẽ dùng khoá công khai này để xác minh chữ ký Ed25519 của mỗi request chiều vào, xác minh chữ ký thất bại thì request bị từ chối ngay.
 
-## Webhook模式配置（可选）
+## Cấu hình chế độ Webhook (tuỳ chọn)
 
-如果你只想使用Webhook模式发送消息，不需要Bot Token，可以按照以下步骤配置：
+Nếu bạn chỉ muốn gửi tin nhắn bằng chế độ Webhook mà không cần Bot Token, có thể cấu hình theo các bước sau:
 
-1. 右键点击频道，选择"编辑频道"
-2. 点击"集成" > "Webhooks" > "新建Webhook"
-3. 配置Webhook名称和头像
-4. 复制Webhook URL（这是你的`DISCORD_WEBHOOK_URL`）
+1. Nhấp chuột phải vào kênh, chọn "Chỉnh sửa kênh"
+2. Nhấn "Tích hợp" > "Webhooks" > "Webhook mới"
+3. Cấu hình tên và ảnh đại diện cho Webhook
+4. Sao chép Webhook URL (đây là `DISCORD_WEBHOOK_URL` của bạn)
 
-## 支持的命令
+## Các lệnh được hỗ trợ
 
-Discord机器人支持以下Slash命令：
+Bot Discord hỗ trợ các lệnh Slash sau:
 
-1. `/analyze <target> [full_report]` - 分析指定股票、已登记指数或股票名称
-   - `target`: 分析标的，可为越南股票代码（如 `HPG`、`FPT.VN`）或指数（如 `VNINDEX`、`VN30`）
-   - `full_report`: 可选，是否生成完整报告（包含大盘）
+1. `/analyze <target> [full_report]` - Phân tích cổ phiếu, chỉ số đã đăng ký hoặc tên cổ phiếu được chỉ định
+   - `target`: đối tượng phân tích, có thể là mã cổ phiếu Việt Nam (như `HPG`, `FPT.VN`) hoặc chỉ số (như `VNINDEX`, `VN30`)
+   - `full_report`: tuỳ chọn, có tạo báo cáo đầy đủ hay không (bao gồm thị trường chung)
 
-2. `/market_review` - 获取大盘复盘报告
+2. `/market_review` - Lấy báo cáo tổng kết thị trường
 
-3. `/help` - 查看帮助信息
+3. `/help` - Xem thông tin trợ giúp
 
-> 边界：`/analyze` 支持已登记指数入口与股票名称输入（股票名称复用既有名称解析器并提交 legacy code）；`/ask` 与 `/batch` 暂不支持指数输入。
+> Giới hạn: `/analyze` hỗ trợ đầu vào là chỉ số đã đăng ký và tên cổ phiếu (tên cổ phiếu dùng lại bộ phân giải tên sẵn có rồi gửi legacy code); `/ask` và `/batch` tạm thời chưa hỗ trợ đầu vào là chỉ số.
 
-## 测试机器人
+## Kiểm thử bot
 
-1. 确保机器人已成功添加到你的服务器
-2. 在频道中输入`/help`，机器人会返回帮助信息
-3. 输入`/analyze HPG`测试股票分析功能（指数如 `/analyze VNINDEX` 同样可用）
-4. 输入`/market_review`测试大盘复盘功能
+1. Đảm bảo bot đã được thêm thành công vào máy chủ của bạn
+2. Gõ `/help` trong kênh, bot sẽ trả về thông tin trợ giúp
+3. Gõ `/analyze HPG` để kiểm thử chức năng phân tích cổ phiếu (chỉ số như `/analyze VNINDEX` cũng dùng được)
+4. Gõ `/market_review` để kiểm thử chức năng tổng kết thị trường
 
-## 注意事项
+## Lưu ý
 
-1. 确保你的机器人有足够的权限在频道中发送消息和使用Slash命令
-2. 定期更新你的Bot Token，确保安全性
-3. 不要将你的Bot Token分享给任何人
-4. 如果机器人没有响应，检查：
-   - Bot Token是否正确
-   - 频道ID是否正确
-   - 机器人是否在线
-   - 机器人是否有消息发送权限
+1. Đảm bảo bot có đủ quyền gửi tin nhắn và dùng lệnh Slash trong kênh
+2. Định kỳ thay mới Bot Token để đảm bảo an toàn
+3. Không chia sẻ Bot Token của bạn cho bất kỳ ai
+4. Nếu bot không phản hồi, hãy kiểm tra:
+   - Bot Token có đúng không
+   - ID kênh có đúng không
+   - Bot có đang trực tuyến không
+   - Bot có quyền gửi tin nhắn không
 
-## 故障排除
+## Xử lý sự cố
 
-- **机器人不响应命令**：检查Bot Token和频道ID是否正确，确保机器人已添加到服务器
-- **Slash命令不显示**：等待一段时间（Discord需要同步命令），或重新添加机器人
-- **消息发送失败**：检查频道权限，确保机器人有发送消息的权限
+- **Bot không phản hồi lệnh**: kiểm tra Bot Token và ID kênh có đúng không, đảm bảo bot đã được thêm vào máy chủ
+- **Lệnh Slash không hiển thị**: chờ một lúc (Discord cần đồng bộ lệnh), hoặc thêm lại bot
+- **Gửi tin nhắn thất bại**: kiểm tra quyền của kênh, đảm bảo bot có quyền gửi tin nhắn
 
-## 相关链接
+## Liên kết liên quan
 
 - [Discord Developer Portal](https://discord.com/developers/applications)
 - [Discord Bot Documentation](https://discordpy.readthedocs.io/en/stable/)

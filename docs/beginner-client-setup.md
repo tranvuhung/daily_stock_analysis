@@ -1,129 +1,129 @@
-# 小白客户端安装与配置指南
+# Hướng dẫn cài đặt và cấu hình client cho người mới
 
-这份文档写给不会代码、只想下载客户端直接用的用户。目标很简单：下载客户端，填一个模型服务密钥（Key），填股票代码，然后生成第一份分析报告。
+Tài liệu này dành cho người dùng không biết lập trình, chỉ muốn tải client về và dùng ngay. Mục tiêu rất đơn giản: tải client, điền một khóa dịch vụ mô hình (Key), điền mã cổ phiếu, rồi tạo báo cáo phân tích đầu tiên.
 
-> 本项目生成的是辅助分析报告，不构成投资建议。真实交易请自行判断风险。
+> Dự án này tạo ra báo cáo phân tích hỗ trợ, không cấu thành khuyến nghị đầu tư. Khi giao dịch thật, hãy tự đánh giá rủi ro.
 
-## 先准备
+## Chuẩn bị trước
 
-1. Windows 或 macOS 电脑。
-2. 一个模型服务密钥（Key），推荐从下面任选一个：
-   - [Anspire Open](https://open.anspire.cn/?share_code=QFBC0FYC)：支持全球主流模型，一个 Key 可同时用于模型和新闻搜索，第一次配置最省事。
-   - [AIHubMix](https://inferera.com/?aff=CfMq)：支持全球主流模型，适合想在一个平台切换多种模型的用户。
-3. 想分析的越南股票代码，例如 `HPG,FPT,VCB`。
+1. Máy tính Windows hoặc macOS.
+2. Một khóa dịch vụ mô hình (Key), khuyến nghị chọn một trong các lựa chọn dưới đây:
+   - [Anspire Open](https://open.anspire.cn/?share_code=QFBC0FYC): hỗ trợ các mô hình phổ biến trên thế giới, một Key có thể dùng đồng thời cho mô hình và tìm kiếm tin tức, cấu hình lần đầu đỡ tốn công nhất.
+   - [AIHubMix](https://inferera.com/?aff=CfMq): hỗ trợ các mô hình phổ biến trên thế giới, phù hợp với người muốn chuyển đổi nhiều mô hình trên cùng một nền tảng.
+3. Mã cổ phiếu Việt Nam muốn phân tích, ví dụ `HPG,FPT,VCB`.
 
-## 1. 下载客户端
+## 1. Tải client
 
-打开发布页：
+Mở trang phát hành:
 
 <https://github.com/ZhuLinsen/daily_stock_analysis/releases/latest>
 
-在页面下方 `Assets`（附件）里下载：
+Tải trong mục `Assets` (tệp đính kèm) ở phía dưới trang:
 
-| 电脑 | 下载哪个 |
+| Máy tính | Tải tệp nào |
 | --- | --- |
-| Windows | `daily-stock-analysis-windows-installer-<版本号>.exe` |
-| Windows 不想安装 | `daily-stock-analysis-windows-noinstall-<版本号>.zip` |
-| macOS Apple 芯片 | `daily-stock-analysis-macos-arm64-<版本号>.dmg` |
-| macOS Intel 芯片 | `daily-stock-analysis-macos-x64-<版本号>.dmg` |
+| Windows | `daily-stock-analysis-windows-installer-<phiên-bản>.exe` |
+| Windows không muốn cài đặt | `daily-stock-analysis-windows-noinstall-<phiên-bản>.zip` |
+| macOS chip Apple | `daily-stock-analysis-macos-arm64-<phiên-bản>.dmg` |
+| macOS chip Intel | `daily-stock-analysis-macos-x64-<phiên-bản>.dmg` |
 
-不用下载 `latest.yml`、`*.blockmap`，它们不是客户端安装包。
+Không cần tải `latest.yml`, `*.blockmap`, chúng không phải là gói cài đặt client.
 
-不知道 Mac 是哪种芯片：点击左上角苹果图标 -> 关于本机，看到 M1/M2/M3/M4 就选 `arm64`，看到 Intel 就选 `x64`。
+Không biết máy Mac dùng chip gì: nhấn biểu tượng Apple ở góc trên bên trái -> Giới thiệu về máy Mac này (About This Mac), nếu thấy M1/M2/M3/M4 thì chọn `arm64`, nếu thấy Intel thì chọn `x64`.
 
-## 2. 安装并打开
+## 2. Cài đặt và mở
 
-- Windows 安装包：双击 `.exe`，按提示安装，安装目录用默认位置即可。
-- Windows 免安装包：解压 `.zip`，双击 `Daily Stock Analysis.exe`。
-- macOS：双击 `.dmg`，把应用拖到 `Applications`。当前 DMG 未经 Apple Developer 签名和公证，Gatekeeper 仍可能阻止启动；仅对 GitHub Releases 官方附件尝试在“隐私与安全性”中允许打开，完整限制与排查方式见 `docs/desktop-package.md`。
+- Gói cài đặt Windows: nhấp đúp `.exe`, cài theo hướng dẫn, thư mục cài đặt để mặc định là được.
+- Gói không cần cài đặt cho Windows: giải nén `.zip`, nhấp đúp `Daily Stock Analysis.exe`.
+- macOS: nhấp đúp `.dmg`, kéo ứng dụng vào `Applications`. DMG hiện tại chưa được ký và công chứng (notarize) bằng Apple Developer, Gatekeeper vẫn có thể chặn khởi động; chỉ thử cho phép mở trong "Quyền riêng tư & Bảo mật" (Privacy & Security) đối với tệp đính kèm chính thức trên GitHub Releases, giới hạn đầy đủ và cách xử lý xem `docs/desktop-package.md`.
 
-macOS 用户升级前建议先在客户端设置里导出一次配置备份。
+Người dùng macOS nên xuất một bản sao lưu cấu hình trong phần cài đặt của client trước khi nâng cấp.
 
-## 3. 配置 AI 模型
+## 3. Cấu hình mô hình AI
 
-打开客户端，进入：
+Mở client, vào:
 
-`系统设置 -> AI 模型`
+`Cài đặt hệ thống -> Mô hình AI`
 
-只选下面一个方案即可。
+Chỉ cần chọn một trong các phương án dưới đây.
 
-> 重要：每次改完设置后，都要点击页面上的保存按钮；看到保存成功提示后，再切换页面或回到首页。
+> Quan trọng: mỗi lần sửa xong cài đặt đều phải nhấn nút lưu trên trang; sau khi thấy thông báo lưu thành công mới chuyển trang hoặc quay về trang chủ.
 
-### 方案 A：Anspire Open
+### Phương án A: Anspire Open
 
-1. 打开 [Anspire Open](https://open.anspire.cn/?share_code=QFBC0FYC)，注册 / 登录后创建 API Key。
-2. 回到客户端，在快速添加渠道里选择 `Anspire Open`。
-3. 粘贴 API Key。
-4. 模型名选择控制台里已开通的模型；不确定就先选控制台推荐或轻量模型。
-5. 点击保存；看到保存成功后，再点击测试连接。
+1. Mở [Anspire Open](https://open.anspire.cn/?share_code=QFBC0FYC), đăng ký / đăng nhập rồi tạo API Key.
+2. Quay lại client, trong phần thêm nhanh kênh chọn `Anspire Open`.
+3. Dán API Key.
+4. Tên mô hình chọn mô hình đã kích hoạt trong bảng điều khiển; nếu không chắc thì chọn mô hình được bảng điều khiển khuyến nghị hoặc mô hình nhẹ trước.
+5. Nhấn lưu; sau khi thấy lưu thành công thì nhấn kiểm tra kết nối.
 
-### 方案 B：AIHubMix
+### Phương án B: AIHubMix
 
-1. 打开 [AIHubMix](https://inferera.com/?aff=CfMq)，注册 / 登录后创建 API Key。
-2. 回到客户端，在快速添加渠道里选择 `AIHubmix（聚合平台）`。
-3. 粘贴 API Key。
-4. 模型名选择控制台里已开通的模型；不确定就先选控制台推荐模型。
-5. 点击保存；看到保存成功后，再点击测试连接。
+1. Mở [AIHubMix](https://inferera.com/?aff=CfMq), đăng ký / đăng nhập rồi tạo API Key.
+2. Quay lại client, trong phần thêm nhanh kênh chọn `AIHubmix (aggregator)`.
+3. Dán API Key.
+4. Tên mô hình chọn mô hình đã kích hoạt trong bảng điều khiển; nếu không chắc thì chọn mô hình được bảng điều khiển khuyến nghị trước.
+5. Nhấn lưu; sau khi thấy lưu thành công thì nhấn kiểm tra kết nối.
 
-看到测试成功，就继续下一步。
+Thấy kiểm tra thành công thì tiếp tục bước tiếp theo.
 
-## 4. 填写自选股
+## 4. Điền danh sách cổ phiếu theo dõi
 
-进入：
+Vào:
 
-`系统设置 -> 基础设置`
+`Cài đặt hệ thống -> Cài đặt cơ bản`
 
-找到 `自选股列表`，填写：
+Tìm `Stock List` (danh sách cổ phiếu theo dõi), điền:
 
 `HPG,FPT,VCB`
 
-多个股票用英文逗号隔开。仅支持越南市场（HOSE / HNX / UPCoM），常见写法：
+Nhiều cổ phiếu ngăn cách bằng dấu phẩy kiểu Anh. Chỉ hỗ trợ thị trường Việt Nam (HOSE / HNX / UPCoM), các cách viết thường gặp:
 
-- 股票：`HPG`、`FPT`、`VCB`、`VNM`（也可写 `HPG.VN`）
-- ETF / 基金凭证：`FUEVN100`、`E1VFVN30`
-- 指数：`VNINDEX`、`VN30`
+- Cổ phiếu: `HPG`, `FPT`, `VCB`, `VNM` (cũng có thể viết `HPG.VN`)
+- ETF / chứng chỉ quỹ: `FUEVN100`, `E1VFVN30`
+- Chỉ số: `VNINDEX`, `VN30`
 
-填完点击保存，看到保存成功后再回首页。
+Điền xong nhấn lưu, thấy lưu thành công rồi mới quay về trang chủ.
 
-## 5. 建议配置新闻源
+## 5. Nên cấu hình nguồn tin tức
 
-新闻源不是必填，但建议配置。它会影响近期新闻、公告、事件驱动、热点题材和风险提示。
+Nguồn tin tức không bắt buộc nhưng nên cấu hình. Nó ảnh hưởng đến tin tức gần đây, công bố thông tin, yếu tố sự kiện, chủ đề nóng và cảnh báo rủi ro.
 
-进入：
+Vào:
 
-`系统设置 -> 数据源`
+`Cài đặt hệ thống -> Nguồn dữ liệu`
 
-按你的模型服务选择：
+Chọn theo dịch vụ mô hình bạn dùng:
 
-1. 用 Anspire Open：找到 `Anspire API Keys`，填入同一个 Anspire Key，保存成功后即可。
-2. 用 AIHubMix：建议再申请 [SerpAPI](https://serpapi.com/github-daily-stock-analysis) 或 [Tavily](https://tavily.com/) 的 Key，填到 `SerpAPI API Keys` 或 `Tavily API Keys`，保存成功后即可。
+1. Dùng Anspire Open: tìm `Anspire API Keys`, điền cùng một Anspire Key, lưu thành công là xong.
+2. Dùng AIHubMix: nên đăng ký thêm Key của [SerpAPI](https://serpapi.com/github-daily-stock-analysis) hoặc [Tavily](https://tavily.com/), điền vào `SerpAPI API Keys` hoặc `Tavily API Keys`, lưu thành công là xong.
 
-想先试用也可以跳过新闻源，客户端仍然能生成基础分析。
+Nếu muốn dùng thử trước cũng có thể bỏ qua nguồn tin tức, client vẫn tạo được phân tích cơ bản.
 
-## 6. 开始分析
+## 6. Bắt đầu phân tích
 
-回到首页：
+Quay về trang chủ:
 
-1. 输入股票代码，例如 `HPG`。
-2. 点击分析。
-3. 等任务从排队、分析中变成分析完成。
-4. 在历史记录里查看报告。
+1. Nhập mã cổ phiếu, ví dụ `HPG`.
+2. Nhấn phân tích.
+3. Chờ tác vụ chuyển từ đang xếp hàng, đang phân tích sang phân tích hoàn tất.
+4. Xem báo cáo trong lịch sử.
 
-## 常见问题
+## Câu hỏi thường gặp
 
-### 下载页面里文件很多，该下哪个？
+### Trang tải về có nhiều tệp, nên tải tệp nào?
 
-普通 Windows 用户下载 `.exe` 安装包。不要下载 `latest.yml` 或 `*.blockmap`。
+Người dùng Windows thông thường tải gói cài đặt `.exe`. Không tải `latest.yml` hoặc `*.blockmap`.
 
-### API Key 填了还是不能用？
+### Đã điền API Key mà vẫn không dùng được?
 
-检查这几项：
+Kiểm tra các mục sau:
 
-1. Key 是否复制完整，没有多余空格。
-2. 平台账号是否有余额或额度。
-3. 当前模型是否已开通。
-4. 测试连接里是否提示模型不存在、权限不足或余额不足。
+1. Key đã được sao chép đầy đủ chưa, có khoảng trắng thừa không.
+2. Tài khoản nền tảng còn số dư hoặc hạn mức không.
+3. Mô hình hiện tại đã được kích hoạt chưa.
+4. Kiểm tra kết nối có báo mô hình không tồn tại, không đủ quyền hoặc không đủ số dư không.
 
-### 配置乱了怎么办？
+### Cấu hình bị rối thì làm sao?
 
-在客户端设置里导出配置备份。出问题时可以导入之前的备份，或者只保留这三项重新配置：AI 模型、自选股、新闻源。
+Xuất bản sao lưu cấu hình trong phần cài đặt của client. Khi có sự cố, có thể nhập lại bản sao lưu trước đó, hoặc chỉ giữ lại ba mục sau rồi cấu hình lại: mô hình AI, danh sách cổ phiếu theo dõi, nguồn tin tức.

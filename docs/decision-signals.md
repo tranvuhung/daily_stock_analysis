@@ -1,89 +1,89 @@
-# DecisionSignal 决策信号专题
+# Chuyên đề tín hiệu quyết định DecisionSignal
 
-本页收口 #1390 P7，说明 DSA 如何把个股分析、Agent、告警和组合风险中的 AI 建议沉淀为可查询、可反馈、可后验评估的 `DecisionSignal` 资产。它是报告之上的结构化索引，不替代 Markdown 报告、`operation_advice`、三态 `decision_type`、告警规则或真实交易系统。
+Trang này chốt lại #1390 P7, giải thích cách DSA đúc kết các khuyến nghị AI trong phân tích cổ phiếu, Agent, cảnh báo và rủi ro danh mục thành tài sản `DecisionSignal` có thể truy vấn, phản hồi và đánh giá hậu kiểm. Nó là chỉ mục có cấu trúc nằm trên báo cáo, không thay thế báo cáo Markdown, `operation_advice`, `decision_type` ba trạng thái, quy tắc cảnh báo hay hệ thống giao dịch thật.
 
-## 能力边界
+## Phạm vi năng lực
 
-- `DecisionSignal` 只记录建议、证据摘要、风险、观察条件、生命周期和来源，不执行下单或调仓。
-- 写入失败、提取失败、告警信号关联失败和通知发送失败都不阻断主分析、告警触发或报告保存。
-- #1756 已将 `decision_profile` 字段化并修正 server-side filter、去重、续期和 active 失效语义；#1757 在该正式字段契约上增加用户确认后的 reassess persist。两者都不新增环境变量、config registry 项或 `.env.example` 内容。
-- 当前没有 `DECISION_SIGNAL_*` 开关；信号功能的关闭或回滚通过 revert 对应代码完成。
+- `DecisionSignal` chỉ ghi lại khuyến nghị, tóm tắt bằng chứng, rủi ro, điều kiện quan sát, vòng đời và nguồn gốc, không thực hiện đặt lệnh hay tái cơ cấu vị thế.
+- Ghi thất bại, trích xuất thất bại, liên kết tín hiệu cảnh báo thất bại và gửi thông báo thất bại đều không chặn phân tích chính, việc kích hoạt cảnh báo hay việc lưu báo cáo.
+- #1756 đã đưa `decision_profile` thành trường chính thức và sửa ngữ nghĩa server-side filter, khử trùng lặp, gia hạn và vô hiệu hoá active; #1757 bổ sung reassess persist sau khi người dùng xác nhận, dựa trên hợp đồng trường chính thức đó. Cả hai đều không thêm biến môi trường, mục config registry hay nội dung `.env.example`.
+- Hiện không có công tắc `DECISION_SIGNAL_*`; việc tắt hoặc rollback tính năng tín hiệu được thực hiện bằng cách revert code tương ứng.
 
-## 字段与枚举
+## Trường và enum
 
-核心字段由 `api/v1/schemas/decision_signals.py` 定义，主要包括：
+Các trường cốt lõi được định nghĩa trong `api/v1/schemas/decision_signals.py`, chủ yếu gồm:
 
-- 身份与来源：`stock_code`、`stock_name`、`market`、`source_type`、`source_agent`、`source_report_id`、`trace_id`、`decision_profile`、`trigger_source`。
-- 建议语义：`action`、`action_label`、`confidence`、`score`、`horizon`、`market_phase`、`plan_quality`、`status`。
-- 计划与解释：`entry_low`、`entry_high`、`stop_loss`、`target_price`、`invalidation`、`watch_conditions`、`reason`、`risk_summary`、`catalyst_summary`。
-- 证据与质量：`evidence`、`data_quality_summary`、`metadata`。
-- 生命周期：`expires_at`、`created_at`、`updated_at`。
+- Định danh và nguồn: `stock_code`, `stock_name`, `market`, `source_type`, `source_agent`, `source_report_id`, `trace_id`, `decision_profile`, `trigger_source`.
+- Ngữ nghĩa khuyến nghị: `action`, `action_label`, `confidence`, `score`, `horizon`, `market_phase`, `plan_quality`, `status`.
+- Kế hoạch và giải thích: `entry_low`, `entry_high`, `stop_loss`, `target_price`, `invalidation`, `watch_conditions`, `reason`, `risk_summary`, `catalyst_summary`.
+- Bằng chứng và chất lượng: `evidence`, `data_quality_summary`, `metadata`.
+- Vòng đời: `expires_at`, `created_at`, `updated_at`.
 
-枚举取值：
+Giá trị enum:
 
-| 字段 | 取值 |
+| Trường | Giá trị |
 | --- | --- |
-| `market` | `cn`、`hk`、`us`、`jp`、`kr`、`tw` |
-| `source_type` | `analysis`、`agent`、`alert`、`market_review`、`manual` |
-| `market_phase` | `premarket`、`intraday`、`lunch_break`、`closing_auction`、`postmarket`、`non_trading`、`unknown` |
-| `action` | `buy`、`add`、`hold`、`reduce`、`sell`、`watch`、`avoid`、`alert` |
-| `horizon` | `intraday`、`1d`、`3d`、`5d`、`10d`、`swing`、`long` |
-| `decision_profile` | `conservative`、`balanced`、`aggressive`；数据库 `NULL` 表示 legacy / unknown |
-| `plan_quality` | `complete`、`partial`、`minimal`、`unknown` |
-| `status` | `active`、`expired`、`invalidated`、`closed`、`archived` |
+| `market` | `cn`, `hk`, `us`, `jp`, `kr`, `tw` |
+| `source_type` | `analysis`, `agent`, `alert`, `market_review`, `manual` |
+| `market_phase` | `premarket`, `intraday`, `lunch_break`, `closing_auction`, `postmarket`, `non_trading`, `unknown` |
+| `action` | `buy`, `add`, `hold`, `reduce`, `sell`, `watch`, `avoid`, `alert` |
+| `horizon` | `intraday`, `1d`, `3d`, `5d`, `10d`, `swing`, `long` |
+| `decision_profile` | `conservative`, `balanced`, `aggressive`; `NULL` trong cơ sở dữ liệu biểu thị legacy / unknown |
+| `plan_quality` | `complete`, `partial`, `minimal`, `unknown` |
+| `status` | `active`, `expired`, `invalidated`, `closed`, `archived` |
 
-Web 展示必须把这些 wire value 映射为当前 UI 语言的用户可读标签；API 响应继续保留原始枚举值。
+Web phải ánh xạ các wire value này thành nhãn dễ đọc theo ngôn ngữ UI hiện tại; phản hồi API tiếp tục giữ giá trị enum gốc.
 
-## Canonical 评分与 action 口径
+## Thang điểm canonical và quy ước action
 
-个股分析、技术评分 fallback、报告展示 fallback 与 `DecisionSignal` 提取共用 `decision-scale-v1` 口径。`decision_type` 只保留 `buy|hold|sell` 兼容统计；更细的可执行语义以八态 `action` 为准。
+Phân tích cổ phiếu, fallback chấm điểm kỹ thuật, fallback hiển thị báo cáo và trích xuất `DecisionSignal` dùng chung quy ước `decision-scale-v1`. `decision_type` chỉ giữ `buy|hold|sell` để tương thích thống kê; ngữ nghĩa thực thi chi tiết hơn lấy theo `action` tám trạng thái.
 
-- 用户侧可见面存在两类字段：`operation_advice` 保留文本口径（如“持有观察”），`action` 作为统一 8 态决策口径（如 `hold/watch/reduce`）用于风控、回测与列表展示。新生成或最终保存前重算的个股报告应优先让两者保持一致；历史记录或兼容载荷仍出现语义冲突时，默认以 `action` 为列表、回测、DecisionSignal 等结构化展示的优先字段，`operation_advice` 仅作说明文本保留。
+- Phía người dùng có hai loại trường hiển thị: `operation_advice` giữ quy ước dạng văn bản (ví dụ "nắm giữ và quan sát"), `action` là quy ước quyết định 8 trạng thái thống nhất (ví dụ `hold/watch/reduce`) dùng cho kiểm soát rủi ro, backtest và hiển thị danh sách. Báo cáo cổ phiếu mới tạo hoặc được tính lại trước khi lưu cuối cùng nên ưu tiên giữ hai trường nhất quán; khi bản ghi lịch sử hoặc payload tương thích vẫn có xung đột ngữ nghĩa, mặc định lấy `action` làm trường ưu tiên cho các hiển thị có cấu trúc như danh sách, backtest, DecisionSignal, còn `operation_advice` chỉ được giữ làm văn bản giải thích.
 
-| score | signal key | `action` | legacy `decision_type` | 语义 |
+| score | signal key | `action` | legacy `decision_type` | Ngữ nghĩa |
 | --- | --- | --- | --- | --- |
-| 80-100 | `strong_buy` | `buy` | `buy` | 强烈买入，高胜率机会，可执行买入/加仓计划 |
-| 60-79 | `buy` | `buy` | `buy` | 偏积极机会，允许少量待确认项 |
-| 40-59 | `watch` | `watch` | `hold` | 信号分歧或确认不足，等待触发条件 |
-| 20-39 | `reduce` | `reduce` | `sell` | 风险明显抬升，优先降低暴露 |
-| 0-19 | `sell` | `sell` | `sell` | 趋势或风险显著恶化，优先退出 |
+| 80-100 | `strong_buy` | `buy` | `buy` | Mua mạnh, cơ hội tỷ lệ thắng cao, có thể thực hiện kế hoạch mua/gia tăng vị thế |
+| 60-79 | `buy` | `buy` | `buy` | Cơ hội thiên tích cực, cho phép một vài mục còn chờ xác nhận |
+| 40-59 | `watch` | `watch` | `hold` | Tín hiệu phân kỳ hoặc chưa đủ xác nhận, chờ điều kiện kích hoạt |
+| 20-39 | `reduce` | `reduce` | `sell` | Rủi ro tăng rõ rệt, ưu tiên giảm mức phơi nhiễm |
+| 0-19 | `sell` | `sell` | `sell` | Xu hướng hoặc rủi ro xấu đi đáng kể, ưu tiên thoát |
 
-如果 `score >= 60` 但最终 `action` 是 `hold/watch`，或 `score < 40` 但最终 `action` 仍是 `hold/watch`，必须有明确 guardrail 解释，例如 `dashboard.decision_stability.reason`、`dashboard.decision_score_calibration.guardrail_reason` 或 `metadata.guardrail_reason`。风控降级会保留 `raw_score`、`adjusted_score`、`raw_action`、`final_action` 和原因；没有明确原因的中性动作在 DecisionSignal 提取时会按 canonical score 对齐为 `buy/reduce/sell`。
+Nếu `score >= 60` nhưng `action` cuối cùng là `hold/watch`, hoặc `score < 40` nhưng `action` cuối cùng vẫn là `hold/watch`, bắt buộc phải có giải thích guardrail rõ ràng, ví dụ `dashboard.decision_stability.reason`, `dashboard.decision_score_calibration.guardrail_reason` hoặc `metadata.guardrail_reason`. Hạ cấp do kiểm soát rủi ro sẽ giữ lại `raw_score`, `adjusted_score`, `raw_action`, `final_action` và lý do; hành động trung tính không có lý do rõ ràng sẽ được căn theo canonical score thành `buy/reduce/sell` khi trích xuất DecisionSignal.
 
-## 生命周期、去重与状态
+## Vòng đời, khử trùng lặp và trạng thái
 
-`src/services/decision_signal_service.py` 是信号生命周期的主入口：
+`src/services/decision_signal_service.py` là điểm vào chính của vòng đời tín hiệu:
 
-- `horizon` 和 `expires_at` 显式传入时优先。
-- 未传 `horizon` 时，`alert` 或盘前/盘中/午间休市/集合竞价阶段默认 `intraday`，盘后、非交易时段、未知阶段或缺少阶段时默认 `3d`。
-- `intraday` 过期时间优先读取低敏 `metadata.market_phase_summary.minutes_to_close/minutes_to_open`；缺失时按市场 fallback TTL。
-- `expired`、`invalidated`、`closed`、`archived` 不能通过 `PATCH /status` 直接恢复为 `active`。
-- 同源去重优先使用 `(source_report_id, source_type, market, stock_code, decision_profile, action, horizon, market_phase)`；没有 report 但有 `trace_id` 时使用 trace 维度。
-- `decision_profile` 参与信号身份：`NULL` 只与 `NULL` 匹配，非空 profile 只与相同 profile 匹配。Exact dedup、relaxed dedup、horizon/phase fill、expired refresh、active invalidation 和 stale backfill invalidation 都遵循该 same-profile 语义。
-- 新的相反 active 信号只会把同 profile 的旧 active 信号标记为 `invalidated`，并把失效来源写入 metadata。不同非 `NULL` profile 可并存，即使 action 相反。
-- Expired duplicate refresh 不会改写 `decision_profile`，只能刷新同 profile 记录。
+- `horizon` và `expires_at` khi được truyền tường minh sẽ được ưu tiên.
+- Khi không truyền `horizon`, `alert` hoặc các giai đoạn trước phiên/trong phiên/nghỉ trưa/khớp lệnh định kỳ mặc định là `intraday`; sau phiên, ngoài giờ giao dịch, giai đoạn không rõ hoặc thiếu giai đoạn mặc định là `3d`.
+- Thời điểm hết hạn của `intraday` ưu tiên đọc `metadata.market_phase_summary.minutes_to_close/minutes_to_open` ít nhạy cảm; khi thiếu thì dùng TTL fallback theo thị trường.
+- `expired`, `invalidated`, `closed`, `archived` không thể khôi phục trực tiếp thành `active` qua `PATCH /status`.
+- Khử trùng lặp cùng nguồn ưu tiên dùng `(source_report_id, source_type, market, stock_code, decision_profile, action, horizon, market_phase)`; khi không có report nhưng có `trace_id` thì dùng chiều trace.
+- `decision_profile` tham gia vào định danh tín hiệu: `NULL` chỉ khớp với `NULL`, profile khác rỗng chỉ khớp với profile giống nó. Exact dedup, relaxed dedup, horizon/phase fill, expired refresh, active invalidation và stale backfill invalidation đều tuân theo ngữ nghĩa same-profile này.
+- Tín hiệu active ngược chiều mới chỉ đánh dấu tín hiệu active cũ cùng profile thành `invalidated`, và ghi nguồn vô hiệu hoá vào metadata. Các profile khác `NULL` khác nhau có thể cùng tồn tại, kể cả khi action ngược chiều.
+- Expired duplicate refresh không sửa `decision_profile`, chỉ có thể làm mới bản ghi cùng profile.
 
 ## API
 
-当前公开接口由 `api/v1/endpoints/decision_signals.py` 和 `docs/architecture/api_spec.json` 描述：
+Các endpoint công khai hiện tại được mô tả bởi `api/v1/endpoints/decision_signals.py` và `docs/architecture/api_spec.json`:
 
-- `POST /api/v1/decision-signals`：创建或按同源键去重，返回 `{ item, created }`。
-- `GET /api/v1/decision-signals`：分页查询，支持市场、股票、动作、阶段、`decision_profile`、来源、状态、时间范围和持仓过滤。省略或传空 `decision_profile` 不加 profile 条件，返回所有 profile；`decision_profile=unknown` 查询 `NULL` 行；合法 profile 精确匹配。
-- `GET /api/v1/decision-signals/{signal_id}`：查询单条。
-- `PATCH /api/v1/decision-signals/{signal_id}/status`：更新状态和可选 metadata。
-- `GET /api/v1/decision-signals/latest/{stock_code}`：查询股票最新 active 信号。
-- `POST /api/v1/decision-signals/outcomes/run`：显式触发后验评估。
-- `GET /api/v1/decision-signals/outcomes`、`GET /api/v1/decision-signals/outcomes/stats`、`GET /api/v1/decision-signals/{signal_id}/outcomes`：查询后验结果与统计。
-- `GET/PUT /api/v1/decision-signals/{signal_id}/feedback`：查询或写入 useful / not useful 反馈。
-- `POST /api/v1/decision-signals/reassess`：基于来源历史报告快照重新计算不同决策风格下的信号；`persist=false` 只预览，`persist=true` 由服务端重算并保存通过 guardrail 的结果。
+- `POST /api/v1/decision-signals`: tạo mới hoặc khử trùng lặp theo khoá cùng nguồn, trả về `{ item, created }`.
+- `GET /api/v1/decision-signals`: truy vấn phân trang, hỗ trợ lọc theo thị trường, cổ phiếu, hành động, giai đoạn, `decision_profile`, nguồn, trạng thái, khoảng thời gian và vị thế đang nắm giữ. Bỏ qua hoặc truyền rỗng `decision_profile` thì không thêm điều kiện profile, trả về mọi profile; `decision_profile=unknown` truy vấn các dòng `NULL`; profile hợp lệ thì khớp chính xác.
+- `GET /api/v1/decision-signals/{signal_id}`: truy vấn một bản ghi.
+- `PATCH /api/v1/decision-signals/{signal_id}/status`: cập nhật trạng thái và metadata tuỳ chọn.
+- `GET /api/v1/decision-signals/latest/{stock_code}`: truy vấn tín hiệu active mới nhất của cổ phiếu.
+- `POST /api/v1/decision-signals/outcomes/run`: kích hoạt tường minh đánh giá hậu kiểm.
+- `GET /api/v1/decision-signals/outcomes`, `GET /api/v1/decision-signals/outcomes/stats`, `GET /api/v1/decision-signals/{signal_id}/outcomes`: truy vấn kết quả hậu kiểm và thống kê.
+- `GET/PUT /api/v1/decision-signals/{signal_id}/feedback`: truy vấn hoặc ghi phản hồi useful / not useful.
+- `POST /api/v1/decision-signals/reassess`: tính lại tín hiệu dưới các phong cách quyết định khác nhau dựa trên snapshot báo cáo lịch sử nguồn; `persist=false` chỉ xem trước, `persist=true` để server tính lại và lưu kết quả đã qua guardrail.
 
-这些接口继承现有 `/api/v1/*` 管理员鉴权；`ADMIN_AUTH_ENABLED=true` 时需要有效管理员会话 Cookie。
+Các endpoint này kế thừa xác thực quản trị hiện có của `/api/v1/*`; khi `ADMIN_AUTH_ENABLED=true` cần cookie phiên quản trị hợp lệ.
 
-## 决策风格历史表现
+## Hiệu quả lịch sử theo phong cách quyết định
 
-#1758 在现有 `GET /api/v1/decision-signals/outcomes/stats` 响应中追加 `profile_calibration`，没有新增 endpoint、数据库表、配置项或行情请求。旧的全局统计字段和八类单维 breakdown 保持原口径；一条样本仍是一条 `(signal_id, horizon, engine_version)` outcome 记录，同一信号的不同复盘周期会分别计数，不能理解成独立信号数量。
+#1758 bổ sung `profile_calibration` vào phản hồi `GET /api/v1/decision-signals/outcomes/stats` hiện có, không thêm endpoint, bảng cơ sở dữ liệu, mục cấu hình hay request dữ liệu giá. Các trường thống kê toàn cục cũ và tám breakdown đơn chiều giữ nguyên quy ước; một mẫu vẫn là một bản ghi outcome `(signal_id, horizon, engine_version)`, các chu kỳ đánh giá khác nhau của cùng một tín hiệu được đếm riêng, không được hiểu là số lượng tín hiệu độc lập.
 
-`profile_calibration.minimum_completed_sample_size` 固定为 `30`，breakdowns 包含：
+`profile_calibration.minimum_completed_sample_size` cố định là `30`, breakdowns gồm:
 
 - `decision_profile`
 - `decision_profile_action`
@@ -92,26 +92,26 @@ Web 展示必须把这些 wire value 映射为当前 UI 语言的用户可读标
 - `decision_profile_data_quality_level`
 - `profile_source`
 
-每个 bucket 的 `dimensions` 都是结构化字段，不使用拼接字符串。Profile 校准按以下来源解释：
+`dimensions` của mỗi bucket đều là trường có cấu trúc, không dùng chuỗi ghép. Hiệu chỉnh profile được diễn giải theo các nguồn sau:
 
-- `decision_profile` 读取关联信号的当前正式字段；`NULL` 或非法值归入 `unknown`，不会回退为 `balanced`。
-- `profile_source` 读取关联信号的当前 metadata，只接受 `auto_default`、`backfill_defaulted`、`legacy_unknown`、`user_selected`，其他情况归入 `unknown`。这是当前归因而非 outcome 时点快照，metadata 被合法替换后统计归属可能变化。
-- `action`、`horizon`、`market_phase`、`data_quality_level` 读取 outcome 已冻结字段。新建 outcome 时 data quality 优先使用 `data_quality_summary` 的显式 level；summary 缺失或有效 JSON 中没有显式 level 时，才使用规范化后的 `metadata.data_quality_level`。已存在的 outcome 不会被这项读取规则静默重写。
+- `decision_profile` đọc trường chính thức hiện tại của tín hiệu liên kết; `NULL` hoặc giá trị không hợp lệ được xếp vào `unknown`, không fallback thành `balanced`.
+- `profile_source` đọc metadata hiện tại của tín hiệu liên kết, chỉ chấp nhận `auto_default`, `backfill_defaulted`, `legacy_unknown`, `user_selected`, các trường hợp khác xếp vào `unknown`. Đây là quy thuộc hiện tại chứ không phải snapshot tại thời điểm outcome; sau khi metadata bị thay thế hợp lệ, quy thuộc thống kê có thể thay đổi.
+- `action`, `horizon`, `market_phase`, `data_quality_level` đọc các trường đã đóng băng của outcome. Khi tạo outcome mới, data quality ưu tiên dùng level tường minh của `data_quality_summary`; chỉ khi summary thiếu hoặc JSON hợp lệ không có level tường minh mới dùng `metadata.data_quality_level` đã chuẩn hoá. Outcome đã tồn tại sẽ không bị quy tắc đọc này âm thầm ghi lại.
 
-每个 bucket 独立使用 `completed >= 30` 的门槛，父 bucket、全局样本或其他 sibling bucket 都不能解锁它。样本不足时 counts 仍返回，但 `hit_rate_pct`、`avg_stock_return_pct`、`miss_rate_pct`、`unable_rate_pct`、`max_adverse_excursion_pct` 全部为 `null`；Web 只展示样本量和“样本不足，仅供观察。”。样本充足时：
+Mỗi bucket áp dụng độc lập ngưỡng `completed >= 30`, bucket cha, mẫu toàn cục hay các bucket sibling khác đều không thể mở khoá nó. Khi mẫu chưa đủ, counts vẫn được trả về, nhưng `hit_rate_pct`, `avg_stock_return_pct`, `miss_rate_pct`, `unable_rate_pct`, `max_adverse_excursion_pct` đều là `null`; Web chỉ hiển thị cỡ mẫu và "Cỡ mẫu chưa đủ; chỉ để tham khảo.". Khi mẫu đủ:
 
-- 命中率为 `hit / (hit + miss)`，未命中率为 `miss / (hit + miss)`，neutral 不进入这两个分母。
-- 无法评估率为 `unable / total`。
-- 标的平均区间涨跌沿用已有 completed outcome 的 `stock_return_pct` 平均值，不代表策略或组合收益。
-- 最大不利波动只使用 outcome 已保存的价格。`buy/add/hold/watch/alert` 按 `(start_price - min_low) / start_price`，`sell/reduce/avoid` 按 `(max_high - start_price) / start_price`，结果不小于 0；价格缺失、非有限或起始价非正时该行不可计算。Bucket 返回可计算行中的最大值；没有可计算行时为 `null`，不会为补齐指标读取行情。
+- Tỷ lệ trúng là `hit / (hit + miss)`, tỷ lệ trượt là `miss / (hit + miss)`, neutral không tính vào hai mẫu số này.
+- Tỷ lệ không thể đánh giá là `unable / total`.
+- Mức tăng/giảm bình quân trong khoảng của mã dùng lại giá trị trung bình `stock_return_pct` của các outcome completed hiện có, không đại diện cho lợi nhuận chiến lược hay danh mục.
+- Biến động bất lợi lớn nhất chỉ dùng giá đã lưu trong outcome. `buy/add/hold/watch/alert` tính theo `(start_price - min_low) / start_price`, `sell/reduce/avoid` tính theo `(max_high - start_price) / start_price`, kết quả không nhỏ hơn 0; khi thiếu giá, giá không hữu hạn hoặc giá khởi điểm không dương thì dòng đó không tính được. Bucket trả về giá trị lớn nhất trong các dòng tính được; khi không có dòng nào tính được thì là `null`, không đọc dữ liệu giá để bù chỉ số.
 
-Web 在原有“信号表现统计”卡片内提供“保守 / 均衡 / 进取”三个用户入口，固定默认选择均衡，并只提供“按建议动作”和“按复盘周期”两个细分视图。它不排名、不推荐风格，也不增加请求、路由、导航或设置项；旧后端没有 `profile_calibration` 时仍显示原统计卡片。
+Web cung cấp ba lối vào cho người dùng "Thận trọng / Cân bằng / Quyết liệt" trong thẻ "Hiệu quả tín hiệu" sẵn có, mặc định cố định chọn Cân bằng, và chỉ cung cấp hai góc nhìn chi tiết "Theo hành động khuyến nghị" và "Theo khung thời gian đánh giá". Nó không xếp hạng, không đề xuất phong cách, cũng không thêm request, route, mục điều hướng hay mục cài đặt; khi backend cũ không có `profile_calibration` thì vẫn hiển thị thẻ thống kê ban đầu.
 
-## Reassess preview 与 persist
+## Reassess preview và persist
 
-`reassess` 只使用 `source_report_id` 对应的持久化历史报告快照。`persist=false` 用于用户确认前预览；`persist=true` 会以相同 `source_report_id + decision_profile` 在服务端重新计算，不信任之前 preview 或客户端缓存的任何决策字段。
+`reassess` chỉ dùng snapshot báo cáo lịch sử đã lưu tương ứng với `source_report_id`. `persist=false` dùng để xem trước trước khi người dùng xác nhận; `persist=true` sẽ tính lại phía server với cùng `source_report_id + decision_profile`, không tin bất kỳ trường quyết định nào từ preview trước đó hoặc bộ nhớ đệm phía client.
 
-请求只支持：
+Request chỉ hỗ trợ:
 
 ```json
 {
@@ -121,76 +121,76 @@ Web 在原有“信号表现统计”卡片内提供“保守 / 均衡 / 进取�
 }
 ```
 
-契约边界：
+Ranh giới hợp đồng:
 
-- `source_report_id` 是唯一事实来源，重评估只读取对应持久化历史报告快照。
-- Request 只允许 `source_report_id`、`decision_profile`、`persist`。不支持 `signal_id`，也不接受客户端提交 `action`、`score`、`confidence`、`horizon`、`invalidation`、`stop_loss`、`target_price`、`metadata`、`scoring_breakdown` 或 `guardrail_result` 等权威字段；额外字段会返回 HTTP 422，不会被静默忽略。
-- 重评估不会静默抓取实时行情，也不会用当前市场数据补齐历史快照。
-- 来源报告内容验证在 preview/persist 中一致：缺失或非法 `source_report_id` 返回 HTTP 422；报告不存在返回 HTTP 404 `source_report_not_found`；非个股报告返回 HTTP 400 `unsupported_report_type`；持久化快照不足以生成决策信号时返回 HTTP 400 `unsupported_report_snapshot`。Persist 还要求来源报告具有有效 `created_at`，否则返回 HTTP 400 `unsupported_report_snapshot` 且不写库；preview 不依赖该存储生命周期字段。
-- data quality 会归一为 `high`、`medium`、`low`、`poor`、`unknown`，guardrail 只使用归一化后的等级。
-- Preview 成功返回 `preview`、`item=null`、`created=false`；它不写库，也不进入列表、latest 或时间线。
-- Persist 成功返回 `preview=null`、后端权威 `item` 和 `persist_status`。`persist_status=created` 表示新建；`existing` 表示同一字段化 identity 的记录已存在且未被改写；`refreshed` 表示按既有 expired refresh / dimension-fill 语义复用并刷新记录。兼容字段 `created` 只在 `created` 时为 `true`。`persist_status` 只描述本次写入 disposition，不代表 `item.status` 必然为 active；新建的历史信号也可能因到期或被较新相反信号取代而以 `expired/invalidated` 返回。
-- Reassess persist 与 lazy backfill 使用同一历史生命周期：`created_at` 锚定来源报告时间，`expires_at` 从报告时间、horizon、market 及持久化的 `market_phase_summary` 计算。阶段摘要只保留 `phase/session_date/minutes_to_open/minutes_to_close`；不会用保存当天或实时行情重新赋予有效期。
-- 同 profile 相反信号的失效顺序同样按历史信号不可变的 `created_at` 判断，expired refresh 的 `updated_at` 不改变历史优先级。保存旧报告不得淘汰较新的相反信号；仍在有效期内但已被较新相反信号取代的历史 item 会以 `invalidated` 返回，且 API 返回失效处理后的最终数据库状态。
-- `created` item 写入 `source_type=analysis`、原 `source_report_id`、`source_agent=decision_profile_reassess`、`trigger_source=web:decision_profile_reassess` 和正式 `decision_profile`；metadata 保存 `profile_source=user_selected`、`profile_policy_version`、`signal_generation_version`、`scoring_version`、`scoring_breakdown`、`data_quality_level` 和完整 `guardrail_result`。
-- `existing` item 原样保留最初的 source fields 和 metadata。例如普通分析已经自动生成同 identity 的 `balanced/auto_default` 信号时，用户再次确认 balanced reassess 会返回该记录，不覆盖为 `user_selected`，也不会声称新建成功。终态 existing 不会重新激活。
-- `refreshed` item 保留不可变的原始创建 provenance（`source_type`、`source_report_id`、`source_agent`、`trigger_source`、`created_at` 等），并沿用 #1756 repository 的两个既有子语义：expired refresh 会更新允许变化的决策字段、有效期和本次 reassess audit metadata；active relaxed dimension-fill 只补齐缺失的 horizon/market phase，保留原 metadata。客户端必须以后端返回 item 为准，不能仅凭 `refreshed` 推断 metadata 已被替换。
-- `guardrail_result` 是机器审计数据，记录 `raw_action`、`final_action`、`passed`、`violations`、`adjustments`、`adjusted`；`warnings` 是用户可读摘要。测试和客户端逻辑应优先依赖 warning 的稳定 `code`，`message` 只用于首版展示。
-- `MIN_ACTIONABLE_CONFIDENCE = 0.5`。所有 `buy/add` 还必须具备 horizon、invalidation 或 stop loss、合法价格关系，且 data quality 不能是 `poor/unknown`；aggressive `buy/add` 额外要求明确 invalidation，且不接受 `long` horizon。
-- 缺失置信度/invalidation 或数据质量不足时，可审计地降级为 `watch`，并记录 `passed=true, adjusted=true`。价格关系互相矛盾时无法在不改写历史快照语义的前提下保存有效计划，因此记录 `passed=false`。
-- Preview-only 的 `passed=false` 仍以 HTTP 200 展示，UI 必须突出 `blocked_reason`。Persist 重算得到 `passed=false` 时返回 HTTP 400 `guardrail_blocked`，包含 `blocked_reason` 和结构化 `warnings`，不写库，也不返回 `created=true`。
-- 每次 persist 重算都必须先满足 `guardrail_result.passed=true` 才能进入写入链；`created/refreshed` 的 `item.action` 等于本次 `guardrail_result.final_action`。`existing` 返回原记录及其原始 metadata，不伪造本次 guardrail audit。
-- 默认分析和 lazy backfill 仍只自动生成 `balanced`；用户可显式选择并确认保存 balanced、conservative 或 aggressive，其中 conservative/aggressive 不会自动生成。
-- aggressive 不是模型采样温度语义，也不会自动生成三套 profile 信号。
+- `source_report_id` là nguồn sự thật duy nhất, đánh giá lại chỉ đọc snapshot báo cáo lịch sử đã lưu tương ứng.
+- Request chỉ cho phép `source_report_id`, `decision_profile`, `persist`. Không hỗ trợ `signal_id`, cũng không nhận các trường có thẩm quyền do client gửi lên như `action`, `score`, `confidence`, `horizon`, `invalidation`, `stop_loss`, `target_price`, `metadata`, `scoring_breakdown` hoặc `guardrail_result`; trường thừa sẽ trả về HTTP 422, không bị âm thầm bỏ qua.
+- Đánh giá lại không âm thầm lấy giá realtime, cũng không dùng dữ liệu thị trường hiện tại để bù cho snapshot lịch sử.
+- Việc kiểm tra nội dung báo cáo nguồn nhất quán giữa preview/persist: thiếu hoặc `source_report_id` không hợp lệ trả về HTTP 422; báo cáo không tồn tại trả về HTTP 404 `source_report_not_found`; báo cáo không phải báo cáo cổ phiếu trả về HTTP 400 `unsupported_report_type`; snapshot đã lưu không đủ để tạo tín hiệu quyết định trả về HTTP 400 `unsupported_report_snapshot`. Persist còn yêu cầu báo cáo nguồn có `created_at` hợp lệ, nếu không trả về HTTP 400 `unsupported_report_snapshot` và không ghi DB; preview không phụ thuộc vào trường vòng đời lưu trữ này.
+- data quality được chuẩn hoá thành `high`, `medium`, `low`, `poor`, `unknown`, guardrail chỉ dùng mức đã chuẩn hoá.
+- Preview thành công trả về `preview`, `item=null`, `created=false`; nó không ghi DB, cũng không xuất hiện trong danh sách, latest hay dòng thời gian.
+- Persist thành công trả về `preview=null`, `item` có thẩm quyền từ backend và `persist_status`. `persist_status=created` nghĩa là tạo mới; `existing` nghĩa là bản ghi cùng identity dạng trường đã tồn tại và không bị sửa; `refreshed` nghĩa là được dùng lại và làm mới theo ngữ nghĩa expired refresh / dimension-fill hiện có. Trường tương thích `created` chỉ là `true` khi `created`. `persist_status` chỉ mô tả disposition của lần ghi này, không có nghĩa `item.status` nhất định là active; tín hiệu lịch sử mới tạo cũng có thể được trả về với `expired/invalidated` do đã hết hạn hoặc bị tín hiệu ngược chiều mới hơn thay thế.
+- Reassess persist và lazy backfill dùng cùng một vòng đời lịch sử: `created_at` neo theo thời gian báo cáo nguồn, `expires_at` tính từ thời gian báo cáo, horizon, market và `market_phase_summary` đã lưu. Tóm tắt giai đoạn chỉ giữ `phase/session_date/minutes_to_open/minutes_to_close`; không dùng ngày lưu hay giá realtime để gán lại thời hạn hiệu lực.
+- Thứ tự vô hiệu hoá tín hiệu ngược chiều cùng profile cũng được xét theo `created_at` bất biến của tín hiệu lịch sử, `updated_at` của expired refresh không thay đổi thứ tự ưu tiên lịch sử. Lưu báo cáo cũ không được loại bỏ tín hiệu ngược chiều mới hơn; item lịch sử còn trong hạn nhưng đã bị tín hiệu ngược chiều mới hơn thay thế sẽ được trả về với `invalidated`, và API trả về trạng thái cuối cùng trong cơ sở dữ liệu sau khi xử lý vô hiệu hoá.
+- Item `created` ghi `source_type=analysis`, `source_report_id` gốc, `source_agent=decision_profile_reassess`, `trigger_source=web:decision_profile_reassess` và `decision_profile` chính thức; metadata lưu `profile_source=user_selected`, `profile_policy_version`, `signal_generation_version`, `scoring_version`, `scoring_breakdown`, `data_quality_level` và `guardrail_result` đầy đủ.
+- Item `existing` giữ nguyên các source field và metadata ban đầu. Ví dụ khi phân tích thông thường đã tự động tạo tín hiệu `balanced/auto_default` cùng identity, người dùng xác nhận lại reassess balanced sẽ nhận về bản ghi đó, không bị ghi đè thành `user_selected`, cũng không báo là tạo mới thành công. Existing ở trạng thái kết thúc sẽ không được kích hoạt lại.
+- Item `refreshed` giữ provenance tạo ban đầu bất biến (`source_type`, `source_report_id`, `source_agent`, `trigger_source`, `created_at`, v.v.), và dùng lại hai ngữ nghĩa con sẵn có của repository #1756: expired refresh cập nhật các trường quyết định được phép thay đổi, thời hạn hiệu lực và audit metadata của lần reassess này; active relaxed dimension-fill chỉ bổ sung horizon/market phase còn thiếu, giữ nguyên metadata gốc. Client phải lấy item do backend trả về làm chuẩn, không được chỉ dựa vào `refreshed` để suy ra metadata đã bị thay thế.
+- `guardrail_result` là dữ liệu kiểm toán cho máy, ghi lại `raw_action`, `final_action`, `passed`, `violations`, `adjustments`, `adjusted`; `warnings` là tóm tắt cho người đọc. Test và logic client nên ưu tiên dựa vào `code` ổn định của warning, `message` chỉ dùng để hiển thị ở phiên bản đầu.
+- `MIN_ACTIONABLE_CONFIDENCE = 0.5`. Mọi `buy/add` còn phải có horizon, invalidation hoặc stop loss, quan hệ giá hợp lệ, và data quality không được là `poor/unknown`; `buy/add` aggressive còn yêu cầu invalidation rõ ràng, và không nhận horizon `long`.
+- Khi thiếu độ tin cậy/invalidation hoặc chất lượng dữ liệu không đủ, có thể hạ cấp có kiểm toán thành `watch`, và ghi `passed=true, adjusted=true`. Khi các quan hệ giá mâu thuẫn nhau, không thể lưu kế hoạch hợp lệ mà không sửa ngữ nghĩa snapshot lịch sử, nên ghi `passed=false`.
+- `passed=false` của Preview-only vẫn hiển thị với HTTP 200, UI phải làm nổi bật `blocked_reason`. Khi persist tính lại ra `passed=false` thì trả về HTTP 400 `guardrail_blocked`, kèm `blocked_reason` và `warnings` có cấu trúc, không ghi DB, cũng không trả về `created=true`.
+- Mỗi lần persist tính lại đều phải thoả `guardrail_result.passed=true` trước mới được vào chuỗi ghi; `item.action` của `created/refreshed` bằng `guardrail_result.final_action` của lần này. `existing` trả về bản ghi gốc cùng metadata gốc của nó, không giả tạo guardrail audit của lần này.
+- Phân tích mặc định và lazy backfill vẫn chỉ tự động tạo `balanced`; người dùng có thể chọn tường minh và xác nhận lưu balanced, conservative hoặc aggressive, trong đó conservative/aggressive không được tự động tạo.
+- aggressive không mang ngữ nghĩa nhiệt độ lấy mẫu của mô hình, cũng không tự động tạo ba bộ tín hiệu profile.
 
-## Web 展示
+## Hiển thị trên Web
 
-Web 入口位于 `/decision-signals`：
+Lối vào Web nằm ở `/decision-signals`:
 
-- 默认查询 `status=active`。
-- 页面顶部提供页面级“当前股票”主路径，独立于高级列表筛选。用户提交主股票、选择自动补全候选或点击候选 chip 后，latest active 与时间线共用同一个已应用股票上下文；只修改输入草稿不会触发 latest 或时间线查询。
-- 当前股票候选优先展示最近分析过的股票；如果没有历史候选，或历史候选加载失败，则降级展示股票索引中 active 且 popularity 较高的热门股票。候选只作为手动点击入口，页面加载时不会自动提交查询；历史和股票索引都不可用时仅显示无候选降级文案。
-- 当前股票上下文会显示已应用的代码、名称和可推导市场，并提供清空入口。清空会让 latest 与时间线回到引导态，不影响高级列表筛选或列表来源详情抽屉。
-- 支持按市场、股票代码、动作、市场阶段、来源、来源报告 ID 和状态进行高级列表筛选；这些筛选不等同于当前股票上下文，也不会污染 latest active 查询。
-- 单支股票信号时间线复用现有 `GET /api/v1/decision-signals` list API，不新增 timeline endpoint。时间线必须先应用非空当前股票后才会查询；没有当前股票时只显示引导态，不拉取 market-only 或 global timeline。
-- 时间线只支持 `30d`、`90d`、`180d` 三个时间范围，默认 `90d`；每次最多请求 100 条。若返回 `total > items.length`，Web 会显示“仅展示最近 100 条信号，请缩小时间范围”，避免静默展示不完整轨迹。
-- 时间线筛选保留独立的 market、range、status 表单和查询按钮。选择新当前股票时，如果能推导市场，只在这一次初始化时间线 market；用户之后可以手动改 market，查询以按钮提交时的表单快照为准。
-- 时间线 status filter 只支持 `all` 与 `active`：`all` 不传 `status`，`active` 传 `status=active`。P1 不提供 terminal status filter，也不做前端 terminal 过滤。
-- 时间线支持 profile filter，复用 list API 的 server-side `decision_profile` 查询；`unknown` 只用于筛选和展示 legacy `NULL` 行。普通高级列表不新增 profile filter。
-- 信号表现统计保持全局已复盘 outcome 口径，不等于当前可见信号数量，也不随当前股票或高级列表筛选变化；当已复盘样本数为 0 时，Web 显示零样本空状态而不是一组 `0/-` 指标。
-- Web 展示优先读取正式 `decision_profile` 字段，只有字段缺失时才回退 legacy metadata；历史缺失或非法 profile 的信号显示为 `unknown`，不会误标为 `balanced`。
+- Mặc định truy vấn `status=active`.
+- Đầu trang cung cấp luồng chính "cổ phiếu hiện tại" ở cấp trang, độc lập với bộ lọc danh sách nâng cao. Sau khi người dùng gửi mã chính, chọn ứng viên tự động hoàn thành hoặc bấm chip ứng viên, latest active và dòng thời gian dùng chung một ngữ cảnh cổ phiếu đã áp dụng; chỉ sửa bản nháp ô nhập sẽ không kích hoạt truy vấn latest hay dòng thời gian.
+- Ứng viên cổ phiếu hiện tại ưu tiên hiển thị các cổ phiếu đã phân tích gần đây; nếu không có ứng viên lịch sử, hoặc tải ứng viên lịch sử thất bại, sẽ hạ cấp sang hiển thị các cổ phiếu phổ biến có popularity cao và đang active trong chỉ mục cổ phiếu. Ứng viên chỉ là lối vào bấm thủ công, khi tải trang không tự gửi truy vấn; khi cả lịch sử lẫn chỉ mục cổ phiếu đều không dùng được thì chỉ hiển thị văn bản hạ cấp không có ứng viên.
+- Ngữ cảnh cổ phiếu hiện tại hiển thị mã, tên và thị trường có thể suy ra đã áp dụng, đồng thời cung cấp lối xoá. Xoá sẽ đưa latest và dòng thời gian về trạng thái hướng dẫn, không ảnh hưởng bộ lọc danh sách nâng cao hay ngăn kéo chi tiết nguồn của danh sách.
+- Hỗ trợ lọc danh sách nâng cao theo thị trường, mã cổ phiếu, hành động, giai đoạn thị trường, nguồn, ID báo cáo nguồn và trạng thái; các bộ lọc này không đồng nghĩa với ngữ cảnh cổ phiếu hiện tại, cũng không làm nhiễu truy vấn latest active.
+- Dòng thời gian tín hiệu của một cổ phiếu dùng lại list API `GET /api/v1/decision-signals` hiện có, không thêm timeline endpoint. Dòng thời gian chỉ truy vấn sau khi đã áp dụng cổ phiếu hiện tại khác rỗng; khi chưa có cổ phiếu hiện tại chỉ hiển thị trạng thái hướng dẫn, không kéo market-only hay global timeline.
+- Dòng thời gian chỉ hỗ trợ ba khoảng thời gian `30d`, `90d`, `180d`, mặc định `90d`; mỗi lần request tối đa 100 bản ghi. Nếu trả về `total > items.length`, Web sẽ hiển thị "Chỉ hiển thị 100 tín hiệu mới nhất. Hãy thu hẹp khoảng thời gian.", tránh âm thầm hiển thị quỹ đạo không đầy đủ.
+- Bộ lọc dòng thời gian giữ form market, range, status và nút truy vấn riêng. Khi chọn cổ phiếu hiện tại mới, nếu suy ra được thị trường thì chỉ khởi tạo market của dòng thời gian trong lần này; sau đó người dùng có thể tự sửa market, truy vấn lấy theo snapshot form tại thời điểm bấm nút.
+- Bộ lọc status của dòng thời gian chỉ hỗ trợ `all` và `active`: `all` không truyền `status`, `active` truyền `status=active`. P1 không cung cấp bộ lọc terminal status, cũng không lọc terminal ở frontend.
+- Dòng thời gian hỗ trợ bộ lọc profile, dùng lại truy vấn server-side `decision_profile` của list API; `unknown` chỉ dùng để lọc và hiển thị các dòng legacy `NULL`. Danh sách nâng cao thông thường không thêm bộ lọc profile.
+- Thống kê hiệu quả tín hiệu giữ quy ước outcome đã đánh giá toàn cục, không bằng số tín hiệu đang hiển thị, cũng không thay đổi theo cổ phiếu hiện tại hay bộ lọc danh sách nâng cao; khi số mẫu đã đánh giá là 0, Web hiển thị trạng thái rỗng không có mẫu thay vì một nhóm chỉ số `0/-`.
+- Hiển thị trên Web ưu tiên đọc trường chính thức `decision_profile`, chỉ khi thiếu trường mới fallback về metadata legacy; tín hiệu lịch sử thiếu hoặc có profile không hợp lệ hiển thị là `unknown`, không bị gán nhầm là `balanced`.
 - Bộ lọc market ở API / service và Web chỉ còn `vn`; cảnh báo đèn thị trường cũng chỉ hỗ trợ `vn`.
-- 详情抽屉展示动作、状态、评分、置信度、周期、计划质量、市场阶段、价格计划、风险、观察条件、证据、数据质量和 metadata。
-- 详情抽屉或已有来源报告 ID 的页面上下文可以发起 reassess preview；没有可用来源报告 ID 时入口禁用。Preview 本身不加入列表、latest 或时间线；通过 guardrail 后可由用户二次确认保存。保存会重新请求 `persist=true`，成功后只使用响应中的后端 `item`；`created`、`existing`、`refreshed` 使用不同反馈，existing 不会被描述为新建，终态 existing 不会被乐观注入 active latest/时间线，created/refreshed 才按返回状态更新并刷新相关视图。Web 不会把 preview 拼成本地信号。
-- 保存时的 guardrail 调整 warning 会保留显示。如果 persist 重算被 guardrail 阻断，Web 会显示 `blocked_reason` 和结构化 warning，保留 preview 供用户理解，且不会把失败结果加入时间线。
-- 首页分析表单不提供 `decision_profile`；默认自动生成路径仍只使用 `balanced`。
-- Web 只能把信号标记为 `closed`、`invalidated` 或 `archived`，不提供 terminal 状态恢复为 active。
-- 历史报告详情不再内嵌展示报告绑定的 `source_type=analysis` 信号，也不会因打开报告详情触发 `source_report_id` 信号查询；需要查看报告来源信号时统一进入 `/decision-signals` 页面按来源报告 ID 精确筛选，或打开 `/decision-signals?sourceReportId=<recordId>` deep link。该筛选和 deep link 都会使用 `source_type=analysis + source_report_id` 的精确查询，以保留旧报告的 best-effort 懒回填入口。
-- 持仓页异步查询每个唯一持仓的 latest active 信号，单只查询失败只显示降级提示，不阻断组合快照或其他持仓信号。
+- Ngăn kéo chi tiết hiển thị hành động, trạng thái, điểm, độ tin cậy, chu kỳ, chất lượng kế hoạch, giai đoạn thị trường, kế hoạch giá, rủi ro, điều kiện quan sát, bằng chứng, chất lượng dữ liệu và metadata.
+- Ngăn kéo chi tiết hoặc ngữ cảnh trang đã có ID báo cáo nguồn có thể khởi tạo reassess preview; khi không có ID báo cáo nguồn khả dụng thì lối vào bị vô hiệu hoá. Bản thân preview không được thêm vào danh sách, latest hay dòng thời gian; sau khi qua guardrail, người dùng có thể xác nhận lần hai để lưu. Lưu sẽ request lại `persist=true`, thành công thì chỉ dùng `item` từ backend trong phản hồi; `created`, `existing`, `refreshed` dùng phản hồi khác nhau, existing không bị mô tả là tạo mới, existing ở trạng thái kết thúc không bị chèn lạc quan vào active latest/dòng thời gian, chỉ created/refreshed mới cập nhật theo trạng thái trả về và làm mới các view liên quan. Web không ghép preview thành tín hiệu cục bộ.
+- Warning điều chỉnh của guardrail khi lưu sẽ được giữ lại hiển thị. Nếu persist tính lại bị guardrail chặn, Web hiển thị `blocked_reason` và warning có cấu trúc, giữ preview để người dùng hiểu, và không thêm kết quả thất bại vào dòng thời gian.
+- Form phân tích ở trang chủ không cung cấp `decision_profile`; đường tự động tạo mặc định vẫn chỉ dùng `balanced`.
+- Web chỉ có thể đánh dấu tín hiệu là `closed`, `invalidated` hoặc `archived`, không cung cấp khôi phục trạng thái kết thúc về active.
+- Chi tiết báo cáo lịch sử không còn nhúng hiển thị tín hiệu `source_type=analysis` gắn với báo cáo, cũng không kích hoạt truy vấn tín hiệu `source_report_id` do mở chi tiết báo cáo; khi cần xem tín hiệu nguồn của báo cáo, thống nhất vào trang `/decision-signals` để lọc chính xác theo ID báo cáo nguồn, hoặc mở deep link `/decision-signals?sourceReportId=<recordId>`. Cả bộ lọc này và deep link đều dùng truy vấn chính xác `source_type=analysis + source_report_id`, để giữ lối vào lazy backfill best-effort cho báo cáo cũ.
+- Trang danh mục truy vấn bất đồng bộ tín hiệu latest active của mỗi vị thế duy nhất, một mã truy vấn thất bại chỉ hiển thị nhắc nhở hạ cấp, không chặn snapshot danh mục hay tín hiệu của các vị thế khác.
 
-所有用户可见枚举必须使用 i18n 标签；技术 ID、股票代码、API 字段名、env key、URL 示例可以保留英文。
+Mọi enum hiển thị cho người dùng phải dùng nhãn i18n; ID kỹ thuật, mã cổ phiếu, tên trường API, env key, ví dụ URL có thể giữ tiếng Anh.
 
 ## Decision profile identity
 
-#1756 后 `decision_profile` 是 `decision_signals` 的正式 nullable 字段，同时 metadata 保留兼容字段：
+Sau #1756, `decision_profile` là trường nullable chính thức của `decision_signals`, đồng thời metadata giữ lại các trường tương thích:
 
 - `decision_profile=balanced`
-- `profile_source=auto_default`：普通新分析生成路径。
-- `profile_source=backfill_defaulted`：历史报告 lazy backfill 路径。
+- `profile_source=auto_default`: đường tạo từ phân tích mới thông thường.
+- `profile_source=backfill_defaulted`: đường lazy backfill báo cáo lịch sử.
 - `profile_policy_version=decision-profile-v1`
 - `signal_generation_version=legacy-report-extractor-v1`
 - `decision_signal_metadata_version=decision-signal-metadata-v1`
 
-- 新写入时，顶层合法 `decision_profile` 优先；顶层显式 `null`、空值或非法值直接拒绝。顶层缺失时才 fallback 合法 `metadata.decision_profile`；二者都缺失或 metadata profile 非法时默认写入 `balanced`。
-- 新写入会同步 `metadata.decision_profile` 为正式字段值，避免双源冲突；metadata 省略或显式 `null` 均按无 metadata 处理，object 会浅复制，非 object 会被拒绝。
-- PATCH metadata 省略时保留原值，显式 `null` 时清空为 SQL `NULL`，object 时整包替换。正式 profile 非 `NULL` 时会覆盖 metadata 中的冲突值；正式 profile 为 legacy `NULL` 时会移除请求 object 中的 profile key，且不会提升正式字段。
-- 自动失效写入同样遵循正式字段权威语义：正式 profile 非 `NULL` 时同步 metadata profile；legacy `NULL` 时只追加失效信息，保留原 legacy metadata，不注入或删除 profile。
-- Legacy / unknown 只用数据库 `NULL` 表示。普通自动生成与 lazy backfill 不写入 `scoring_version` 或 `scoring_breakdown`；只有用户显式发起的 reassess 路径根据 profile policy 生成并审计这些字段。这不代表自动生成三套 profile，也不包含 #1758 的 profile-aware outcome calibration。
-- Lazy backfill 语义：省略 profile 保留旧的 `source_type=analysis + source_report_id` 懒回填；`decision_profile=balanced` 可生成 balanced 回填；`decision_profile=unknown`、`conservative`、`aggressive` 不自动创建行。回填与 reassess persist 共享来源报告时间、历史 TTL 和 superseded 判断，不存在第二套历史生命周期。
+- Khi ghi mới, `decision_profile` hợp lệ ở cấp cao nhất được ưu tiên; `null` tường minh, giá trị rỗng hoặc giá trị không hợp lệ ở cấp cao nhất bị từ chối trực tiếp. Chỉ khi cấp cao nhất thiếu mới fallback sang `metadata.decision_profile` hợp lệ; khi cả hai đều thiếu hoặc profile trong metadata không hợp lệ thì mặc định ghi `balanced`.
+- Ghi mới sẽ đồng bộ `metadata.decision_profile` thành giá trị trường chính thức, tránh xung đột hai nguồn; metadata bị bỏ qua hoặc `null` tường minh đều xử lý như không có metadata, object được sao chép nông, không phải object thì bị từ chối.
+- Khi PATCH bỏ qua metadata thì giữ giá trị gốc, `null` tường minh thì xoá thành SQL `NULL`, object thì thay toàn bộ. Khi profile chính thức khác `NULL` sẽ ghi đè giá trị xung đột trong metadata; khi profile chính thức là legacy `NULL` sẽ gỡ profile key khỏi object trong request, và không nâng nó thành trường chính thức.
+- Ghi tự động vô hiệu hoá cũng tuân theo ngữ nghĩa trường chính thức có thẩm quyền: profile chính thức khác `NULL` thì đồng bộ profile trong metadata; legacy `NULL` thì chỉ nối thêm thông tin vô hiệu hoá, giữ metadata legacy gốc, không chèn hay xoá profile.
+- Legacy / unknown chỉ được biểu thị bằng `NULL` trong cơ sở dữ liệu. Tự động tạo thông thường và lazy backfill không ghi `scoring_version` hay `scoring_breakdown`; chỉ đường reassess do người dùng chủ động khởi tạo mới sinh và kiểm toán các trường này theo profile policy. Điều này không có nghĩa tự động tạo ba bộ profile, cũng không bao gồm profile-aware outcome calibration của #1758.
+- Ngữ nghĩa lazy backfill: bỏ qua profile thì giữ lazy backfill cũ theo `source_type=analysis + source_report_id`; `decision_profile=balanced` có thể tạo backfill balanced; `decision_profile=unknown`, `conservative`, `aggressive` không tự động tạo dòng. Backfill và reassess persist dùng chung thời gian báo cáo nguồn, TTL lịch sử và phán định superseded, không tồn tại vòng đời lịch sử thứ hai.
 
-## 市场结构 metadata
+## Metadata cấu trúc thị trường
 
-普通个股分析和 Agent 个股分析如果携带 `market_structure_context`，自动提取 `DecisionSignal` 时会把以下低敏字段追加到 metadata：
+Nếu phân tích cổ phiếu thông thường và phân tích cổ phiếu bằng Agent mang theo `market_structure_context`, khi tự động trích xuất `DecisionSignal` sẽ nối thêm các trường ít nhạy cảm sau vào metadata:
 
 - `market_structure_version`
 - `market_theme_version`
@@ -201,58 +201,58 @@ Web 入口位于 `/decision-signals`：
 - `stock_role`
 - `market_structure_risk_tags`
 
-这些字段只用于解释信号所处题材背景，不参与 `action`、`score`、`horizon`、同源去重键或生命周期计算。它们也不是题材龙头证明；当 `market_structure_risk_tags` 或缺失证据显示成分股、leader stocks 不完整时，客户端和后验分析应按降级题材证据处理。
+Các trường này chỉ dùng để giải thích bối cảnh chủ đề mà tín hiệu nằm trong đó, không tham gia tính toán `action`, `score`, `horizon`, khoá khử trùng lặp cùng nguồn hay vòng đời. Chúng cũng không phải bằng chứng cổ phiếu dẫn dắt chủ đề; khi `market_structure_risk_tags` hoặc bằng chứng còn thiếu cho thấy cổ phiếu thành phần, leader stocks chưa đầy đủ, client và phân tích hậu kiểm nên xử lý như bằng chứng chủ đề đã hạ cấp.
 
-快照字段中的 `provider` / `dataset` 来自市场结构抽取链路元数据，属于运行后持久化证据，不参与 LLM provider/model 路由、`base URL` 解析、`.env` 写回或配置迁移；可核验范围见 `src/schemas/market_structure.py`。
+`provider` / `dataset` trong các trường snapshot đến từ metadata của luồng trích xuất cấu trúc thị trường, là bằng chứng được lưu sau khi chạy, không tham gia định tuyến LLM provider/model, phân giải `base URL`, ghi ngược `.env` hay di chuyển cấu hình; phạm vi có thể kiểm chứng xem `src/schemas/market_structure.py`.
 
-## 告警、通知与组合风险
+## Cảnh báo, thông báo và rủi ro danh mục
 
-- 股票级真实告警触发会优先关联同标的 latest active 信号，并把低敏 `decision_signal_summary` 写入 `alert_triggers.diagnostics`。
-- 没有 active 信号时，告警 worker 只创建最小 `source_type=alert/action=alert` 信号。
-- 告警信号的 `trace_id=alert-rule-<hash>` 只用于同源重试的 best-effort 去重，不覆盖 active 信号本体。
+- Khi cảnh báo thật ở cấp cổ phiếu được kích hoạt, sẽ ưu tiên liên kết tín hiệu latest active của cùng mã, và ghi `decision_signal_summary` ít nhạy cảm vào `alert_triggers.diagnostics`.
+- Khi không có tín hiệu active, alert worker chỉ tạo tín hiệu tối thiểu `source_type=alert/action=alert`.
+- `trace_id=alert-rule-<hash>` của tín hiệu cảnh báo chỉ dùng để khử trùng lặp best-effort khi thử lại cùng nguồn, không ghi đè bản thân tín hiệu active.
 - Thông báo chỉ dùng các trường tóm tắt công khai: `action`/`action_label`, `horizon`, `source_report_id`, `confidence`, `score`, `entry_low`/`entry_high`, `stop_loss`, `target_price`, `reason`, `watch_conditions`, `invalidation`, `risk_summary`, `catalyst_summary`, `expires_at`; trường trống thì ẩn. Cuối khối luôn kèm câu miễn trừ "không phải khuyến nghị đầu tư" (nhãn `not_investment_advice` trong `src/report_language.py`).
 - Các trường văn bản (`reason`, `watch_conditions`, `invalidation`, `risk_summary`, `catalyst_summary`) hiển thị trọn vẹn sau khi sanitize, không cắt theo số ký tự. Giá trị list/dict được DB lưu dưới dạng chuỗi JSON sẽ được giải mã lại; danh sách nhiều mục hiển thị mỗi mục một dòng. `confidence` (0–1) hiển thị dạng %, giá định dạng kiểu Việt Nam, `expires_at` (UTC trong DB) đổi sang giờ của thị trường (`Asia/Ho_Chi_Minh`).
-- 通知不得输出 signal `metadata`、`evidence`、raw diagnostics、webhook URL、token 或 cookie。
-- `GET /api/v1/portfolio/risk` 的 `decision_signal_risk` 只统计当前持仓中的 active `sell/reduce/alert` 信号，查询失败时 fail-open。
+- Thông báo không được xuất `metadata`, `evidence` của tín hiệu, raw diagnostics, webhook URL, token hay cookie.
+- `decision_signal_risk` của `GET /api/v1/portfolio/risk` chỉ thống kê các tín hiệu active `sell/reduce/alert` trong danh mục hiện tại, truy vấn thất bại thì fail-open.
 
-更多告警和通知细节见 `docs/alerts.md` 与 `docs/notifications.md`。
+Chi tiết thêm về cảnh báo và thông báo xem `docs/alerts.md` và `docs/notifications.md`.
 
-## 后验评估与反馈
+## Đánh giá hậu kiểm và phản hồi
 
-P5 通过 sidecar 表保存用户反馈和后验结果，不扩展 `decision_signals` 主表：
+P5 dùng các bảng sidecar để lưu phản hồi người dùng và kết quả hậu kiểm, không mở rộng bảng chính `decision_signals`:
 
-- `decision_signal_feedback` 保存每个信号最新的 `useful|not_useful` 反馈、可选原因/备注和来源。
-- `decision_signal_outcomes` 按 `(signal_id, horizon, engine_version)` 幂等保存后验评估结果。
-- 当前 `engine_version=decision-signal-v1`。
-- 后验评估只支持日线可验证的 `1d/3d/5d/10d`；`intraday/swing/long`、非方向动作、缺价和 forward bars 不足会写入 `eval_status=unable` 与明确 `unable_reason`。
-- 评估时冻结 action、market、market_phase、source_type、source_agent、plan_quality、data_quality_level、holding_state 等统计维度，历史统计不依赖后续 live join。
+- `decision_signal_feedback` lưu phản hồi `useful|not_useful` mới nhất của mỗi tín hiệu, lý do/ghi chú tuỳ chọn và nguồn.
+- `decision_signal_outcomes` lưu kết quả đánh giá hậu kiểm một cách idempotent theo `(signal_id, horizon, engine_version)`.
+- Hiện tại `engine_version=decision-signal-v1`.
+- Đánh giá hậu kiểm chỉ hỗ trợ `1d/3d/5d/10d` kiểm chứng được bằng nến ngày; `intraday/swing/long`, hành động không định hướng, thiếu giá và không đủ forward bars sẽ ghi `eval_status=unable` cùng `unable_reason` rõ ràng.
+- Khi đánh giá sẽ đóng băng các chiều thống kê như action, market, market_phase, source_type, source_agent, plan_quality, data_quality_level, holding_state, thống kê lịch sử không phụ thuộc vào live join sau này.
 
-## 脱敏与低敏边界
+## Ranh giới che giấu dữ liệu và ít nhạy cảm
 
-信号写入和状态更新使用 `src/utils/sanitize.py` 中的 `sanitize_decision_signal_text()` 与 `sanitize_decision_signal_payload()`：
+Ghi tín hiệu và cập nhật trạng thái dùng `sanitize_decision_signal_text()` và `sanitize_decision_signal_payload()` trong `src/utils/sanitize.py`:
 
-- 文本字段、JSON 字段和展示型短文本写入前会脱敏。
-- 覆盖敏感 key、Bearer、Authorization/Cookie header 或赋值、token-like 字符串、webhook URL、URL userinfo，以及带敏感 query/fragment 参数的 URL。
-- 普通证据 URL 会保留，保证来源可追溯。
-- `trace_id` 是同源去重身份字段；如果包含会被脱敏的 credential，API 会拒绝请求，而不是保存被 redaction 破坏后的身份值。
-- Web 的 JSON 展示只显示后端已脱敏数据，不应重新拼接 raw diagnostics 或配置值。
+- Trường văn bản, trường JSON và văn bản ngắn dạng hiển thị được che giấu trước khi ghi.
+- Bao phủ key nhạy cảm, Bearer, header hoặc phép gán Authorization/Cookie, chuỗi dạng token, webhook URL, URL userinfo, cũng như URL mang tham số query/fragment nhạy cảm.
+- URL bằng chứng thông thường được giữ lại, đảm bảo truy vết được nguồn.
+- `trace_id` là trường định danh khử trùng lặp cùng nguồn; nếu chứa credential sẽ bị che giấu, API sẽ từ chối request, thay vì lưu giá trị định danh đã bị redaction phá hỏng.
+- Phần hiển thị JSON trên Web chỉ hiện dữ liệu đã được backend che giấu, không nên ghép lại raw diagnostics hay giá trị cấu hình.
 
-P7 的全局验收是确认信号池、通知摘要和 Web 展示不泄露 token、cookie、webhook URL、API key、邮箱密码等敏感信息。
+Nghiệm thu toàn cục của P7 là xác nhận kho tín hiệu, tóm tắt thông báo và hiển thị trên Web không làm lộ thông tin nhạy cảm như token, cookie, webhook URL, API key, mật khẩu email.
 
-## 迁移与回滚
+## Di chuyển dữ liệu và rollback
 
-#1756 对 SQLite 执行非破坏性 migration。
+#1756 thực hiện migration không phá huỷ trên SQLite.
 
-迁移说明：
+Ghi chú di chuyển:
 
-- 升级后无需新增 `.env`、`.env.example` 或 Web 设置项。
-- Existing SQLite 只在缺列时 `ALTER TABLE ADD COLUMN decision_profile`，不会 drop/rebuild `decision_signals`，也不会删除旧 index。
-- Migration 会幂等创建 profile-aware indexes，并 row-by-row 防御解析 `metadata_json`：仅合法 `metadata.decision_profile` 回填到正式字段；invalid JSON、非 object 或非法 profile 保持 `NULL`。启动日志会记录 backfilled、invalid JSON、non-object、invalid profile 和 skipped existing profile 统计，这些统计只用于诊断，不阻断启动。
-- 旧历史报告不会批量回填。只有显式调用信号列表接口或在 Web AI 建议页按来源报告 ID 触发精确查询 `source_type=analysis + source_report_id` 且无命中时，才会 best-effort 懒回填。
-- 已存在的 `decision_signals`、feedback 和 outcome 数据保持兼容。
+- Sau khi nâng cấp không cần thêm `.env`, `.env.example` hay mục cài đặt Web.
+- SQLite hiện có chỉ `ALTER TABLE ADD COLUMN decision_profile` khi thiếu cột, không drop/rebuild `decision_signals`, cũng không xoá index cũ.
+- Migration tạo idempotent các profile-aware index, và phân tích phòng thủ `metadata_json` theo từng dòng (row-by-row): chỉ `metadata.decision_profile` hợp lệ được backfill vào trường chính thức; JSON không hợp lệ, không phải object hoặc profile không hợp lệ giữ `NULL`. Log khởi động ghi lại thống kê backfilled, invalid JSON, non-object, invalid profile và skipped existing profile; các thống kê này chỉ để chẩn đoán, không chặn khởi động.
+- Báo cáo lịch sử cũ không được backfill hàng loạt. Chỉ khi gọi tường minh endpoint danh sách tín hiệu hoặc trên trang Tín hiệu AI của Web kích hoạt truy vấn chính xác `source_type=analysis + source_report_id` theo ID báo cáo nguồn mà không có kết quả, mới lazy backfill best-effort.
+- Dữ liệu `decision_signals`, feedback và outcome đã có giữ tương thích.
 
-回滚说明：
+Ghi chú rollback:
 
-- 当前没有 `DECISION_SIGNAL_*` 开关；关闭信号提取/写入的回滚方式是 revert 相关代码。
-- 回滚后，普通报告保存、告警触发、通知发送和组合风险主流程仍按既有路径运行。
-- 回滚不会自动删除历史 `decision_signals`、`decision_signal_feedback` 或 `decision_signal_outcomes` 数据；如需清理，应由维护者单独制定数据清理策略。
+- Hiện không có công tắc `DECISION_SIGNAL_*`; cách rollback để tắt trích xuất/ghi tín hiệu là revert code liên quan.
+- Sau rollback, các luồng chính như lưu báo cáo thông thường, kích hoạt cảnh báo, gửi thông báo và rủi ro danh mục vẫn chạy theo đường hiện có.
+- Rollback không tự động xoá dữ liệu lịch sử `decision_signals`, `decision_signal_feedback` hay `decision_signal_outcomes`; nếu cần dọn dẹp, maintainer nên xây dựng chiến lược dọn dữ liệu riêng.

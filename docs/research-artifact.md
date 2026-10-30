@@ -1,95 +1,95 @@
-# ResearchArtifact 结构化研究产物
+# ResearchArtifact - sản phẩm nghiên cứu có cấu trúc
 
-`ResearchArtifact` 是报告的结构化版本，用于后续 Dashboard、个股研究页、监控中心、自选股和 Copilot 复用同一份研究结论。
+`ResearchArtifact` là phiên bản có cấu trúc của báo cáo, để Dashboard, trang nghiên cứu từng mã, trung tâm giám sát, danh sách theo dõi và Copilot sau này dùng lại cùng một kết luận nghiên cứu.
 
-## 目标
+## Mục tiêu
 
-首版解决三个问题：
+Phiên bản đầu giải quyết ba vấn đề:
 
-- 把报告结论沉淀为 `thesis`，而不是只依赖 Markdown。
-- 每份结构化报告必须带 `invalidation_conditions`，明确什么时候需要推翻或重新评估。
-- 证据项统一带 `freshness` 与 `quality_level`，让页面能展示数据新鲜度和可信度。
+- Đúc kết kết luận của báo cáo thành `thesis`, thay vì chỉ dựa vào Markdown.
+- Mỗi báo cáo có cấu trúc phải kèm `invalidation_conditions`, nêu rõ khi nào cần lật lại hoặc đánh giá lại.
+- Các mục bằng chứng thống nhất kèm `freshness` và `quality_level`, để trang có thể hiển thị độ mới và độ tin cậy của dữ liệu.
 
-## 字段
+## Trường
 
-顶层结构：
+Cấu trúc cấp trên cùng:
 
-- `schema_version`：固定为 `research-artifact-v1`。
-- `artifact_id`：稳定产物 id，优先使用 `report:<source_report_id>`；尚未持久化时使用 `report:<stock_code>:<query_id>`，避免批量分析中多个股票共享 query id 造成碰撞；无 query id 时回退为 `report:<stock_code>`。
-- `source_report_id`：历史报告主键。
-- `source_query_id`：分析任务 query id。
-- `created_at`：报告创建时间。
-- `subject`：标的。
-- `thesis`：结构化观点。
-- `evidence`：证据列表。
-- `invalidation_conditions`：失效条件，至少一条。
-- `next_actions`：下一步动作。
-- `data_quality`：输入质量摘要。
-- `metadata`：低敏扩展字段。
+- `schema_version`: cố định là `research-artifact-v1`.
+- `artifact_id`: id ổn định của sản phẩm, ưu tiên dùng `report:<source_report_id>`; khi chưa được lưu trữ thì dùng `report:<stock_code>:<query_id>`, tránh va chạm khi nhiều mã trong phân tích hàng loạt dùng chung query id; khi không có query id thì fallback về `report:<stock_code>`.
+- `source_report_id`: khoá chính của báo cáo lịch sử.
+- `source_query_id`: query id của tác vụ phân tích.
+- `created_at`: thời điểm tạo báo cáo.
+- `subject`: đối tượng phân tích.
+- `thesis`: quan điểm có cấu trúc.
+- `evidence`: danh sách bằng chứng.
+- `invalidation_conditions`: điều kiện mất hiệu lực, ít nhất một điều kiện.
+- `next_actions`: hành động tiếp theo.
+- `data_quality`: tóm tắt chất lượng đầu vào.
+- `metadata`: trường mở rộng ít nhạy cảm.
 
 ## Thesis
 
-`thesis` 包含：
+`thesis` gồm:
 
-- `direction`：`bullish` / `bearish` / `neutral` / `unknown`。
-- `summary`：核心观点。
-- `confidence`：由情绪分换算的置信度。
-- `score`：原始情绪分。
-- `action` / `action_label`：结构化建议动作。
-- `reasons`：支持理由。
-- `risks`：主要风险。
+- `direction`: `bullish` / `bearish` / `neutral` / `unknown`.
+- `summary`: quan điểm cốt lõi.
+- `confidence`: độ tin cậy quy đổi từ điểm tâm lý.
+- `score`: điểm tâm lý gốc.
+- `action` / `action_label`: hành động khuyến nghị có cấu trúc.
+- `reasons`: lý do ủng hộ.
+- `risks`: rủi ro chính.
 
 ## Evidence
 
-`evidence` 包含：
+`evidence` gồm:
 
-- `source_type`：例如 `analysis_context`、`news`、`fundamental`、`market_structure`。
-- `freshness`：`fresh` / `stale` / `unknown`。
-- `quality_level`：`good` / `usable` / `limited` / `poor` / `unknown`。
-- `source`、`as_of`、`url`、`metadata` 等低敏扩展字段。
+- `source_type`: ví dụ `analysis_context`, `news`, `fundamental`, `market_structure`.
+- `freshness`: `fresh` / `stale` / `unknown`.
+- `quality_level`: `good` / `usable` / `limited` / `poor` / `unknown`.
+- Các trường mở rộng ít nhạy cảm như `source`, `as_of`, `url`, `metadata`.
 
-首版适配器会从 `analysis_context_pack_overview.blocks`、新闻摘要、财报、分红和市场结构中提取证据。
+Adapter của phiên bản đầu sẽ trích xuất bằng chứng từ `analysis_context_pack_overview.blocks`, tóm tắt tin tức, báo cáo tài chính, cổ tức và cấu trúc thị trường.
 
 ## Invalidation
 
-每份 `ResearchArtifact` 必须包含至少一条 `invalidation_conditions`。
+Mỗi `ResearchArtifact` phải chứa ít nhất một `invalidation_conditions`.
 
-首版默认来源：
+Nguồn mặc định của phiên bản đầu:
 
-- `strategy.stop_loss` 生成价格失效条件。
-- `strategy.take_profit` 生成止盈复核条件。
-- 数据质量限制生成 `data_quality` 失效条件。
-- 新闻缺失披露生成 `evidence` 失效条件。
-- 如果没有显式条件，生成 `manual:thesis_reassessment` 兜底复核条件。
+- `strategy.stop_loss` sinh điều kiện mất hiệu lực về giá.
+- `strategy.take_profit` sinh điều kiện rà soát chốt lời.
+- Giới hạn chất lượng dữ liệu sinh điều kiện mất hiệu lực `data_quality`.
+- Công bố thiếu tin tức sinh điều kiện mất hiệu lực `evidence`.
+- Nếu không có điều kiện tường minh, sinh điều kiện rà soát dự phòng `manual:thesis_reassessment`.
 
-## 兼容边界
+## Ranh giới tương thích
 
-`AnalysisReport` 新增可选字段：
+`AnalysisReport` thêm trường tuỳ chọn:
 
 ```text
 structured_report?: ResearchArtifact | null
 ```
 
-旧报告可以继续不返回该字段；Web 类型和后端 schema 都按可选字段处理。
+Báo cáo cũ có thể tiếp tục không trả về trường này; cả kiểu dữ liệu Web và schema backend đều xử lý nó như trường tuỳ chọn.
 
-本 PR 只定义 schema、类型和确定性 fallback helper，尚未把 helper 接入报告持久化或历史详情返回链路；该接线作为 #2278 的后续阶段完成。
+PR này chỉ định nghĩa schema, kiểu dữ liệu và helper fallback mang tính tất định, chưa nối helper vào chuỗi lưu trữ báo cáo hay chuỗi trả về chi tiết lịch sử; việc nối này được hoàn thành ở giai đoạn tiếp theo của #2278.
 
-## 实现入口
+## Điểm vào triển khai
 
-后端：
+Backend:
 
-- Schema：`api/v1/schemas/research_artifact.py`
-- Helper：`src/services/research_artifact_service.py`
-- 测试：`tests/test_research_artifact_service.py`
+- Schema: `api/v1/schemas/research_artifact.py`
+- Helper: `src/services/research_artifact_service.py`
+- Kiểm thử: `tests/test_research_artifact_service.py`
 
-Web：
+Web:
 
-- 类型：`apps/dsa-web/src/types/researchArtifact.ts`
-- `AnalysisReport.structuredReport`：可选消费入口
+- Kiểu dữ liệu: `apps/dsa-web/src/types/researchArtifact.ts`
+- `AnalysisReport.structuredReport`: điểm tiêu thụ tuỳ chọn
 
-## 后续接入
+## Tích hợp tiếp theo
 
-1. 报告生成链路在持久化时写入 `structured_report`。
-2. 个股研究页直接读取 `thesis`、`evidence` 和 `invalidation_conditions`。
-3. 监控中心把失效条件转成可编辑规则。
-4. Dashboard 的 What Changed 可以比较两份 `ResearchArtifact` 的 thesis 与 evidence 差异。
+1. Chuỗi sinh báo cáo ghi `structured_report` khi lưu trữ.
+2. Trang nghiên cứu từng mã đọc trực tiếp `thesis`, `evidence` và `invalidation_conditions`.
+3. Trung tâm giám sát chuyển điều kiện mất hiệu lực thành quy tắc có thể chỉnh sửa.
+4. What Changed của Dashboard có thể so sánh khác biệt thesis và evidence giữa hai `ResearchArtifact`.

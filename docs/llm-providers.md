@@ -1,66 +1,66 @@
-# LLM 服务商配置指南
+# Hướng dẫn cấu hình nhà cung cấp LLM
 
-本文面向首次配置用户，说明如何选择 LLM 配置方式、如何把 Web 设置页「AI 模型配置」预设映射到 `.env` / GitHub Actions，以及如何处理常见检测错误。
+Tài liệu này dành cho người dùng cấu hình lần đầu, giải thích cách chọn phương thức cấu hình LLM, cách ánh xạ các preset trong mục «Mô hình AI» của trang cài đặt Web sang `.env` / GitHub Actions, và cách xử lý các lỗi kiểm tra thường gặp.
 
-> 本页未引入新的外部 provider、模型名或 Base URL 兼容行为，仅整理配置参考与官方来源；实际兼容性仍以仓库当前运行时依赖与测试结论为准。
+> Trang này không đưa vào provider bên ngoài, tên mô hình hay hành vi tương thích Base URL mới nào; chỉ tổng hợp tài liệu tham khảo cấu hình và nguồn chính thức. Khả năng tương thích thực tế vẫn căn cứ vào dependency runtime hiện tại của repo và kết quả kiểm thử.
 
-> - 运行时基础：`requirements.txt` 当前锁定 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`，兼容语义以该版本约束下实现为准。
-> - 验证闭环：系统配置链路回归见 `tests/test_system_config_service.py` 与 `tests/test_system_config_api.py`，`Web` 侧配置页交互回归见现有组件测试用例。
-> - 回退路径：保留旧变量不做自动迁移；可通过 Web/桌面导出备份后 `POST /api/v1/system/config/import` 回滚，或手动恢复历史 `LLM_*` / `LITELLM_*` / `AGENT_*` / `VISION_MODEL` 配置。
+> - Nền tảng runtime: `requirements.txt` hiện khoá `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`; ngữ nghĩa tương thích căn cứ vào cách triển khai trong ràng buộc phiên bản này.
+> - Vòng kiểm chứng: regression của luồng cấu hình hệ thống xem `tests/test_system_config_service.py` và `tests/test_system_config_api.py`; regression tương tác của trang cấu hình phía `Web` xem các test case component hiện có.
+> - Đường lùi: giữ nguyên biến cũ, không tự động migrate; có thể rollback bằng cách xuất bản sao lưu từ Web/desktop rồi gọi `POST /api/v1/system/config/import`, hoặc khôi phục thủ công các cấu hình `LLM_*` / `LITELLM_*` / `AGENT_*` / `VISION_MODEL` trước đó.
 
-实际可用模型、额度、区域限制和价格以各服务商控制台为准；如果模型列表拉取失败，可在 Web 中手动填写模型名。Web 设置页展示的 provider 能力标签、官方来源链接和配置注意事项来自静态 provider template，仅用于配置参考，不代表运行时能力已验证通过。
+Mô hình khả dụng thực tế, hạn mức, giới hạn khu vực và giá cả căn cứ vào console của từng nhà cung cấp; nếu lấy danh sách mô hình thất bại, có thể nhập tên mô hình thủ công trên Web. Các nhãn năng lực provider, liên kết nguồn chính thức và lưu ý cấu hình hiển thị trên trang cài đặt Web đến từ provider template tĩnh, chỉ dùng để tham khảo cấu hình, không có nghĩa là năng lực runtime đã được kiểm chứng.
 
-## 先选配置方式
+## Chọn phương thức cấu hình trước
 
-| 方式 | 适合谁 | 主要变量 | 说明 |
+| Phương thức | Phù hợp với ai | Biến chính | Ghi chú |
 | --- | --- | --- | --- |
-| 极简 legacy | 只想快速跑通一个模型的用户 | `LITELLM_MODEL` + 对应 provider key | 最少变量，适合本地快速开始；不适合复杂 fallback。 |
-| Channels | 需要多个 provider、多个 key 或 fallback 的用户 | `LLM_CHANNELS` + `LLM_<CHANNEL>_*` | 推荐默认路径；Web 设置页保存的也是这一层配置。 |
-| YAML | 熟悉 LiteLLM 路由、负载均衡和企业网关的用户 | `LITELLM_CONFIG` / `LITELLM_CONFIG_YAML` | 优先级最高；一旦有效生效，Channels 和 legacy 不再参与本次请求。 |
+| Legacy tối giản | Người chỉ muốn nhanh chóng chạy được một mô hình | `LITELLM_MODEL` + provider key tương ứng | Ít biến nhất, phù hợp để bắt đầu nhanh ở máy cục bộ; không phù hợp với fallback phức tạp. |
+| Channels | Người cần nhiều provider, nhiều key hoặc fallback | `LLM_CHANNELS` + `LLM_<CHANNEL>_*` | Đường mặc định được khuyến nghị; trang cài đặt Web cũng lưu cấu hình ở tầng này. |
+| YAML | Người quen với routing, cân bằng tải và gateway doanh nghiệp của LiteLLM | `LITELLM_CONFIG` / `LITELLM_CONFIG_YAML` | Ưu tiên cao nhất; một khi có hiệu lực hợp lệ, Channels và legacy không còn tham gia request lần đó. |
 
-优先级保持不变：`LITELLM_CONFIG` / `LITELLM_CONFIG_YAML` > `LLM_CHANNELS` > legacy provider keys。P4 只补文档，不迁移、不清空、不静默改写旧配置。
+Thứ tự ưu tiên giữ nguyên: `LITELLM_CONFIG` / `LITELLM_CONFIG_YAML` > `LLM_CHANNELS` > legacy provider keys. P4 chỉ bổ sung tài liệu, không migrate, không xoá trắng, không âm thầm ghi đè cấu hình cũ.
 
-Generation backend 配置是更外层的运行时选择契约。Phase 4 支持 `GENERATION_BACKEND=litellm|codex_cli|claude_code_cli|opencode_cli`，但本地 CLI backend 不是 LiteLLM provider；不要配置成 `LITELLM_MODEL=codex_cli/...`、`LITELLM_MODEL=claude_code_cli/...` 或 `LITELLM_MODEL=opencode_cli/...`。`codex_cli` preset 使用 `codex --ask-for-approval never exec --sandbox read-only --output-last-message <temp-file> -`，固定无人值守批准策略并保持只读边界；`claude_code_cli` preset 使用 `claude --safe-mode --tools "" --disallowedTools "mcp__*" --strict-mcp-config --no-session-persistence --output-format json -p <static instruction>`，完整 DSA prompt 走 stdin，并只从 JSON envelope 的 `result/success` 字段提取最终文本，参数依据见 [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)；`opencode_cli` preset 使用 `opencode --pure run --format json [--model <OPENCODE_CLI_MODEL>] <static instruction> --file <temp prompt file>`，仅在显式配置 `OPENCODE_CLI_MODEL` 时追加 `--model`，完整 DSA prompt 走权限受控的临时文件，并只从无工具事件的 JSON event text 输出提取最终文本，参数依据见 [OpenCode CLI reference](https://opencode.ai/docs/cli)，配置合并语义见 [OpenCode config reference](https://opencode.ai/docs/config)。诊断 stdout/stderr 与最终响应一起受 `GENERATION_BACKEND_MAX_OUTPUT_BYTES` 总上限约束，超限时返回结构化 `output_too_large`。`GENERATION_FALLBACK_BACKEND=` 空值会在本地 `.env` 禁用 backend-level fallback，未配置时默认回退到 `litellm`；默认 GitHub Actions workflow 未配置该变量时会显式使用 `litellm`，如需禁用 fallback 可设为 primary backend 走 self no-op。Agent 工具调用仍使用 LiteLLM；Web 设置页只暴露 `AGENT_GENERATION_BACKEND=auto|litellm`，手写 `codex_cli|claude_code_cli|opencode_cli` 不会启用 text-only Agent mode，只会返回明确 unsupported tool-calling 诊断。
+Cấu hình generation backend là hợp đồng lựa chọn runtime ở tầng ngoài hơn. Phase 4 hỗ trợ `GENERATION_BACKEND=litellm|codex_cli|claude_code_cli|opencode_cli`, nhưng backend CLI cục bộ không phải LiteLLM provider; đừng cấu hình thành `LITELLM_MODEL=codex_cli/...`, `LITELLM_MODEL=claude_code_cli/...` hay `LITELLM_MODEL=opencode_cli/...`. Preset `codex_cli` dùng `codex --ask-for-approval never exec --sandbox read-only --output-last-message <temp-file> -`, cố định chính sách phê duyệt không cần người trực và giữ ranh giới chỉ đọc; preset `claude_code_cli` dùng `claude --safe-mode --tools "" --disallowedTools "mcp__*" --strict-mcp-config --no-session-persistence --output-format json -p <static instruction>`, toàn bộ DSA prompt đi qua stdin, và chỉ trích văn bản cuối cùng từ trường `result/success` của JSON envelope, căn cứ tham số xem [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference); preset `opencode_cli` dùng `opencode --pure run --format json [--model <OPENCODE_CLI_MODEL>] <static instruction> --file <temp prompt file>`, chỉ thêm `--model` khi cấu hình tường minh `OPENCODE_CLI_MODEL`, toàn bộ DSA prompt đi qua file tạm có kiểm soát quyền, và chỉ trích văn bản cuối cùng từ đầu ra JSON event text không có sự kiện công cụ, căn cứ tham số xem [OpenCode CLI reference](https://opencode.ai/docs/cli), ngữ nghĩa gộp cấu hình xem [OpenCode config reference](https://opencode.ai/docs/config). stdout/stderr chẩn đoán cùng với phản hồi cuối cùng chịu chung giới hạn tổng `GENERATION_BACKEND_MAX_OUTPUT_BYTES`, vượt giới hạn sẽ trả về `output_too_large` có cấu trúc. Giá trị rỗng `GENERATION_FALLBACK_BACKEND=` trong `.env` cục bộ sẽ tắt fallback ở cấp backend; khi không cấu hình thì mặc định fallback về `litellm`; workflow GitHub Actions mặc định khi không cấu hình biến này sẽ dùng tường minh `litellm`, nếu muốn tắt fallback có thể đặt bằng chính primary backend để đi vào nhánh self no-op. Gọi công cụ của Agent vẫn dùng LiteLLM; trang cài đặt Web chỉ hiển thị `AGENT_GENERATION_BACKEND=auto|litellm`, tự viết tay `codex_cli|claude_code_cli|opencode_cli` sẽ không bật text-only Agent mode mà chỉ trả về chẩn đoán unsupported tool-calling rõ ràng.
 
-生成后端状态接口与 Web 面板会把轻量检查和冒烟测试分开展示：快速检查只读取已保存 `.env`、运行时兜底值和当前草稿，不写配置、不重载运行时，也不发起真实模型请求；只有 JSON 冒烟测试会使用固定的 JSON 提示词和 schema 发起真实请求。`health_status` 与 `last_error_code/message` 是本次计算结果，不表示历史最后错误。本地 CLI preset 的 `supports_tools=false` 仅表示不支持 DSA Agent 工具调用链路，不代表普通文本生成不可用。
+API trạng thái generation backend và panel Web hiển thị tách biệt kiểm tra nhẹ và smoke test: kiểm tra nhanh chỉ đọc `.env` đã lưu, giá trị dự phòng runtime và bản nháp hiện tại, không ghi cấu hình, không reload runtime, cũng không gửi request mô hình thật; chỉ JSON smoke test mới dùng JSON prompt và schema cố định để gửi request thật. `health_status` và `last_error_code/message` là kết quả tính toán của lần này, không biểu thị lỗi gần nhất trong lịch sử. `supports_tools=false` của preset CLI cục bộ chỉ có nghĩa là không hỗ trợ luồng gọi công cụ DSA Agent, không có nghĩa là không dùng được cho sinh văn bản thông thường.
 
-Phase 6a Tool Surface 是 AgentBackend 的唯一内部工具面：统一 DSA 工具 schema、public descriptor、MCP-compatible descriptor、scope guard、结构化错误、审计摘要和脱敏诊断。stock-scoped 工具调用必须显式传入 `ToolAccessContext.stock_scope`；有 `stock_code` 参数但未声明 stock scope 的工具会 fail-closed。Phase 6 的 Codex App Server adapter 只通过该 Tool Surface 执行工具；它不把 `codex_cli` generation backend、MCP server、SDK 或最终文本 fallback 当成 Agent 工具成功。
+Phase 6a Tool Surface là bề mặt công cụ nội bộ duy nhất của AgentBackend: thống nhất DSA tool schema, public descriptor, MCP-compatible descriptor, scope guard, lỗi có cấu trúc, tóm tắt kiểm toán và chẩn đoán đã che thông tin nhạy cảm. Lời gọi công cụ thuộc phạm vi cổ phiếu (stock-scoped) phải truyền tường minh `ToolAccessContext.stock_scope`; công cụ có tham số `stock_code` mà không khai báo stock scope sẽ fail-closed. Codex App Server adapter của Phase 6 chỉ thực thi công cụ qua Tool Surface này; nó không coi generation backend `codex_cli`, MCP server, SDK hay fallback văn bản cuối cùng là gọi công cụ Agent thành công.
 
-## Codex App Server 问股边界
+## Ranh giới hỏi cổ phiếu với Codex App Server
 
-`AGENT_BACKEND=codex_app_server` 是现有问股 Chat 的实验运行方式，不是新的 provider 模型渠道，也不改变 `GENERATION_BACKEND`。Web 中在「设置 → Agent 设置 → 问股生成方式」选择后，必须使用 `AGENT_ARCH=single` 和大于 0 的整体时限。设置页只检查配置、Codex 命令和所需 App Server 协议是否允许尝试；保存后用户可直接提问，第一次问题就是第一次真实执行。`auto`（推荐）和 `litellm` 始终保持原有 LiteLLM 问股路径。
+`AGENT_BACKEND=codex_app_server` là cách chạy thử nghiệm cho Chat hỏi cổ phiếu hiện có, không phải kênh mô hình provider mới, cũng không thay đổi `GENERATION_BACKEND`. Sau khi chọn trên Web tại «Cài đặt → Agent → Phương thức sinh nội dung khi hỏi cổ phiếu», bắt buộc dùng `AGENT_ARCH=single` và giới hạn thời gian tổng lớn hơn 0. Trang cài đặt chỉ kiểm tra xem cấu hình, lệnh Codex và giao thức App Server cần thiết có cho phép thử hay không; sau khi lưu người dùng có thể đặt câu hỏi ngay, câu hỏi đầu tiên chính là lần thực thi thật đầu tiên. `auto` (khuyến nghị) và `litellm` luôn giữ nguyên đường hỏi cổ phiếu LiteLLM ban đầu.
 
-- DSA 使用 [Codex App Server v2](https://developers.openai.com/codex/app-server/) 的 JSONL stdio、ephemeral thread 和 experimental dynamic tools，并通过 `turn/interrupt` 处理 Chat 取消。2026-07-15 的验收版本为 `codex-cli 0.144.3`，不据此硬编码最低版本。
-- Codex 必须安装并登录在运行 DSA 后端的设备；DSA 不读取或保存 Codex 凭据。Docker、远程服务器与 Desktop 的 PATH 和登录态相互独立。
-- Phase 6 Codex App Server Agent 当前支持 macOS、Linux 和完整运行于 WSL 的 DSA 后端，暂不支持原生 Windows；这不影响 Phase 2 `codex_cli` GenerationBackend 的 Windows 支持。
-- Codex 当前只开放已保存分析上下文、全局回测汇总和策略回测汇总的只读查询；本期只验证这三个工具的独立进程、停止、超时和回收闭环。实时行情、新闻、市场热点、技术指标重算、个股回测明细和持仓工具未纳入本期验证，因此不会暴露给 Codex；需要这些能力时应选择「默认模型」。明确股票代码或 Web 唯一匹配的股票只为已开放的历史分析上下文工具建立股票范围，跨市场同名等歧义不会猜测。
-- 问股历史的 LLM 压缩仅用于「默认模型」。Codex 始终使用最近 20 条用户可见对话，不会调用 `AGENT_LITELLM_MODEL` 生成摘要；用户已保存的压缩配置会保留，切回默认模型后继续生效。
-- 当前只支持 single-agent Chat，不支持 Codex Multi Agent / Codex Deep Research；现有 LiteLLM Multi Agent 和 Deep Research 不受影响。
-- cheap status 不发模型请求，只检查生产路径依赖的 App Server schema 能力且不绑定武断最低版本。仓库中的 `scripts/codex_app_server_gate_a.py` 仅用于维护者可行性验收，不是设置页按钮或生产 API；普通用户的第一个真实问题就是首次真实执行。
-- 用户停止 Codex 问股时，Web 会先显示“正在停止”；后端中断 Codex turn，并终止、回收本轮独立运行的工具进程。只有 Codex 与工具进程都已退出，原 SSE 请求才返回最终“已停止”。超时和客户端断开遵守相同的清理边界，不会把仍在后台运行的任务当成已经结束。默认 LiteLLM Agent 行为保持不变。
-- 基础状态只表达本机“可以尝试”，不检查登录、模型或真实工具闭环，也不缓存成功证据。正式 Chat 由服务端选择实际 backend；上下文准备和用户消息保存完成后发出唯一 `accepted` 事件，再启动模型。Web 在 `accepted` 前保留输入、股票范围、追问上下文和技能选择，并以 `accepted.backend` 决定停止方式。Codex 的累计输出、事件和工具调用均受整轮预算约束，工具调用数沿用 `AGENT_MAX_STEPS`。
-- Codex 不是离线模型；股票代码、新闻、持仓上下文及脱敏工具结果可能由 Codex 自身配置的服务处理。
+- DSA dùng JSONL stdio, ephemeral thread và experimental dynamic tools của [Codex App Server v2](https://developers.openai.com/codex/app-server/), đồng thời xử lý huỷ Chat qua `turn/interrupt`. Phiên bản nghiệm thu ngày 2026-07-15 là `codex-cli 0.144.3`, không dựa vào đó để hardcode phiên bản tối thiểu.
+- Codex phải được cài đặt và đăng nhập trên thiết bị chạy backend DSA; DSA không đọc hay lưu thông tin xác thực của Codex. PATH và trạng thái đăng nhập của Docker, máy chủ từ xa và Desktop độc lập với nhau.
+- Phase 6 Codex App Server Agent hiện hỗ trợ backend DSA trên macOS, Linux và chạy hoàn toàn trong WSL, tạm chưa hỗ trợ Windows gốc; điều này không ảnh hưởng đến việc Phase 2 `codex_cli` GenerationBackend hỗ trợ Windows.
+- Codex hiện chỉ mở truy vấn chỉ đọc cho ngữ cảnh phân tích đã lưu, tổng hợp backtest toàn cục và tổng hợp backtest chiến lược; kỳ này chỉ kiểm chứng vòng khép kín tiến trình độc lập, dừng, timeout và thu hồi của ba công cụ này. Giá realtime, tin tức, điểm nóng thị trường, tính lại chỉ báo kỹ thuật, chi tiết backtest từng mã và công cụ danh mục chưa nằm trong phạm vi kiểm chứng kỳ này nên sẽ không được mở cho Codex; khi cần các năng lực này hãy chọn «Mô hình mặc định». Mã cổ phiếu tường minh hoặc mã khớp duy nhất trên Web chỉ thiết lập phạm vi cổ phiếu cho công cụ ngữ cảnh phân tích lịch sử đã mở; các trường hợp mơ hồ như trùng tên giữa các thị trường sẽ không bị đoán.
+- Nén lịch sử hỏi cổ phiếu bằng LLM chỉ dùng cho «Mô hình mặc định». Codex luôn dùng 20 lượt hội thoại gần nhất mà người dùng thấy được, không gọi `AGENT_LITELLM_MODEL` để tạo tóm tắt; cấu hình nén người dùng đã lưu sẽ được giữ lại và tiếp tục có hiệu lực khi chuyển về mô hình mặc định.
+- Hiện chỉ hỗ trợ Chat single-agent, không hỗ trợ Codex Multi Agent / Codex Deep Research; Multi Agent và Deep Research hiện có của LiteLLM không bị ảnh hưởng.
+- cheap status không gửi request mô hình, chỉ kiểm tra năng lực schema của App Server mà đường production phụ thuộc và không ràng buộc một phiên bản tối thiểu tuỳ tiện. `scripts/codex_app_server_gate_a.py` trong repo chỉ dùng cho người bảo trì nghiệm thu tính khả thi, không phải nút trên trang cài đặt hay API production; câu hỏi thật đầu tiên của người dùng thông thường chính là lần thực thi thật đầu tiên.
+- Khi người dùng dừng hỏi cổ phiếu với Codex, Web sẽ hiển thị "Đang dừng" trước; backend ngắt Codex turn, đồng thời kết thúc và thu hồi các tiến trình công cụ chạy độc lập của lượt này. Chỉ khi cả Codex và tiến trình công cụ đều đã thoát, request SSE ban đầu mới trả về trạng thái cuối "Đã dừng". Timeout và client ngắt kết nối tuân theo cùng ranh giới dọn dẹp, sẽ không coi tác vụ vẫn đang chạy nền là đã kết thúc. Hành vi Agent LiteLLM mặc định giữ nguyên.
+- Trạng thái cơ bản chỉ biểu thị máy này "có thể thử", không kiểm tra đăng nhập, mô hình hay vòng khép kín công cụ thật, cũng không cache bằng chứng thành công. Chat chính thức do server chọn backend thực tế; sau khi chuẩn bị ngữ cảnh và lưu tin nhắn người dùng xong mới phát sự kiện `accepted` duy nhất, rồi mới khởi động mô hình. Trước `accepted`, Web giữ lại đầu vào, phạm vi cổ phiếu, ngữ cảnh hỏi tiếp và lựa chọn kỹ năng, và dùng `accepted.backend` để quyết định cách dừng. Đầu ra tích luỹ, sự kiện và lời gọi công cụ của Codex đều chịu ràng buộc ngân sách của cả lượt, số lần gọi công cụ dùng theo `AGENT_MAX_STEPS`.
+- Codex không phải mô hình offline; mã cổ phiếu, tin tức, ngữ cảnh danh mục và kết quả công cụ đã che thông tin nhạy cảm có thể được xử lý bởi dịch vụ mà Codex tự cấu hình.
 
-本 PR smoke 验证版本为 `claude 2.1.177 (Claude Code)` 与 `opencode 1.17.11`，不声明更宽最低版本。如果用户安装的 CLI 不支持这些固定 preset 参数或非交互输出契约，DSA 会返回结构化 `capability_unsupported`、`cli_contract_unsupported`、`invalid_json`、`schema_validation_failed` 或对应 backend error，并在配置 backend fallback 时回退到 `litellm`。
+Phiên bản smoke test của PR này là `claude 2.1.177 (Claude Code)` và `opencode 1.17.11`, không tuyên bố phiên bản tối thiểu rộng hơn. Nếu CLI người dùng cài không hỗ trợ các tham số preset cố định này hoặc hợp đồng đầu ra không tương tác, DSA sẽ trả về `capability_unsupported`, `cli_contract_unsupported`, `invalid_json`, `schema_validation_failed` có cấu trúc hoặc backend error tương ứng, và fallback về `litellm` khi có cấu hình backend fallback.
 
-本地 CLI Backend 不等于离线模型。Docker、云服务器和 CI 不天然拥有本机 CLI 登录态；macOS 从 Finder/Dock 启动桌面端时不继承 shell PATH，打包桌面端会在启动后端时补入常见 Homebrew 路径，如果设置检查仍提示找不到 CLI 可执行文件，需要完全退出并重开 DSA。DSA 不读取 Codex/Claude/OpenCode credential 文件，也不为 OpenCode 生成或搬运 provider API key；子进程可能按 CLI 自身机制使用本机登录态或配置，股票代码、新闻、持仓上下文、分析 prompt 和报告草稿可能被对应 CLI 背后的服务处理。DSA 默认只继承最小运行环境，并拒绝通配继承 `CLAUDE_*`、`ANTHROPIC_*`、`OPENCODE_*`、provider API key/token/base-url/model env 和 webhook tokens，降低父进程配置泄漏风险；`CODEX_HOME` 仅作为既有 Codex CLI 登录目录兼容的 exact-name 例外保留。
+Backend CLI cục bộ không đồng nghĩa với mô hình offline. Docker, máy chủ cloud và CI không mặc nhiên có trạng thái đăng nhập CLI của máy cục bộ; trên macOS khi khởi động bản desktop từ Finder/Dock sẽ không kế thừa PATH của shell, bản desktop đóng gói sẽ bổ sung các đường dẫn Homebrew thường gặp khi khởi động backend, nếu kiểm tra cài đặt vẫn báo không tìm thấy file thực thi CLI thì cần thoát hoàn toàn rồi mở lại DSA. DSA không đọc file credential của Codex/Claude/OpenCode, cũng không tạo hay chuyển provider API key cho OpenCode; tiến trình con có thể dùng trạng thái đăng nhập hoặc cấu hình của máy cục bộ theo cơ chế riêng của CLI, mã cổ phiếu, tin tức, ngữ cảnh danh mục, prompt phân tích và bản nháp báo cáo có thể được xử lý bởi dịch vụ đứng sau CLI tương ứng. DSA mặc định chỉ kế thừa môi trường chạy tối thiểu, và từ chối kế thừa theo wildcard `CLAUDE_*`, `ANTHROPIC_*`, `OPENCODE_*`, env provider API key/token/base-url/model và webhook tokens, nhằm giảm rủi ro rò rỉ cấu hình của tiến trình cha; `CODEX_HOME` chỉ được giữ làm ngoại lệ exact-name để tương thích với thư mục đăng nhập Codex CLI sẵn có.
 
-`opencode_cli` 是 experimental/limited generation backend，不支持 OpenCode serve / web / ACP / MCP / attach / `--dangerously-skip-permissions`。DSA 默认使用本机 OpenCode 的默认模型；`OPENCODE_CLI_MODEL` 只是可选模型覆盖值，配置时才传给 OpenCode `--model`。DSA 会在临时 cwd 写入最小项目 `opencode.json`，但 OpenCode resolved config 仍可能包含用户本机全局配置；运行时安全边界同时依赖 `--pure`、env denylist、prompt file 权限和 event extractor fail-closed。
+`opencode_cli` là generation backend experimental/limited, không hỗ trợ OpenCode serve / web / ACP / MCP / attach / `--dangerously-skip-permissions`. DSA mặc định dùng mô hình mặc định của OpenCode trên máy; `OPENCODE_CLI_MODEL` chỉ là giá trị ghi đè mô hình tuỳ chọn, chỉ khi cấu hình mới truyền cho OpenCode `--model`. DSA sẽ ghi một `opencode.json` dự án tối thiểu vào cwd tạm, nhưng resolved config của OpenCode vẫn có thể chứa cấu hình toàn cục trên máy người dùng; ranh giới an toàn runtime đồng thời dựa vào `--pure`, env denylist, quyền của prompt file và event extractor fail-closed.
 
-## Web 设置页路径
+## Đường đi trên trang cài đặt Web
 
-推荐优先使用 Web 设置页完成 Channels 配置：
+Khuyến nghị ưu tiên dùng trang cài đặt Web để hoàn tất cấu hình Channels:
 
-1. 打开设置页的「AI 模型配置」。
-2. 在「快速添加渠道」选择服务商预设。
-3. 填入 API Key，必要时点击「获取模型」。
-4. 选择主模型、Agent 主模型、备选模型和 Vision 模型后保存。
-5. 点击「测试连接」确认鉴权、模型名、额度和响应格式正常。
-6. 如需确认 JSON / tools / stream / vision 能力，手动勾选「运行时能力检测」后再触发；该检测会产生真实 LLM 请求，结果只代表当前账号、模型和 endpoint 的一次 best-effort 检测，不会写回 `.env`，也不会阻止保存。
+1. Mở mục «Mô hình AI» của trang cài đặt.
+2. Tại «Quick add channel», chọn preset nhà cung cấp.
+3. Điền API Key, khi cần nhấn «Fetch models».
+4. Chọn mô hình chính, mô hình chính của Agent, mô hình dự phòng và mô hình Vision rồi lưu.
+5. Nhấn «Test connection» để xác nhận xác thực, tên mô hình, hạn mức và định dạng phản hồi đều bình thường.
+6. Nếu cần xác nhận năng lực JSON / tools / stream / vision, hãy tự tích chọn «Runtime capability check» rồi mới kích hoạt; kiểm tra này sẽ tạo request LLM thật, kết quả chỉ đại diện cho một lần kiểm tra best-effort của tài khoản, mô hình và endpoint hiện tại, không ghi ngược vào `.env`, cũng không chặn việc lưu.
 
-## Channels 示例
+## Ví dụ Channels
 
-### DeepSeek 官方渠道
+### Kênh chính thức DeepSeek
 
 ```env
 LLM_CHANNELS=deepseek
@@ -71,7 +71,7 @@ LLM_DEEPSEEK_MODELS=deepseek-v4-flash,deepseek-v4-pro
 LITELLM_MODEL=deepseek/deepseek-v4-flash
 ```
 
-### OpenAI-compatible 聚合或自定义网关
+### Gateway tổng hợp hoặc tự dựng tương thích OpenAI
 
 ```env
 LLM_CHANNELS=my_proxy
@@ -82,12 +82,12 @@ LLM_MY_PROXY_API_KEY=sk-xxx
 LLM_MY_PROXY_MODELS=gpt-5.5,claude-sonnet-4-6
 ```
 
-OpenAI-compatible Base URL 只填到服务商兼容入口，不额外拼接 `/chat/completions`。本地 `.env`、Docker 和自托管脚本可以直接使用自定义 channel；GitHub Actions 需要 workflow 显式透传同名 `LLM_MY_PROXY_*` 变量。
-小米 MiMo 示例同理：适用于本地 `.env`、Docker 或自托管脚本；若在 GitHub Actions 使用 `LLM_CHANNELS=mimo`，需要在 workflow 中手动补齐 `LLM_MIMO_*` 映射后方可生效。
+Base URL tương thích OpenAI chỉ điền đến entry point tương thích của nhà cung cấp, không nối thêm `/chat/completions`. `.env` cục bộ, Docker và script tự host có thể dùng trực tiếp channel tuỳ chỉnh; GitHub Actions cần workflow truyền tường minh các biến `LLM_MY_PROXY_*` cùng tên.
+Ví dụ Xiaomi MiMo cũng tương tự: áp dụng cho `.env` cục bộ, Docker hoặc script tự host; nếu dùng `LLM_CHANNELS=mimo` trong GitHub Actions, cần tự bổ sung ánh xạ `LLM_MIMO_*` trong workflow mới có hiệu lực.
 
-### Anspire Responses API（GPT-5.6 名称为观测样本）
+### Anspire Responses API (tên GPT-5.6 là mẫu quan sát)
 
-Anspire 官方接入页公开了 `https://open-gateway.anspire.cn/v6/responses` 调用方式：<https://open.anspire.cn/model?link=sample&tab=models>。如果实时 `/models`、服务商说明和连接测试确认目标模型使用 Responses，可把模型放在同一渠道，并显式把 API Surface 设为 `responses`。下面的 `gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna` 是当前网关观测样本，不作为长期模型清单承诺：
+Trang tích hợp chính thức của Anspire công bố cách gọi `https://open-gateway.anspire.cn/v6/responses`: <https://open.anspire.cn/model?link=sample&tab=models>. Nếu `/models` realtime, mô tả của nhà cung cấp và kiểm tra kết nối xác nhận mô hình mục tiêu dùng Responses, có thể đặt các mô hình vào cùng một kênh và đặt tường minh API Surface là `responses`. `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` dưới đây là mẫu quan sát hiện tại của gateway, không phải cam kết về danh sách mô hình lâu dài:
 
 ```env
 LLM_CHANNELS=anspire
@@ -100,87 +100,87 @@ LITELLM_MODEL=openai/gpt-5.6-sol
 LITELLM_FALLBACK_MODELS=openai/gpt-5.6-terra,openai/gpt-5.6-luna
 ```
 
-这里的能力不依赖 `gpt-5.6-*` 命名：任何服务商明确声明为 Responses-only 的模型都可使用同一配置方式。模型清单和账号权限可能变化，应以服务商 `/models` 返回、官方说明及实际连接测试为准。一个渠道只能使用一种 API Surface；若还要同时使用 Anspire 的 Chat Completions 模型，请为它们建立另一个 OpenAI-compatible 渠道，不要把两类模型混在同一渠道中。Web 设置页的「测试连接」会使用当前选择的 Surface，运行时不会在失败后静默改用另一个 endpoint。
+Năng lực ở đây không phụ thuộc vào cách đặt tên `gpt-5.6-*`: bất kỳ mô hình nào được nhà cung cấp tuyên bố rõ là Responses-only đều có thể dùng cùng cách cấu hình. Danh sách mô hình và quyền tài khoản có thể thay đổi, nên căn cứ vào kết quả `/models` của nhà cung cấp, tài liệu chính thức và kiểm tra kết nối thực tế. Mỗi kênh chỉ dùng được một API Surface; nếu muốn đồng thời dùng các mô hình Chat Completions của Anspire, hãy tạo một kênh tương thích OpenAI khác cho chúng, đừng trộn hai loại mô hình trong cùng một kênh. «Test connection» trên trang cài đặt Web sẽ dùng Surface đang chọn, runtime sẽ không âm thầm chuyển sang endpoint khác sau khi thất bại.
 
-## 常用服务商预设
+## Preset nhà cung cấp thường dùng
 
-| 服务商 | 渠道名 | 协议 | Base URL | 模型示例 |
+| Nhà cung cấp | Tên kênh | Giao thức | Base URL | Ví dụ mô hình |
 | --- | --- | --- | --- | --- |
 | AIHubmix | `aihubmix` | `openai` | `https://aihubmix.com/v1` | `gpt-5.5,claude-sonnet-4-6,gemini-3.1-pro-preview` |
-| Anspire Open | `anspire` | `openai` | `https://open-gateway.anspire.cn/v6`（示例） | `Doubao-Seed-2.0-lite,Doubao-Seed-2.0-pro,qwen3.5-flash,MiniMax-M2.7`（示例） |
+| Anspire Open | `anspire` | `openai` | `https://open-gateway.anspire.cn/v6` (ví dụ) | `Doubao-Seed-2.0-lite,Doubao-Seed-2.0-pro,qwen3.5-flash,MiniMax-M2.7` (ví dụ) |
 | OpenAI | `openai` | `openai` | `https://api.openai.com/v1` | `gpt-5.5,gpt-5.4-mini` |
 | DeepSeek | `deepseek` | `deepseek` | `https://api.deepseek.com` | `deepseek-v4-flash,deepseek-v4-pro` |
-| Gemini | `gemini` | `gemini` | 留空 | `gemini-3.1-pro-preview,gemini-3-flash-preview` |
-| Anthropic Claude | `anthropic` | `anthropic` | 留空 | `claude-sonnet-4-6,claude-opus-4-7` |
+| Gemini | `gemini` | `gemini` | Để trống | `gemini-3.1-pro-preview,gemini-3-flash-preview` |
+| Anthropic Claude | `anthropic` | `anthropic` | Để trống | `claude-sonnet-4-6,claude-opus-4-7` |
 | Kimi / Moonshot | `moonshot` | `openai` | `https://api.moonshot.cn/v1` | `kimi-k2.6,kimi-k2.5` |
-| 通义千问 / DashScope | `dashscope` | `openai` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen3.6-plus,qwen3.6-flash` |
-| 智谱 GLM | `zhipu` | `openai` | `https://open.bigmodel.cn/api/paas/v4` | `glm-5.1,glm-4.7-flash` |
+| Tongyi Qianwen / DashScope | `dashscope` | `openai` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen3.6-plus,qwen3.6-flash` |
+| Zhipu GLM | `zhipu` | `openai` | `https://open.bigmodel.cn/api/paas/v4` | `glm-5.1,glm-4.7-flash` |
 | MiniMax | `minimax` | `openai` | `https://api.minimax.io/v1` | `MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed` |
-| 小米 MiMo | `mimo` | `openai` | 官方控制台提供（Actions 默认未映射） | 官方文档/控制台为准 |
-| 火山方舟 / 豆包 | `volcengine` | `openai` | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6-251015,doubao-seed-1-6-thinking-251015` |
-| 硅基流动 / SiliconFlow | `siliconflow` | `openai` | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3.2,Qwen/Qwen3-235B-A22B-Thinking-2507` |
+| Xiaomi MiMo | `mimo` | `openai` | Do console chính thức cung cấp (Actions mặc định chưa ánh xạ) | Căn cứ tài liệu/console chính thức |
+| Volcano Ark / Doubao | `volcengine` | `openai` | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6-251015,doubao-seed-1-6-thinking-251015` |
+| SiliconFlow | `siliconflow` | `openai` | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3.2,Qwen/Qwen3-235B-A22B-Thinking-2507` |
 | OpenRouter | `openrouter` | `openai` | `https://openrouter.ai/api/v1` | `~anthropic/claude-sonnet-latest,~openai/gpt-latest` |
 | Ollama | `ollama` | `ollama` | `http://127.0.0.1:11434` | `llama3.2,qwen2.5` |
 
-## 官方来源与兼容性
+## Nguồn chính thức và khả năng tương thích
 
-| 服务商 | 官方来源 | 兼容说明 |
+| Nhà cung cấp | Nguồn chính thức | Ghi chú tương thích |
 | --- | --- | --- |
-| Anspire Open | [Anspire Open](https://open.anspire.cn/?share_code=QFBC0FYC) | `ANSPIRE_API_KEYS` 在未配置更高优先级 OpenAI-compatible 来源时可用于大模型网关与搜索；页面与 `.env` 默认示例为 `openai/Doubao-Seed-2.0-lite` + `https://open-gateway.anspire.cn/v6`，是否可用以控制台与模型权限为准。 |
-| OpenAI | [模型列表](https://platform.openai.com/docs/models) | 官方模型页建议从 `gpt-5.5` 开始，低延迟/低成本场景使用 `gpt-5.4-mini` 或 `gpt-5.4-nano`。 |
-| DeepSeek | [快速开始](https://api-docs.deepseek.com/) | 官方 OpenAI Base URL 为 `https://api.deepseek.com`；`deepseek-chat` / `deepseek-reasoner` 将于 2026-07-24 弃用，当前模板直接使用 `deepseek-v4-flash` / `deepseek-v4-pro`。 |
-| Gemini | [模型列表](https://ai.google.dev/gemini-api/docs/models) | Gemini 3.1 Pro / Gemini 3 Flash 仍为 preview；如需生产稳定性，可在控制台改回 2.5 稳定模型。 |
-| Anthropic Claude | [模型概览](https://docs.anthropic.com/en/docs/about-claude/models/all-models) | Claude 当前 API ID 包含 `claude-sonnet-4-6`、`claude-opus-4-7`；Sonnet 更适合作为默认性价比入口。 |
-| Kimi / Moonshot | [Kimi K2.6 快速开始](https://platform.kimi.com/docs/guide/kimi-k2-6-quickstart)、[模型列表](https://platform.kimi.com/docs/models) | 官方推荐 `kimi-k2.6`；`kimi-k2` 系列将在 2026-05-25 下线，旧 `moonshot-v1-*` 仅保留为稳定旧工作负载选择。 |
-| 通义千问 / DashScope | [文本生成](https://help.aliyun.com/zh/model-studio/text-generation-model/) | 百炼推荐 `qwen3.6-plus`，确认效果后可用 `qwen3.6-flash` 降低成本。 |
-| 智谱 GLM | [模型概览](https://docs.bigmodel.cn/cn/guide/start/model-overview)、[GLM-5.1](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.1) | `glm-5.1` 是当前旗舰；`glm-4.7-flash` 作为轻量/免费模型示例。 |
-| MiniMax | [OpenAI API 兼容](https://platform.minimax.io/docs/api-reference/text-chat)、[获取模型列表](https://platform.minimax.io/docs/api-reference/models/openai/list-models)、[Pricing](https://platform.minimax.io/docs/guides/pricing-paygo) | 官方 OpenAI-compatible Base URL 为 `https://api.minimax.io/v1`，并列出 `MiniMax-M3`（默认，支持图片输入，官方支持最多 1M 输入上下文，pricing 区分 `<=512K` 与 `>512K` 输入两档价格）、`MiniMax-M2.7`、`MiniMax-M2.7-highspeed`，以及 Legacy 模型 `MiniMax-M2.5`。本仓库 fallback 成本估算保守按 `<=512K` 价格档注册 M3，并保留 M2.5 legacy 定价以兼容历史用户配置；中国区 Coding 工具场景可能使用 `.com`/Anthropic 专用入口，以控制台为准。 |
-| 小米 MiMo | 官方文档 / 控制台 | 当前按 OpenAI-compatible 方式接入，Base URL、模型名与权限以 MiMo 官方文档/控制台为准；`mimo` 渠道在仓库默认 workflow 中未显式映射，Actions 使用请按本文“GitHub Actions 配置”补齐自定义映射。 |
-| 火山方舟 / 豆包 | [在线推理（常规）](https://www.volcengine.com/docs/82379/2121998)、[模型列表](https://www.volcengine.com/docs/82379/1949118) | 官方示例使用 `https://ark.cn-beijing.volces.com/api/v3` 与 `doubao-seed-1-6-251015`；如使用 Coding Plan，请改用其专用 Base URL 和模型名，不要套用本表的在线推理模板。 |
-| SiliconFlow | [模型列表](https://docs.siliconflow.cn/quickstart/models)、[获取模型列表 API](https://docs.siliconflow.cn/cn/api-reference/models/get-model-list) | 平台模型实时更新且 `/models` 需要 API Key；模板只给常见新模型示例，保存前建议在 Web 设置页点击「获取模型」确认账号可见性。 |
-| OpenRouter | [Models API](https://openrouter.ai/docs/api/api-reference/models/get-models) | OpenRouter 支持 `~anthropic/claude-sonnet-latest`、`~openai/gpt-latest` 等 latest router alias；2026-05-03 的一次手动 live smoke 以 Claude Sonnet latest 作为默认示例通过，GPT latest 保留为可按账号权限切换的备选。 |
-| LiteLLM | [OpenAI-Compatible Endpoints](https://docs.litellm.ai/docs/providers/openai_compatible) | OpenAI-compatible 端点需要把运行时模型写成 `openai/<model>`，Base URL 只填到服务商兼容入口，不额外拼接 `/chat/completions`。 |
+| Anspire Open | [Anspire Open](https://open.anspire.cn/?share_code=QFBC0FYC) | `ANSPIRE_API_KEYS` có thể dùng cho gateway mô hình lớn và tìm kiếm khi chưa cấu hình nguồn tương thích OpenAI có ưu tiên cao hơn; ví dụ mặc định trên trang và trong `.env` là `openai/Doubao-Seed-2.0-lite` + `https://open-gateway.anspire.cn/v6`, có dùng được hay không căn cứ vào console và quyền mô hình. |
+| OpenAI | [Danh sách mô hình](https://platform.openai.com/docs/models) | Trang mô hình chính thức khuyên bắt đầu từ `gpt-5.5`, kịch bản độ trễ thấp/chi phí thấp dùng `gpt-5.4-mini` hoặc `gpt-5.4-nano`. |
+| DeepSeek | [Bắt đầu nhanh](https://api-docs.deepseek.com/) | Base URL OpenAI chính thức là `https://api.deepseek.com`; `deepseek-chat` / `deepseek-reasoner` sẽ bị ngừng hỗ trợ vào 2026-07-24, template hiện tại dùng trực tiếp `deepseek-v4-flash` / `deepseek-v4-pro`. |
+| Gemini | [Danh sách mô hình](https://ai.google.dev/gemini-api/docs/models) | Gemini 3.1 Pro / Gemini 3 Flash vẫn là preview; nếu cần ổn định cho production, có thể đổi lại mô hình ổn định 2.5 trên console. |
+| Anthropic Claude | [Tổng quan mô hình](https://docs.anthropic.com/en/docs/about-claude/models/all-models) | API ID hiện tại của Claude gồm `claude-sonnet-4-6`, `claude-opus-4-7`; Sonnet phù hợp hơn làm lựa chọn mặc định về hiệu năng/chi phí. |
+| Kimi / Moonshot | [Bắt đầu nhanh Kimi K2.6](https://platform.kimi.com/docs/guide/kimi-k2-6-quickstart), [Danh sách mô hình](https://platform.kimi.com/docs/models) | Chính thức khuyến nghị `kimi-k2.6`; dòng `kimi-k2` sẽ ngừng vào 2026-05-25, `moonshot-v1-*` cũ chỉ được giữ làm lựa chọn cho workload cũ ổn định. |
+| Tongyi Qianwen / DashScope | [Sinh văn bản](https://help.aliyun.com/zh/model-studio/text-generation-model/) | Bailian khuyến nghị `qwen3.6-plus`, sau khi xác nhận hiệu quả có thể dùng `qwen3.6-flash` để giảm chi phí. |
+| Zhipu GLM | [Tổng quan mô hình](https://docs.bigmodel.cn/cn/guide/start/model-overview), [GLM-5.1](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.1) | `glm-5.1` là mô hình chủ lực hiện tại; `glm-4.7-flash` làm ví dụ mô hình nhẹ/miễn phí. |
+| MiniMax | [Tương thích OpenAI API](https://platform.minimax.io/docs/api-reference/text-chat), [Lấy danh sách mô hình](https://platform.minimax.io/docs/api-reference/models/openai/list-models), [Pricing](https://platform.minimax.io/docs/guides/pricing-paygo) | Base URL tương thích OpenAI chính thức là `https://api.minimax.io/v1`, và liệt kê `MiniMax-M3` (mặc định, hỗ trợ đầu vào hình ảnh, chính thức hỗ trợ ngữ cảnh đầu vào tối đa 1M, pricing phân biệt hai mức giá đầu vào `<=512K` và `>512K`), `MiniMax-M2.7`, `MiniMax-M2.7-highspeed`, cùng mô hình Legacy `MiniMax-M2.5`. Ước tính chi phí fallback của repo này đăng ký M3 thận trọng theo mức giá `<=512K`, và giữ định giá legacy của M2.5 để tương thích cấu hình người dùng cũ; kịch bản công cụ Coding ở khu vực Trung Quốc có thể dùng entry `.com`/chuyên dụng Anthropic, căn cứ vào console. |
+| Xiaomi MiMo | Tài liệu / console chính thức | Hiện tích hợp theo cách tương thích OpenAI, Base URL, tên mô hình và quyền căn cứ vào tài liệu/console chính thức của MiMo; kênh `mimo` chưa được ánh xạ tường minh trong workflow mặc định của repo, nếu dùng trên Actions hãy bổ sung ánh xạ tuỳ chỉnh theo mục "Cấu hình GitHub Actions" của tài liệu này. |
+| Volcano Ark / Doubao | [Suy luận trực tuyến (thông thường)](https://www.volcengine.com/docs/82379/2121998), [Danh sách mô hình](https://www.volcengine.com/docs/82379/1949118) | Ví dụ chính thức dùng `https://ark.cn-beijing.volces.com/api/v3` và `doubao-seed-1-6-251015`; nếu dùng Coding Plan, hãy đổi sang Base URL và tên mô hình chuyên dụng của nó, đừng áp dụng template suy luận trực tuyến trong bảng này. |
+| SiliconFlow | [Danh sách mô hình](https://docs.siliconflow.cn/quickstart/models), [API lấy danh sách mô hình](https://docs.siliconflow.cn/cn/api-reference/models/get-model-list) | Mô hình trên nền tảng cập nhật liên tục và `/models` cần API Key; template chỉ đưa ví dụ các mô hình mới thường gặp, trước khi lưu nên nhấn «Fetch models» trên trang cài đặt Web để xác nhận tài khoản nhìn thấy mô hình. |
+| OpenRouter | [Models API](https://openrouter.ai/docs/api/api-reference/models/get-models) | OpenRouter hỗ trợ các latest router alias như `~anthropic/claude-sonnet-latest`, `~openai/gpt-latest`; một lần live smoke thủ công ngày 2026-05-03 đã thông qua với Claude Sonnet latest làm ví dụ mặc định, GPT latest được giữ làm lựa chọn thay thế có thể chuyển theo quyền tài khoản. |
+| LiteLLM | [OpenAI-Compatible Endpoints](https://docs.litellm.ai/docs/providers/openai_compatible) | Endpoint tương thích OpenAI cần viết mô hình runtime thành `openai/<model>`, Base URL chỉ điền đến entry point tương thích của nhà cung cấp, không nối thêm `/chat/completions`. |
 
-本页预设只保证配置形状与当前依赖的 OpenAI-compatible 路由规则一致；实际连通性仍取决于服务商账号权限、地域、额度和模型开通状态。当前 LiteLLM 版本约束为 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`（见 `requirements.txt`），保留历史最低版本、显式排除 PyPI 事故版本，并将上界收敛到已验证的 `<1.99.0`，避免未来大版本自动进入。
+Preset trên trang này chỉ đảm bảo hình dạng cấu hình nhất quán với quy tắc routing tương thích OpenAI của dependency hiện tại; khả năng kết nối thực tế vẫn phụ thuộc vào quyền tài khoản, khu vực, hạn mức và trạng thái kích hoạt mô hình của nhà cung cấp. Ràng buộc phiên bản LiteLLM hiện tại là `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0` (xem `requirements.txt`), giữ phiên bản tối thiểu trước đây, loại trừ tường minh các phiên bản gặp sự cố trên PyPI, và thu hẹp cận trên về `<1.99.0` đã kiểm chứng, tránh việc phiên bản lớn trong tương lai tự động được dùng.
 
-## OpenAI-compatible 与 LiteLLM 规则
+## Quy tắc tương thích OpenAI và LiteLLM
 
-- OpenAI-compatible provider 的 channel `protocol` 通常是 `openai`。
-- `LLM_<CHANNEL>_API_SURFACE` 默认是 `chat_completions`；Responses-only 模型显式设为 `responses`。Responses 渠道要求协议及每个模型的实际 LiteLLM provider 都是 `openai`；直连 provider 从当前安装的 LiteLLM registry 获取，并由系统配置 API 返回给 Web 编辑器作为共同真源。因此显式 `anthropic/`、`gemini/`、`xai/` 以及未来新增的冲突前缀都会在所有配置入口被一致识别，网关自有的 `deepseek-ai/...`、`Qwen/...` 等带斜杠模型 ID 则会规范化到 `openai/<model>`。同一个规范化公开 alias 不得跨渠道混用 Chat 与 Responses，避免 Router 在不同 Surface deployment 间负载均衡。运行时保留公开模型别名 `openai/<model>`，并通过 LiteLLM 的 `openai/responses/<model>` 桥接调用 `/responses`。
-- 该设计与主流项目的显式路由方式一致：[LiteLLM](https://github.com/BerriAI/litellm/blob/main/litellm/responses/main.py) 提供 Chat-to-Responses bridge，[OpenAI Agents SDK](https://openai.github.io/openai-agents-python/models/) 使用独立 Responses/Chat 模型类，[LangChain](https://docs.langchain.com/oss/python/integrations/chat/openai) 使用 `use_responses_api` 显式选择并仅在已知条件下自动路由。DSA 不在请求失败后猜测 endpoint，避免双请求、重复计费及掩盖真实服务端错误。
-- 运行时模型名通常写成 `openai/<model>`；例如自定义网关里的 `gpt-5.5` 可以作为 `openai/gpt-5.5` 被 LiteLLM 路由。
-- `Qwen/...`、`deepseek-ai/...` 这类是服务商或模型仓库组织名前缀，不等同于 LiteLLM provider prefix；不要因为它们包含斜杠就误判为 `provider/model` 路由。
-- Base URL 只填官方或网关给出的兼容入口，通常到 `/v1`、`/api/v3` 或厂商文档指定路径；不要手动追加 `/chat/completions`。
-- 如果使用 YAML 模式，按 LiteLLM `model_list` / `litellm_params` 的原生语义配置；YAML 有效时优先级高于 Channels。
+- `protocol` của channel cho provider tương thích OpenAI thường là `openai`.
+- `LLM_<CHANNEL>_API_SURFACE` mặc định là `chat_completions`; mô hình Responses-only đặt tường minh là `responses`. Kênh Responses yêu cầu giao thức và LiteLLM provider thực tế của từng mô hình đều là `openai`; provider kết nối trực tiếp được lấy từ LiteLLM registry đang cài, và được API cấu hình hệ thống trả về cho trình soạn thảo Web làm nguồn sự thật chung. Vì vậy các tiền tố xung đột tường minh như `anthropic/`, `gemini/`, `xai/` và các tiền tố xung đột mới trong tương lai đều được nhận diện nhất quán ở mọi entry point cấu hình, còn các model ID có dấu gạch chéo riêng của gateway như `deepseek-ai/...`, `Qwen/...` sẽ được chuẩn hoá về `openai/<model>`. Cùng một alias công khai đã chuẩn hoá không được dùng lẫn Chat và Responses giữa các kênh, tránh Router cân bằng tải giữa các deployment khác Surface. Runtime giữ alias mô hình công khai `openai/<model>`, và gọi `/responses` thông qua cầu nối `openai/responses/<model>` của LiteLLM.
+- Thiết kế này nhất quán với cách routing tường minh của các dự án phổ biến: [LiteLLM](https://github.com/BerriAI/litellm/blob/main/litellm/responses/main.py) cung cấp Chat-to-Responses bridge, [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/models/) dùng các lớp mô hình Responses/Chat độc lập, [LangChain](https://docs.langchain.com/oss/python/integrations/chat/openai) dùng `use_responses_api` để chọn tường minh và chỉ tự động route trong điều kiện đã biết. DSA không đoán endpoint sau khi request thất bại, tránh request kép, tính phí trùng và che giấu lỗi thật từ phía server.
+- Tên mô hình runtime thường viết thành `openai/<model>`; ví dụ `gpt-5.5` trong gateway tuỳ chỉnh có thể được LiteLLM route dưới dạng `openai/gpt-5.5`.
+- Các dạng `Qwen/...`, `deepseek-ai/...` là tiền tố tên tổ chức của nhà cung cấp hoặc kho mô hình, không đồng nghĩa với LiteLLM provider prefix; đừng vì chúng chứa dấu gạch chéo mà nhầm thành routing `provider/model`.
+- Base URL chỉ điền entry point tương thích do nhà cung cấp chính thức hoặc gateway đưa ra, thường đến `/v1`, `/api/v3` hoặc đường dẫn do tài liệu nhà cung cấp chỉ định; đừng tự nối thêm `/chat/completions`.
+- Nếu dùng chế độ YAML, cấu hình theo ngữ nghĩa gốc `model_list` / `litellm_params` của LiteLLM; khi YAML hợp lệ, ưu tiên cao hơn Channels.
 
-## GitHub Actions 配置
+## Cấu hình GitHub Actions
 
-仓库自带 `.github/workflows/00-daily-analysis.yml` 只会透传 workflow 中显式列出的环境变量。使用渠道模式时，先在 Repository Variables 或 Secrets 中设置 `LLM_CHANNELS`，再按渠道名补齐对应 `LLM_<CHANNEL>_*`。
+`.github/workflows/00-daily-analysis.yml` có sẵn trong repo chỉ truyền các biến môi trường được liệt kê tường minh trong workflow. Khi dùng chế độ kênh, trước tiên đặt `LLM_CHANNELS` trong Repository Variables hoặc Secrets, sau đó bổ sung `LLM_<CHANNEL>_*` tương ứng theo tên kênh.
 
-| 字段 | 建议位置 | 说明 |
+| Trường | Vị trí khuyến nghị | Ghi chú |
 | --- | --- | --- |
-| `LLM_CHANNELS` | Variables 或 Secrets | 逗号分隔渠道名，例如 `deepseek,minimax,volcengine`。 |
-| `LLM_<CHANNEL>_PROTOCOL` | Variables 或 Secrets | 非敏感，通常为 `openai`、`deepseek`、`gemini`、`anthropic` 或 `ollama`。 |
-| `LLM_<CHANNEL>_API_SURFACE` | Variables 或 Secrets | 可选；`chat_completions`（默认）或 `responses`。Responses 当前只支持 `openai` 协议。 |
-| `LLM_<CHANNEL>_BASE_URL` | Variables 或 Secrets | 非敏感时优先放 Variables；私有网关地址可放 Secrets。 |
-| `LLM_<CHANNEL>_MODELS` | Variables 或 Secrets | 非敏感模型列表，逗号分隔。 |
-| `LLM_<CHANNEL>_ENABLED` | Variables 或 Secrets | 可选，未配置时默认启用；设为 `false` 可跳过该渠道。 |
-| `LLM_<CHANNEL>_API_KEY` / `LLM_<CHANNEL>_API_KEYS` | Secrets | 密钥字段必须放 Repository Secrets；同名 Variables 不会被 workflow 读取。 |
-| `LLM_<CHANNEL>_EXTRA_HEADERS` | Secrets 或 Variables | JSON 字符串；只要包含鉴权、租户、组织或私有网关信息，就应放 Secrets。 |
-| `LITELLM_CONFIG` | Variables 或 Secrets | YAML 文件路径；配合 `LITELLM_CONFIG_YAML` 使用时，workflow 会写入该路径。 |
-| `LITELLM_CONFIG_YAML` | Secrets 优先 | YAML 内容本身可能包含私有网关或 header，建议放 Secrets。 |
-| `LLM_USAGE_HMAC_SECRET` | Secrets | 可选；只有需要跨部署比较 usage message HMAC 时才配置同一个高熵随机密钥，例如 `openssl rand -hex 32`；不要放 Variables 或提交到版本控制。 |
-| `LLM_USAGE_HMAC_KEY_VERSION` | Variables 或 Secrets | 可选；轮换 `LLM_USAGE_HMAC_SECRET` 时同步更新版本标签，避免误比较不同密钥生成的 HMAC。 |
+| `LLM_CHANNELS` | Variables hoặc Secrets | Tên kênh phân tách bằng dấu phẩy, ví dụ `deepseek,minimax,volcengine`. |
+| `LLM_<CHANNEL>_PROTOCOL` | Variables hoặc Secrets | Không nhạy cảm, thường là `openai`, `deepseek`, `gemini`, `anthropic` hoặc `ollama`. |
+| `LLM_<CHANNEL>_API_SURFACE` | Variables hoặc Secrets | Tuỳ chọn; `chat_completions` (mặc định) hoặc `responses`. Responses hiện chỉ hỗ trợ giao thức `openai`. |
+| `LLM_<CHANNEL>_BASE_URL` | Variables hoặc Secrets | Khi không nhạy cảm ưu tiên đặt ở Variables; địa chỉ gateway riêng có thể đặt ở Secrets. |
+| `LLM_<CHANNEL>_MODELS` | Variables hoặc Secrets | Danh sách mô hình không nhạy cảm, phân tách bằng dấu phẩy. |
+| `LLM_<CHANNEL>_ENABLED` | Variables hoặc Secrets | Tuỳ chọn, khi không cấu hình mặc định bật; đặt `false` để bỏ qua kênh này. |
+| `LLM_<CHANNEL>_API_KEY` / `LLM_<CHANNEL>_API_KEYS` | Secrets | Trường khoá bí mật bắt buộc đặt ở Repository Secrets; Variables cùng tên sẽ không được workflow đọc. |
+| `LLM_<CHANNEL>_EXTRA_HEADERS` | Secrets hoặc Variables | Chuỗi JSON; chỉ cần chứa thông tin xác thực, tenant, tổ chức hoặc gateway riêng thì nên đặt ở Secrets. |
+| `LITELLM_CONFIG` | Variables hoặc Secrets | Đường dẫn file YAML; khi dùng cùng `LITELLM_CONFIG_YAML`, workflow sẽ ghi vào đường dẫn này. |
+| `LITELLM_CONFIG_YAML` | Ưu tiên Secrets | Bản thân nội dung YAML có thể chứa gateway riêng hoặc header, nên đặt ở Secrets. |
+| `LLM_USAGE_HMAC_SECRET` | Secrets | Tuỳ chọn; chỉ khi cần so sánh usage message HMAC giữa các bản triển khai mới cấu hình cùng một khoá ngẫu nhiên entropy cao, ví dụ `openssl rand -hex 32`; đừng đặt ở Variables hay commit vào version control. |
+| `LLM_USAGE_HMAC_KEY_VERSION` | Variables hoặc Secrets | Tuỳ chọn; khi xoay vòng `LLM_USAGE_HMAC_SECRET` hãy cập nhật đồng thời nhãn phiên bản, tránh so sánh nhầm HMAC sinh từ các khoá khác nhau. |
 
-默认 workflow 已显式映射 `primary`、`secondary`、`aihubmix`、`anspire`、`deepseek`、`dashscope`、`zhipu`、`moonshot`、`minimax`、`volcengine`、`siliconflow`、`openrouter`、`gemini`、`anthropic`、`openai`、`ollama`、`hermes`；`mimo` 未在默认 workflow 中映射。若使用 `mimo`（或任何未列渠道名），除了在 Variables/Secrets 配置同名 `LLM_<CHANNEL>_*` 外，还需在 workflow 中同步补齐对应 env 映射；本地 `.env`、Docker 和自托管脚本不受这个限制。
+Workflow mặc định đã ánh xạ tường minh `primary`, `secondary`, `aihubmix`, `anspire`, `deepseek`, `dashscope`, `zhipu`, `moonshot`, `minimax`, `volcengine`, `siliconflow`, `openrouter`, `gemini`, `anthropic`, `openai`, `ollama`, `hermes`; `mimo` chưa được ánh xạ trong workflow mặc định. Nếu dùng `mimo` (hoặc bất kỳ tên kênh nào không có trong danh sách), ngoài việc cấu hình `LLM_<CHANNEL>_*` cùng tên trong Variables/Secrets, còn cần bổ sung ánh xạ env tương ứng trong workflow; `.env` cục bộ, Docker và script tự host không bị giới hạn này.
 
-回滚 HMAC 遥测显式配置时，可移除 `LLM_USAGE_HMAC_SECRET` 并恢复或删除 `LLM_USAGE_HMAC_KEY_VERSION`；留空后系统会回到本地生成 `.llm_usage_hmac_secret` 的默认行为。
+Khi rollback cấu hình tường minh của HMAC telemetry, có thể gỡ `LLM_USAGE_HMAC_SECRET` và khôi phục hoặc xoá `LLM_USAGE_HMAC_KEY_VERSION`; sau khi để trống, hệ thống sẽ quay về hành vi mặc định là sinh `.llm_usage_hmac_secret` cục bộ.
 
-Ollama 默认 Base URL `http://127.0.0.1:11434` 主要面向本地、Docker 或能访问该服务的 self-hosted runner。GitHub-hosted runner 通常没有本地 Ollama 服务，直接配置 `LLM_CHANNELS=ollama` 大概率会连接失败。
+Base URL mặc định của Ollama `http://127.0.0.1:11434` chủ yếu dành cho máy cục bộ, Docker hoặc self-hosted runner truy cập được dịch vụ đó. GitHub-hosted runner thường không có dịch vụ Ollama cục bộ, cấu hình trực tiếp `LLM_CHANNELS=ollama` nhiều khả năng sẽ kết nối thất bại.
 
-### Hermes 本地 HTTP generation（Phase 3）
+### Hermes local HTTP generation (Phase 3)
 
-Hermes 是 reserved 本地 HTTP generation preset，只通过 `LLM_CHANNELS=hermes` 启用。默认协议为 `openai`，默认地址为 `http://127.0.0.1:8642/v1`，默认模型为 `hermes-agent`：
+Hermes là preset generation HTTP cục bộ dạng reserved, chỉ được bật qua `LLM_CHANNELS=hermes`. Giao thức mặc định là `openai`, địa chỉ mặc định là `http://127.0.0.1:8642/v1`, mô hình mặc định là `hermes-agent`:
 
 ```env
 LLM_CHANNELS=hermes
@@ -191,59 +191,59 @@ LLM_HERMES_MODELS=hermes-agent
 LITELLM_MODEL=openai/hermes-agent
 ```
 
-Phase 3 只支持普通分析 / JSON generation，不支持 stream/SSE、tools、Vision、Agent tools、remote Hermes 或进程生命周期管理。`LLM_HERMES_API_KEY` 应来自本地 `.env`、运行时配置或 GitHub Secrets；不要写入仓库。Hermes 只允许 loopback `/v1` endpoint，`localhost` 会按 `127.0.0.1` 规范化，`LLM_HERMES_API_KEYS` 与 `LLM_HERMES_EXTRA_HEADERS` 不受支持。Web 设置页保存 reserved Hermes 渠道时会清空这两个旧字段并显示 warning；恢复旧值请使用 `.env` 备份、Git 历史或桌面端导出备份，但非空多 Key / Extra Headers 仍会被后端拒绝。
+Phase 3 chỉ hỗ trợ phân tích thông thường / JSON generation, không hỗ trợ stream/SSE, tools, Vision, Agent tools, Hermes từ xa hay quản lý vòng đời tiến trình. `LLM_HERMES_API_KEY` nên đến từ `.env` cục bộ, cấu hình runtime hoặc GitHub Secrets; đừng ghi vào repo. Hermes chỉ cho phép endpoint loopback `/v1`, `localhost` sẽ được chuẩn hoá thành `127.0.0.1`, `LLM_HERMES_API_KEYS` và `LLM_HERMES_EXTRA_HEADERS` không được hỗ trợ. Khi trang cài đặt Web lưu kênh Hermes reserved sẽ xoá trắng hai trường cũ này và hiển thị warning; để khôi phục giá trị cũ hãy dùng bản sao lưu `.env`, lịch sử Git hoặc bản sao lưu xuất từ desktop, nhưng nhiều Key / Extra Headers không rỗng vẫn sẽ bị backend từ chối.
 
-在 GitHub Actions 中，GitHub-hosted runner 的 `127.0.0.1` 是 runner 自身，不是用户电脑。只有 self-hosted runner 或同机服务能访问本地 Hermes；否则会连接失败。
+Trong GitHub Actions, `127.0.0.1` của GitHub-hosted runner là chính runner, không phải máy tính của người dùng. Chỉ self-hosted runner hoặc dịch vụ trên cùng máy mới truy cập được Hermes cục bộ; nếu không sẽ kết nối thất bại.
 
-## 常见错误与处理建议
+## Lỗi thường gặp và đề xuất xử lý
 
-| `details.reason` / 现象 | 常见原因 | 建议处理 |
+| `details.reason` / Hiện tượng | Nguyên nhân thường gặp | Đề xuất xử lý |
 | --- | --- | --- |
-| `missing_api_key` | API Key 为空，或 `API_KEYS` 逗号分隔后没有任何非空片段。 | 填入至少一个有效 key；本地 Ollama 或 localhost 兼容服务除外。 |
-| `api_key_rejected` | 服务商返回 401 / 403，key 无效、权限不足或项目未开通。 | 重新复制 key，检查账号项目、组织、区域和模型权限。 |
-| `insufficient_balance` | 余额不足、账单未开通或套餐额度耗尽。 | 到服务商控制台确认余额、账单状态和模型套餐。 |
-| `quota_exceeded` | 账号或组织配额耗尽。 | 检查套餐、项目额度、组织额度和服务商账单页。 |
-| `rate_limit` | RPM / TPM / 并发限制触发。 | 降低并发，换轻量模型，或在控制台提升限额。 |
-| `timeout` | 请求超时，可能是网络慢、服务商响应慢或本地服务无响应。 | 检查代理、防火墙、Base URL、模型冷启动和 timeout 设置。 |
-| `dns_error` | 域名无法解析。 | 检查 Base URL 拼写、DNS、代理和运行环境网络。 |
-| `tls_error` | TLS 证书、代理或中间人证书异常。 | 检查 HTTPS 证书链、公司代理、自签证书和系统时间。 |
-| `connection_refused` | 目标端口无服务，或本地服务未启动。 | 检查 Base URL、端口、防火墙；Ollama 确认本机或 runner 能访问服务。 |
-| `endpoint_not_found` | `/models` 或 chat endpoint 路径不存在。 | 确认 Base URL 是否填到兼容入口，不要多拼或少拼厂商要求的路径。 |
-| `invalid_url` | base_url 包含不受支持形态（空白/控制字符、反斜杠、`userinfo@host` 等）或解析语义不安全。 | 清理 `LLM_<CHANNEL>_BASE_URL`（建议先置空/删除该变量），保持 provider 默认入口；如需固定网关请先按官方兼容示例填写。 |
-| `model_access_denied` | 基于已观测 provider 文案的 best-effort 模型可用性归类：模型可能被禁用、未开通、账号不可见或当前 key 无权限访问。 | 先查看测试结果里的“本次测试模型”，在服务商控制台确认该模型已开通；必要时调整模型顺序、移除不可用模型，或点击「获取模型」核对账号可见模型。 |
-| `provider_blocked` | 服务商或中转网关明确拦截了本次请求，可能来自账号风控、地域、请求来源、模型权限、代理商策略或内容安全策略。 | 先查看测试结果里的“本次测试模型”和服务商控制台日志；检查账号/项目状态、地域或来源限制、网关策略和内容安全规则，而不是优先排查 Base URL、TLS 或本地网络。 |
-| `provider_prefix_mismatch` | LiteLLM provider prefix 与渠道协议不匹配。 | OpenAI-compatible 渠道通常使用 `openai/<model>`；不要把 `Qwen/...`、`deepseek-ai/...` 误当 provider prefix。 |
-| `non_json` | 服务商返回非 JSON 或代理返回 HTML / 文本错误页。 | 检查 Base URL、网关路径、代理错误页和 Chat Completions 兼容入口。 |
-| `null_response` | LiteLLM 没有返回可解析响应对象。 | 检查 provider 是否兼容 Chat Completions，必要时换模型或 endpoint 重试。 |
-| `null_content` | Chat completion 返回成功但 `content` 为空。 | 换用兼容文本输出的模型，或检查是否强制 tool / vision 响应。 |
-| `malformed_choices` | 响应缺少兼容的 `choices` 结构。 | 确认 endpoint 是 Chat Completions 兼容接口，不是 Embeddings、Responses 或其它协议入口。 |
-| `capability_unsupported` | JSON / tools / stream / vision smoke 参数不被当前模型或 endpoint 支持。 | 换支持该能力的模型，或把结果视为当前账号、模型和 endpoint 的一次能力诊断，不代表 provider 全局不支持。 |
-| `unknown_error` | 服务商或客户端抛出未能细分的异常。 | 先查看 `details.message` / 日志中的原始错误，再按网络、鉴权、模型名和额度逐项排查。 |
+| `missing_api_key` | API Key rỗng, hoặc `API_KEYS` sau khi tách theo dấu phẩy không còn đoạn nào không rỗng. | Điền ít nhất một key hợp lệ; trừ Ollama cục bộ hoặc dịch vụ tương thích localhost. |
+| `api_key_rejected` | Nhà cung cấp trả về 401 / 403, key không hợp lệ, thiếu quyền hoặc dự án chưa được kích hoạt. | Sao chép lại key, kiểm tra dự án, tổ chức, khu vực và quyền mô hình của tài khoản. |
+| `insufficient_balance` | Số dư không đủ, chưa kích hoạt thanh toán hoặc đã hết hạn mức gói. | Vào console của nhà cung cấp xác nhận số dư, trạng thái thanh toán và gói mô hình. |
+| `quota_exceeded` | Hết hạn mức của tài khoản hoặc tổ chức. | Kiểm tra gói, hạn mức dự án, hạn mức tổ chức và trang thanh toán của nhà cung cấp. |
+| `rate_limit` | Chạm giới hạn RPM / TPM / đồng thời. | Giảm đồng thời, đổi sang mô hình nhẹ, hoặc nâng hạn mức trên console. |
+| `timeout` | Request quá thời gian, có thể do mạng chậm, nhà cung cấp phản hồi chậm hoặc dịch vụ cục bộ không phản hồi. | Kiểm tra proxy, tường lửa, Base URL, khởi động nguội của mô hình và cài đặt timeout. |
+| `dns_error` | Không phân giải được tên miền. | Kiểm tra chính tả Base URL, DNS, proxy và mạng của môi trường chạy. |
+| `tls_error` | Chứng chỉ TLS, proxy hoặc chứng chỉ trung gian bất thường. | Kiểm tra chuỗi chứng chỉ HTTPS, proxy công ty, chứng chỉ tự ký và thời gian hệ thống. |
+| `connection_refused` | Cổng đích không có dịch vụ, hoặc dịch vụ cục bộ chưa khởi động. | Kiểm tra Base URL, cổng, tường lửa; với Ollama xác nhận máy cục bộ hoặc runner truy cập được dịch vụ. |
+| `endpoint_not_found` | Đường dẫn `/models` hoặc chat endpoint không tồn tại. | Xác nhận Base URL đã điền đến entry point tương thích, không nối thừa hay thiếu đường dẫn nhà cung cấp yêu cầu. |
+| `invalid_url` | base_url chứa dạng không được hỗ trợ (khoảng trắng/ký tự điều khiển, dấu gạch chéo ngược, `userinfo@host`, v.v.) hoặc ngữ nghĩa phân tích không an toàn. | Dọn dẹp `LLM_<CHANNEL>_BASE_URL` (khuyến nghị để trống/xoá biến này trước), giữ entry point mặc định của provider; nếu cần cố định gateway hãy điền theo ví dụ tương thích chính thức trước. |
+| `model_access_denied` | Phân loại khả dụng mô hình best-effort dựa trên thông điệp provider đã quan sát: mô hình có thể bị vô hiệu hoá, chưa kích hoạt, tài khoản không nhìn thấy hoặc key hiện tại không có quyền truy cập. | Trước tiên xem "Model tested" trong kết quả kiểm tra, xác nhận mô hình đã được kích hoạt trên console của nhà cung cấp; khi cần điều chỉnh thứ tự mô hình, gỡ mô hình không dùng được, hoặc nhấn «Fetch models» để đối chiếu các mô hình tài khoản nhìn thấy. |
+| `provider_blocked` | Nhà cung cấp hoặc gateway trung chuyển đã chặn rõ ràng request lần này, có thể do kiểm soát rủi ro tài khoản, khu vực, nguồn request, quyền mô hình, chính sách đại lý hoặc chính sách an toàn nội dung. | Trước tiên xem "Model tested" trong kết quả kiểm tra và log trên console của nhà cung cấp; kiểm tra trạng thái tài khoản/dự án, giới hạn khu vực hoặc nguồn, chính sách gateway và quy tắc an toàn nội dung, thay vì ưu tiên rà soát Base URL, TLS hay mạng cục bộ. |
+| `provider_prefix_mismatch` | LiteLLM provider prefix không khớp với giao thức kênh. | Kênh tương thích OpenAI thường dùng `openai/<model>`; đừng nhầm `Qwen/...`, `deepseek-ai/...` là provider prefix. |
+| `non_json` | Nhà cung cấp trả về không phải JSON hoặc proxy trả về trang lỗi HTML / văn bản. | Kiểm tra Base URL, đường dẫn gateway, trang lỗi của proxy và entry point tương thích Chat Completions. |
+| `null_response` | LiteLLM không trả về đối tượng phản hồi phân tích được. | Kiểm tra provider có tương thích Chat Completions không, khi cần đổi mô hình hoặc endpoint rồi thử lại. |
+| `null_content` | Chat completion trả về thành công nhưng `content` rỗng. | Đổi sang mô hình tương thích đầu ra văn bản, hoặc kiểm tra xem có đang ép phản hồi tool / vision không. |
+| `malformed_choices` | Phản hồi thiếu cấu trúc `choices` tương thích. | Xác nhận endpoint là giao diện tương thích Chat Completions, không phải Embeddings, Responses hay entry point giao thức khác. |
+| `capability_unsupported` | Tham số smoke JSON / tools / stream / vision không được mô hình hoặc endpoint hiện tại hỗ trợ. | Đổi sang mô hình hỗ trợ năng lực đó, hoặc coi kết quả là một lần chẩn đoán năng lực cho tài khoản, mô hình và endpoint hiện tại, không có nghĩa provider không hỗ trợ trên toàn cục. |
+| `unknown_error` | Nhà cung cấp hoặc client ném ra ngoại lệ chưa phân loại chi tiết được. | Trước tiên xem lỗi gốc trong `details.message` / log, rồi rà soát lần lượt mạng, xác thực, tên mô hình và hạn mức. |
 
-完整分类逻辑以 `src/services/system_config_service.py` 中的错误分类实现为准。
+Logic phân loại đầy đủ căn cứ vào phần triển khai phân loại lỗi trong `src/services/system_config_service.py`.
 
-`model_access_denied` 不是跨 provider 的官方错误码映射。该分类的可复核依据包括：
+`model_access_denied` không phải ánh xạ mã lỗi chính thức xuyên provider. Căn cứ có thể kiểm chứng lại của phân loại này gồm:
 
-- SiliconFlow 官方错误处理文档要求接口错误排查时记录 HTTP 错误码和 `message`，说明 403 表示余额不足或权限不够，其他情况参考报错 `message`，并建议换一个模型确认问题是否仍存在（中文：<https://docs.siliconflow.cn/cn/faqs/error-code>；英文：<https://docs.siliconflow.cn/en/faqs/error-code>）。
-- Issue #1208 中真实脱敏样例来自 SiliconFlow / OpenAI Compatible 渠道测试，经 LiteLLM 返回 `litellm.APIError: APIError: OpenAIException - Model disabled.`。
-- 线上复核记录（2026-05-06T16:21:21Z）：在 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0` 约束下，本地验证环境为 Python `3.13.12`、LiteLLM `1.82.3`、Base URL `https://api.siliconflow.cn/v1`、模型 `Qwen/Qwen3-235B-A22B-Thinking-2507`。直连 SiliconFlow Chat Completions 返回 HTTP `403`，响应体为 `{"code":30003,"message":"Model disabled.","data":null}`；同一模型通过 LiteLLM `completion(model="openai/Qwen/Qwen3-235B-A22B-Thinking-2507")` 返回 `APIError: OpenAIException - Model disabled.`。
+- Tài liệu xử lý lỗi chính thức của SiliconFlow yêu cầu khi rà soát lỗi giao diện phải ghi lại mã lỗi HTTP và `message`, giải thích 403 nghĩa là số dư không đủ hoặc không đủ quyền, các trường hợp khác tham khảo `message` báo lỗi, và khuyên đổi sang mô hình khác để xác nhận vấn đề có còn tồn tại không (tiếng Trung: <https://docs.siliconflow.cn/cn/faqs/error-code>; tiếng Anh: <https://docs.siliconflow.cn/en/faqs/error-code>).
+- Mẫu thật đã che thông tin nhạy cảm trong Issue #1208 đến từ kiểm tra kênh SiliconFlow / OpenAI Compatible, qua LiteLLM trả về `litellm.APIError: APIError: OpenAIException - Model disabled.`.
+- Bản ghi kiểm chứng trực tuyến (2026-05-06T16:21:21Z): dưới ràng buộc `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`, môi trường kiểm chứng cục bộ là Python `3.13.12`, LiteLLM `1.82.3`, Base URL `https://api.siliconflow.cn/v1`, mô hình `Qwen/Qwen3-235B-A22B-Thinking-2507`. Gọi trực tiếp SiliconFlow Chat Completions trả về HTTP `403`, thân phản hồi là `{"code":30003,"message":"Model disabled.","data":null}`; cùng mô hình đó qua LiteLLM `completion(model="openai/Qwen/Qwen3-235B-A22B-Thinking-2507")` trả về `APIError: OpenAIException - Model disabled.`.
 
-因此当前运行时把该已观测 provider `message` 作为 best-effort 模型可用性诊断，而不是把它声明为官方跨 provider 错误码。实现仅在错误文本同时包含 `model` 和明确权限、禁用或不可用信号时进入该诊断；未覆盖或语义不同的 provider 文案会继续走既有兜底诊断。`provider_blocked` 同样是基于明确拦截文案的 best-effort 诊断，用于区分服务商/网关策略拦截与本地网络、TLS 或模型不可用问题。
+Vì vậy runtime hiện tại coi `message` provider đã quan sát này là chẩn đoán khả dụng mô hình best-effort, chứ không tuyên bố đó là mã lỗi chính thức xuyên provider. Phần triển khai chỉ đi vào chẩn đoán này khi văn bản lỗi đồng thời chứa `model` và tín hiệu rõ ràng về quyền, vô hiệu hoá hoặc không khả dụng; thông điệp provider chưa được bao phủ hoặc có ngữ nghĩa khác sẽ tiếp tục đi theo chẩn đoán dự phòng sẵn có. `provider_blocked` cũng là chẩn đoán best-effort dựa trên thông điệp chặn rõ ràng, dùng để phân biệt việc bị chính sách của nhà cung cấp/gateway chặn với vấn đề mạng cục bộ, TLS hoặc mô hình không khả dụng.
 
-## 运行时能力检测边界
+## Ranh giới kiểm tra năng lực runtime
 
-- JSON / tools / stream / vision smoke 必须在 Web 中显式触发。
-- 检测会产生真实 LLM 请求，可能带来 token / 图像输入费用、RPM/TPM 限流、余额不足或超时。
-- 检测结果只代表当前账号、模型和 endpoint 的一次 best-effort 运行时结果。
-- 检测结果不会写回 `.env`，也不会阻止保存配置。
-- 能力检测失败不等于 provider 全局不支持；失败可能来自账号权限、模型未开通、endpoint 区域、余额、服务商兼容层或 LiteLLM 转换路径。
-- 当前实现未对所有真实 provider 做在线 smoke，兼容依据是 `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0`（见 `requirements.txt`）、[LiteLLM Python SDK / OpenAI I/O format](https://docs.litellm.ai/)、[LiteLLM OpenAI-compatible 路由](https://docs.litellm.ai/docs/providers/openai_compatible)，以及 OpenAI Chat Completions 的 [JSON mode](https://platform.openai.com/docs/guides/structured-outputs?api-mode=chat)、[tool calling](https://platform.openai.com/docs/guides/function-calling?api-mode=chat)、[streaming](https://platform.openai.com/docs/guides/streaming-responses?api-mode=chat) 和 [vision input](https://platform.openai.com/docs/guides/images-vision?api-mode=chat) 请求形状。
+- Smoke JSON / tools / stream / vision phải được kích hoạt tường minh trên Web.
+- Kiểm tra sẽ tạo request LLM thật, có thể phát sinh phí token / đầu vào hình ảnh, giới hạn RPM/TPM, số dư không đủ hoặc timeout.
+- Kết quả kiểm tra chỉ đại diện cho một lần kết quả runtime best-effort của tài khoản, mô hình và endpoint hiện tại.
+- Kết quả kiểm tra không ghi ngược vào `.env`, cũng không chặn việc lưu cấu hình.
+- Kiểm tra năng lực thất bại không có nghĩa provider không hỗ trợ trên toàn cục; thất bại có thể đến từ quyền tài khoản, mô hình chưa kích hoạt, khu vực endpoint, số dư, lớp tương thích của nhà cung cấp hoặc đường chuyển đổi của LiteLLM.
+- Triển khai hiện tại chưa chạy smoke trực tuyến với mọi provider thật, căn cứ tương thích là `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0` (xem `requirements.txt`), [LiteLLM Python SDK / OpenAI I/O format](https://docs.litellm.ai/), [routing tương thích OpenAI của LiteLLM](https://docs.litellm.ai/docs/providers/openai_compatible), cùng hình dạng request [JSON mode](https://platform.openai.com/docs/guides/structured-outputs?api-mode=chat), [tool calling](https://platform.openai.com/docs/guides/function-calling?api-mode=chat), [streaming](https://platform.openai.com/docs/guides/streaming-responses?api-mode=chat) và [vision input](https://platform.openai.com/docs/guides/images-vision?api-mode=chat) của OpenAI Chat Completions.
 
-## 回滚方式
+## Cách rollback
 
-- Web 设置页：删除或禁用对应 channel，重新选择旧的主模型 / Agent 模型 / fallback。
-- `.env`：恢复备份中的 `LLM_*`、`LITELLM_MODEL`、`AGENT_LITELLM_MODEL`、`VISION_MODEL`、`LITELLM_FALLBACK_MODELS`。
-- 从 Channels 回到 legacy：删除或清空 `LLM_CHANNELS`，保留 legacy provider key 和 `LITELLM_MODEL`。
-- 从 YAML 回到 Channels / legacy：移除 `LITELLM_CONFIG` / `LITELLM_CONFIG_YAML`，重启后下层配置重新生效。
-- WebUI / 桌面端：使用系统设置中导出的配置备份恢复。
-- PR 回滚：revert 对应 docs PR；P4 不涉及配置、数据或代码迁移。
+- Trang cài đặt Web: xoá hoặc tắt channel tương ứng, chọn lại mô hình chính / mô hình Agent / fallback cũ.
+- `.env`: khôi phục `LLM_*`, `LITELLM_MODEL`, `AGENT_LITELLM_MODEL`, `VISION_MODEL`, `LITELLM_FALLBACK_MODELS` từ bản sao lưu.
+- Từ Channels quay về legacy: xoá hoặc để trống `LLM_CHANNELS`, giữ legacy provider key và `LITELLM_MODEL`.
+- Từ YAML quay về Channels / legacy: gỡ `LITELLM_CONFIG` / `LITELLM_CONFIG_YAML`, sau khi khởi động lại cấu hình tầng dưới có hiệu lực trở lại.
+- WebUI / desktop: dùng bản sao lưu cấu hình đã xuất trong cài đặt hệ thống để khôi phục.
+- Rollback PR: revert docs PR tương ứng; P4 không liên quan đến migrate cấu hình, dữ liệu hay code.

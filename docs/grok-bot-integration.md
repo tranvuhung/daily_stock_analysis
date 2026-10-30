@@ -1,28 +1,28 @@
-# Grok Bot 集成说明
+# Hướng dẫn tích hợp Grok Bot
 
-本文说明 [daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis)（DSA）如何对接 **2026-08-11** 上线的 [Grok Bot](https://x.ai/bot)（xAI 的 AI teammate 产品，不是普通 Grok 聊天）。
+Tài liệu này mô tả cách [daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis) (DSA) kết nối với [Grok Bot](https://x.ai/bot) ra mắt ngày **2026-08-11** (sản phẩm AI teammate của xAI, không phải trò chuyện Grok thông thường).
 
-不新增 API、环境变量、provider 或运行时分支。Grok Bot 只消费现有 REST / Skill 契约。
+Không thêm API, biến môi trường, provider hay nhánh runtime mới. Grok Bot chỉ dùng các hợp đồng REST / Skill hiện có.
 
-## 先分清两条路径
+## Trước hết, phân biệt hai hướng
 
-| 路径 | 是什么 | 怎么配 | 不是什么 |
+| Hướng | Là gì | Cấu hình thế nào | Không phải là |
 | --- | --- | --- | --- |
-| **Grok 当分析模型** | LiteLLM 直连 `xai/*`，DSA 用 Grok 写报告 | `XAI_API_KEY` + `LITELLM_MODEL=xai/<官方模型ID>`，见 [LLM 配置指南](LLM_CONFIG_GUIDE.md) | 不是 Grok Bot 产品 |
-| **Grok Bot 当队友** | 带持久云电脑、Skills、Routines、MCP/Connectors、computer use 的 teammate | Bot 调 DSA 已部署的 HTTP API，或在其电脑上跑 `python main.py` | 不要把 Bot 配成 `LITELLM_MODEL` |
+| **Grok làm mô hình phân tích** | LiteLLM kết nối trực tiếp `xai/*`, DSA dùng Grok để viết báo cáo | `XAI_API_KEY` + `LITELLM_MODEL=xai/<ID mô hình chính thức>`, xem [Hướng dẫn cấu hình LLM](LLM_CONFIG_GUIDE.md) | Không phải sản phẩm Grok Bot |
+| **Grok Bot làm đồng đội** | Teammate có máy tính đám mây lâu dài, Skills, Routines, MCP/Connectors, computer use | Bot gọi HTTP API của DSA đã triển khai, hoặc chạy `python main.py` trên máy của nó | Đừng cấu hình Bot thành `LITELLM_MODEL` |
 
-两条路径可以同时用：DSA 用 `xai/grok-*` 做分析，Grok Bot 再来读报告 / `DecisionSignal`。
+Có thể dùng đồng thời cả hai hướng: DSA dùng `xai/grok-*` để phân tích, rồi Grok Bot đọc báo cáo / `DecisionSignal`.
 
-## 推荐对接顺序
+## Thứ tự kết nối khuyến nghị
 
-1. 先让 DSA API 长期可访问：`python main.py --serve-only` 或 Docker。GitHub Actions 只做定时任务，不长期暴露 API。
-2. 在 Grok Bot 里放一条 Skill（可直接改 [openclaw Skill](openclaw-skill-integration.md) 的 `SKILL.md` 示例，或用 [`docs/examples/grok_bot/SKILL.md`](examples/grok_bot/SKILL.md)）。
-3. 需要盘中盯盘 / 早报时，用 Bot Routine 调 `DecisionSignal` 查询，而不是反复跑完整分析。
-4. 只有 Bot 已经能稳定调通 HTTP 之后，才考虑把同一组接口挂到 MCP Connector。本仓库 **P0 不提供 MCP server**。
+1. Trước tiên để DSA API truy cập được lâu dài: `python main.py --serve-only` hoặc Docker. GitHub Actions chỉ chạy tác vụ định kỳ, không mở API lâu dài.
+2. Đặt một Skill vào Grok Bot (có thể sửa trực tiếp ví dụ `SKILL.md` của [openclaw Skill](openclaw-skill-integration.md), hoặc dùng [`docs/examples/grok_bot/SKILL.md`](examples/grok_bot/SKILL.md)).
+3. Khi cần theo dõi trong phiên / bản tin sáng, dùng Bot Routine để truy vấn `DecisionSignal`, thay vì chạy lại toàn bộ phân tích nhiều lần.
+4. Chỉ khi Bot đã gọi HTTP ổn định, mới cân nhắc gắn cùng nhóm endpoint đó vào MCP Connector. Repo này **ở P0 không cung cấp MCP server**.
 
-## Skill：触发个股分析
+## Skill: kích hoạt phân tích từng mã
 
-与 openclaw 相同的主入口。Bot / Routine **默认 `async_mode: true`**：
+Cùng entry point chính với openclaw. Bot / Routine **mặc định `async_mode: true`**:
 
 ```http
 POST {DSA_BASE_URL}/api/v1/analysis/analyze
@@ -36,62 +36,62 @@ Content-Type: application/json
 }
 ```
 
-- 异步：返回 202 + `task_id`，再 `GET /api/v1/analysis/status/{task_id}` 直到 `status: completed`。完成报告在 `result.report`（`TaskStatus.result` 是 `AnalysisResultResponse`），不要读响应根上的 `report`。
-- 不要在同步超时后改发异步重跑。同步超时后服务端 `_handle_sync_analysis` 仍会继续跑且不进 `TaskQueue`，再发 `async_mode: true` 会绕过队列去重，造成重复 LLM 费用与推送。
-- 仅当 HTTP 超时 ≥300 秒且用户在等单次结果时，才用 `async_mode: false`。同步响应的报告在根级 `report`。
-- 健康检查：`GET /api/health`。
-- 问股 Agent（需 `AGENT_MODE=true`）：`POST /api/v1/agent/chat`。
+- Bất đồng bộ: trả về 202 + `task_id`, sau đó `GET /api/v1/analysis/status/{task_id}` cho tới khi `status: completed`. Báo cáo hoàn chỉnh nằm ở `result.report` (`TaskStatus.result` là `AnalysisResultResponse`), đừng đọc `report` ở gốc response.
+- Đừng chuyển sang gửi lại bất đồng bộ sau khi đồng bộ bị timeout. Sau khi đồng bộ timeout, `_handle_sync_analysis` phía server vẫn tiếp tục chạy và không vào `TaskQueue`; gửi thêm `async_mode: true` sẽ vượt qua cơ chế khử trùng lặp của hàng đợi, gây tốn phí LLM và thông báo trùng lặp.
+- Chỉ dùng `async_mode: false` khi HTTP timeout ≥300 giây và người dùng đang chờ một kết quả duy nhất. Báo cáo của response đồng bộ nằm ở `report` cấp gốc.
+- Kiểm tra sức khoẻ: `GET /api/health`.
+- Agent hỏi đáp cổ phiếu (cần `AGENT_MODE=true`): `POST /api/v1/agent/chat`.
 
-结果读取约定（与 openclaw Skill 一致，避免平行字段）：
+Quy ước đọc kết quả (thống nhất với openclaw Skill, tránh trường song song):
 
-- 自由文本：`report.summary.operation_advice`、`trend_prediction`、`analysis_summary`（异步前缀 `result.`）
-- 结构化动作：可选 `action` / `action_label`（八态 `buy|add|hold|reduce|sell|watch|avoid|alert`）
-- 旧历史缺字段时回退 `operation_advice`；旧三态统计仍以 `decision_type` 为准
+- Văn bản tự do: `report.summary.operation_advice`, `trend_prediction`, `analysis_summary` (bất đồng bộ thì thêm tiền tố `result.`)
+- Hành động có cấu trúc: tuỳ chọn `action` / `action_label` (tám trạng thái `buy|add|hold|reduce|sell|watch|avoid|alert`)
+- Lịch sử cũ thiếu trường thì fallback về `operation_advice`; thống kê ba trạng thái cũ vẫn lấy `decision_type` làm chuẩn
 
-Grok Bot Skill 正文见 [`docs/examples/grok_bot/SKILL.md`](examples/grok_bot/SKILL.md)，也可复用 [openclaw Skill](openclaw-skill-integration.md) 示例。环境变量统一为 `DSA_BASE_URL`。
+Nội dung Grok Bot Skill xem tại [`docs/examples/grok_bot/SKILL.md`](examples/grok_bot/SKILL.md), cũng có thể dùng lại ví dụ [openclaw Skill](openclaw-skill-integration.md). Biến môi trường thống nhất là `DSA_BASE_URL`.
 
-## Skill：大盘复盘
+## Skill: tổng kết thị trường
 
-`POST {DSA_BASE_URL}/api/v1/analysis/market-review` 固定返回 202 接受体 + `task_id`，不是复盘正文。请求体可传 `send_notification`、`region`。
+`POST {DSA_BASE_URL}/api/v1/analysis/market-review` luôn trả về body chấp nhận 202 + `task_id`, không phải nội dung tổng kết. Request body có thể truyền `send_notification`, `region`.
 
-轮询 `GET /api/v1/analysis/status/{task_id}` 直到 `status: completed`，从 `TaskStatus` 顶层读 `market_review_report` 或 `market_review_payload`（不在 `result.report`）。
+Polling `GET /api/v1/analysis/status/{task_id}` cho tới khi `status: completed`, đọc `market_review_report` hoặc `market_review_payload` ở cấp trên cùng của `TaskStatus` (không nằm trong `result.report`).
 
-## Routine：消费 DecisionSignal
+## Routine: dùng DecisionSignal
 
-不要让 Routine 每次都重跑分析。公开查询口：
+Đừng để Routine chạy lại phân tích mỗi lần. Các endpoint truy vấn công khai:
 
-| 用途 | 接口 |
+| Mục đích | Endpoint |
 | --- | --- |
-| 某股最新 active 信号 | `GET /api/v1/decision-signals/latest/{stock_code}` |
-| 分页筛选 | `GET /api/v1/decision-signals` |
-| 后验统计 | `GET /api/v1/decision-signals/outcomes/stats` |
-| 有用 / 无用反馈 | `GET/PUT /api/v1/decision-signals/{signal_id}/feedback` |
+| Tín hiệu active mới nhất của một mã | `GET /api/v1/decision-signals/latest/{stock_code}` |
+| Lọc có phân trang | `GET /api/v1/decision-signals` |
+| Thống kê hậu kiểm | `GET /api/v1/decision-signals/outcomes/stats` |
+| Phản hồi hữu ích / vô ích | `GET/PUT /api/v1/decision-signals/{signal_id}/feedback` |
 
-字段与生命周期见 [DecisionSignal 专题](decision-signals.md)。`DecisionSignal` 只记录建议，不执行下单或调仓。
+Trường và vòng đời xem [chuyên đề DecisionSignal](decision-signals.md). `DecisionSignal` chỉ ghi nhận khuyến nghị, không đặt lệnh hay điều chỉnh danh mục.
 
-需要给 Bot 低敏上下文时，用 [AnalysisContextPack](analysis-context-pack.md) 的公开 overview，不要把完整 `context_snapshot` 塞进 Skill 提示词。
+Khi cần cung cấp ngữ cảnh ít nhạy cảm cho Bot, dùng overview công khai của [AnalysisContextPack](analysis-context-pack.md), đừng nhét toàn bộ `context_snapshot` vào prompt của Skill.
 
 ## MCP / Connector / computer use
 
-- **MCP**：把上表 REST 包成 tool 即可（`analyze_stock`、`get_latest_signal`、`market_review`）。本仓库暂不内置 MCP server，以免和 FastAPI 契约双源漂移。
-- **Connectors**：Grok Bot 可登录邮件等；DSA 自己的通知渠道仍走 `.env` 里已有的 webhook，不必经 Bot 转发。
-- **Computer use**：仅当 Bot 的云电脑里已经 clone 并配好 `.env` 时，才适合跑 `python main.py --stocks HPG,FPT` 或 `python main.py --market-review`。默认仍推荐 HTTP，便于鉴权、超时和异步任务。
+- **MCP**: chỉ cần đóng gói các REST ở bảng trên thành tool (`analyze_stock`, `get_latest_signal`, `market_review`). Repo này tạm thời không tích hợp sẵn MCP server, để tránh trôi lệch hai nguồn với hợp đồng FastAPI.
+- **Connectors**: Grok Bot có thể đăng nhập email v.v.; các kênh thông báo của chính DSA vẫn dùng webhook đã có trong `.env`, không cần chuyển tiếp qua Bot.
+- **Computer use**: chỉ khi máy tính đám mây của Bot đã clone và cấu hình xong `.env` thì mới phù hợp để chạy `python main.py --stocks HPG,FPT` hoặc `python main.py --market-review`. Mặc định vẫn khuyến nghị HTTP, thuận tiện cho xác thực, timeout và tác vụ bất đồng bộ.
 
-## 认证
+## Xác thực
 
-默认 DSA API 无需认证。若 `ADMIN_AUTH_ENABLED=true`，当前只支持登录后的 Cookie，**不支持 Bearer Token**。Grok Bot 若只能带 `Authorization: Bearer`，先保持 API 不鉴权并限制监听网段，或在反代层做独立鉴权；不要把 `XAI_API_KEY` 当成 DSA API 的鉴权密钥。
+Mặc định DSA API không cần xác thực. Nếu `ADMIN_AUTH_ENABLED=true`, hiện chỉ hỗ trợ Cookie sau khi đăng nhập, **không hỗ trợ Bearer Token**. Nếu Grok Bot chỉ gửi được `Authorization: Bearer`, hãy giữ API không xác thực và giới hạn dải mạng lắng nghe, hoặc làm xác thực riêng ở tầng reverse proxy; đừng dùng `XAI_API_KEY` làm khoá xác thực cho DSA API.
 
-## 明确不做的事
+## Những việc chủ động không làm
 
-- 不把 Grok Bot 注册成 LiteLLM managed channel。
-- 不新增 `GROK_BOT_*` 环境变量。
-- 不复制一套平行 `DecisionSignal` / `AnalysisContextPack` schema。
-- 不在本页承诺某个 `grok-*` 型号在当前 `litellm` 约束内一定可用。型号以 [xAI 文档](https://docs.x.ai/docs) 为准，并用 `python scripts/check_env.py --llm` 实测。
+- Không đăng ký Grok Bot thành LiteLLM managed channel.
+- Không thêm biến môi trường `GROK_BOT_*`.
+- Không sao chép một bộ schema `DecisionSignal` / `AnalysisContextPack` song song.
+- Trang này không cam kết rằng một mẫu `grok-*` nào đó chắc chắn dùng được trong ràng buộc `litellm` hiện tại. Mẫu mô hình lấy [tài liệu xAI](https://docs.x.ai/docs) làm chuẩn, và kiểm tra thực tế bằng `python scripts/check_env.py --llm`.
 
-## 最小验收
+## Nghiệm thu tối thiểu
 
-1. DSA：`python scripts/check_env.py --config`；若走 xAI 模型再跑 `python scripts/check_env.py --llm`。
-2. `GET {DSA_BASE_URL}/api/health` 成功。
-3. Bot Skill 对一只真实代码（如 `HPG` 或 `FPT`）拿到 `operation_advice` 或 `action`（异步路径从 `result.report` 读）。
-4. 大盘复盘能从 status 拿到 `market_review_report` 或 `market_review_payload`，而不是只拿到 202 accepted。
-5. Routine 能读到 `GET /api/v1/decision-signals/latest/{stock_code}` 的 JSON，而无需重跑分析。
+1. DSA: `python scripts/check_env.py --config`; nếu dùng mô hình xAI thì chạy thêm `python scripts/check_env.py --llm`.
+2. `GET {DSA_BASE_URL}/api/health` thành công.
+3. Bot Skill lấy được `operation_advice` hoặc `action` cho một mã thật (như `HPG` hoặc `FPT`) (đường bất đồng bộ đọc từ `result.report`).
+4. Tổng kết thị trường lấy được `market_review_report` hoặc `market_review_payload` từ status, chứ không chỉ nhận 202 accepted.
+5. Routine đọc được JSON của `GET /api/v1/decision-signals/latest/{stock_code}` mà không cần chạy lại phân tích.

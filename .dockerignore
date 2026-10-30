@@ -1,4 +1,3 @@
-# 忽略 Python 缓存
 __pycache__/
 *.py[cod]
 *$py.class
@@ -9,7 +8,6 @@ __pycache__/
 .coverage
 htmlcov/
 
-# 忽略虚拟环境
 venv/
 .venv/
 env/
@@ -18,13 +16,11 @@ env/
 !.env.example
 .env.local
 
-# 忽略 IDE
 .idea/
 .vscode/
 *.swp
 *.swo
 
-# 忽略本地仓库、CI 元数据和运行产物
 .git/
 .github/
 .claude/reviews/
@@ -33,7 +29,6 @@ logs/
 reports/
 *.log
 
-# 忽略测试和文档
 tests/
 test_*.py
 *_test.py
@@ -41,7 +36,6 @@ docs/
 *.md
 !README.md
 
-# 忽略不参与 Docker 镜像构建的前端/桌面端产物
 apps/dsa-desktop/
 node_modules/
 dist/
