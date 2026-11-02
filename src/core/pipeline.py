@@ -62,6 +62,7 @@ from src.agent.final_explanation import (
     build_pipeline_final_explanation,
     capture_pipeline_action_adjustment,
 )
+from src.agent.output_language_guard import strip_foreign_script_in_payload
 from src.agent.news_evidence import (
     activate_news_evidence_scope,
     get_current_news_evidence,
@@ -874,6 +875,10 @@ class StockAnalysisPipeline:
                     previous_operation_advice=action_source_advice,
                 )
 
+            # Làm sạch chữ Hán/Hàn/Nhật lẫn trong văn bản LLM trước khi lưu và gửi thông báo.
+            # Strip leaked Han/Hangul/kana from LLM text before persisting and notifying.
+            self._enforce_result_output_language(result, getattr(self.config, "report_language", "vi"))
+
             # Bước 8: lưu lịch sử phân tích
             if result and result.success:
                 try:
@@ -1596,6 +1601,10 @@ class StockAnalysisPipeline:
                 except Exception as e:
                     logger.warning(f"[{code}] Chế độ Agent lưu tin tức tình báo thất bại: {e}")
 
+            # Làm sạch chữ Hán/Hàn/Nhật lẫn trong văn bản LLM trước khi lưu và gửi thông báo.
+            # Strip leaked Han/Hangul/kana from LLM text before persisting and notifying.
+            self._enforce_result_output_language(result, getattr(self.config, "report_language", "vi"))
+
             # Lưu lịch sử phân tích
             if result and result.success:
                 try:
@@ -2103,6 +2112,63 @@ class StockAnalysisPipeline:
         "market_sentiment",
         "hot_topics",
     )
+
+    # Các trường do LLM viết của AnalysisResult cần qua bộ lọc ngôn ngữ đầu ra (gồm cả dashboard lồng nhau).
+    # LLM-written AnalysisResult fields that go through the output-language guard (nested dashboard included).
+    _LANGUAGE_GUARDED_FIELDS = (
+        "trend_prediction",
+        "operation_advice",
+        "confidence_level",
+        "action_label",
+        "analysis_summary",
+        "key_points",
+        "dashboard",
+    ) + _AGENT_NARRATIVE_FIELDS
+
+    @classmethod
+    def _enforce_result_output_language(
+        cls,
+        result: Optional[AnalysisResult],
+        fallback_language: Optional[str] = "vi",
+    ) -> List[str]:
+        """Xoá chữ Hán/Hàn/Nhật khỏi các trường văn bản LLM khi báo cáo là tiếng Việt; trả về tên trường đã sửa.
+
+        Chỉ dùng bước làm sạch tất định (không gọi thêm LLM). Lỗi ở đây chỉ ghi log, không làm hỏng
+        luồng phân tích.
+
+        Strip leaked foreign scripts from LLM-written fields of a Vietnamese report and return the
+        names of the fields that changed. Deterministic only; failures are logged, never raised.
+        """
+        if result is None:
+            return []
+        language = getattr(result, "report_language", None) or fallback_language or "vi"
+        if normalize_report_language(language) != "vi":
+            return []
+        changed_fields: List[str] = []
+        try:
+            for field_name in cls._LANGUAGE_GUARDED_FIELDS:
+                value = getattr(result, field_name, None)
+                if value is None:
+                    continue
+                cleaned, changed = strip_foreign_script_in_payload(value)
+                if changed:
+                    setattr(result, field_name, cleaned)
+                    changed_fields.append(field_name)
+        except Exception as exc:  # noqa: BLE001 - bộ lọc ngôn ngữ không được làm hỏng luồng phân tích
+            logger.warning(
+                "[%s] Bộ lọc ngôn ngữ đầu ra lỗi, giữ nguyên báo cáo: %s",
+                getattr(result, "code", "?"),
+                exc,
+            )
+            return changed_fields
+        if changed_fields:
+            logger.warning(
+                "[%s] Bộ lọc ngôn ngữ đầu ra: đã xoá chữ Hán/Hàn/Nhật trong trường %s (model=%s)",
+                getattr(result, "code", "?"),
+                ", ".join(changed_fields),
+                getattr(result, "model_used", None),
+            )
+        return changed_fields
 
     @classmethod
     def _apply_agent_narrative_fields(
