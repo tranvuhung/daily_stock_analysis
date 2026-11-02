@@ -31,7 +31,7 @@ English | [Tiếng Việt (tài liệu)](docs/INDEX.md)
 | AI decision report          | Core conclusion, score, trend, entry/exit levels, risk alerts, catalysts, action checklist                                                                                                                                                                             |
 | Vietnam market data         | HOSE / HNX / UPCoM stocks, ETFs / fund certificates, and VN indices. Covers quotes, candles, technical indicators, news, disclosures, fundamentals, and supporting report data. Sources and capability limits are documented in [Market scope](docs/market-support.md) |
 | Web / desktop workspace     | Manual analysis, task progress, report history, full Markdown, backtesting, positions, configuration management, light/dark themes                                                                                                                                     |
-| Agent strategy Q&A          | Multi-turn follow-ups with 15 built-in strategies — moving averages, Chan theory, Elliott waves, trend, hot sectors, events, growth, expectations — across Web, bot, and API                                                                                           |
+| Agent strategy Q&A          | Multi-turn follow-ups with 14 built-in strategies — moving averages, Chan theory, Elliott waves, trend, hot sectors, events, growth, expectations, pure technical — across Web, bot, and API                                                                                           |
 | Smart import and completion | Import from images, CSV/Excel, or clipboard; completion by stock code, name, or alias                                                                                                                                                                                  |
 | Automation and delivery     | GitHub Actions, Docker, local scheduled jobs, a FastAPI service, and delivery to Telegram / Discord / Slack / email / webhooks                                                                                                                                         |
 
@@ -183,7 +183,7 @@ Then open `http://127.0.0.1:8000`. Authentication, smart import, search completi
 
 Once any working AI API key is configured, the `/chat` page in the web UI can answer strategy questions. To turn it off explicitly, set `AGENT_MODE=false`.
 
-- Built-in strategies include moving-average crossovers, Chan theory, Elliott waves, bullish trends, hot themes, event-driven setups, growth quality, and expectation re-rating
+- Built-in strategies include moving-average crossovers, Chan theory, Elliott waves, bullish trends, hot themes, event-driven setups, growth quality, expectation re-rating, and pure technical analysis (price, volume and indicators only)
 - Can call real-time quotes, candles, technical indicators, news, and risk information
 - Supports multi-turn follow-ups, session export, sending to notification channels, and background execution
 - Supports custom strategy files and multi-agent orchestration (experimental)

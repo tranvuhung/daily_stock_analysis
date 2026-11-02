@@ -40,6 +40,7 @@ core_rules: [1, 2]
 
 # Danh sách công cụ chiến lược cần dùng, tuỳ chọn
 # Công cụ có sẵn: get_daily_history, analyze_trend, get_realtime_quote,
+#                 calculate_ma, get_volume_analysis, analyze_pattern,
 #                 search_stock_news, get_stock_info
 required_tools:
   - get_daily_history
@@ -52,7 +53,9 @@ aliases: ["chiến lược của tôi", "mô hình của tôi"]
 # default_active: có thuộc tập chiến lược kích hoạt mặc định không
 # default_router: có thuộc tập fallback của router không
 # default_priority: thứ tự hiển thị/ưu tiên mặc định, số càng nhỏ càng đứng trước
-# market_regimes: nhãn trạng thái thị trường mà chiến lược ưu tiên
+# market_regimes: nhãn trạng thái thị trường mà chiến lược ưu tiên; nhãn hợp lệ:
+#   trending_up, trending_down, sideways, volatile, sector_hot.
+#   Để rỗng ([]) nếu chỉ muốn chiến lược được chọn thủ công (router auto không tự chọn).
 default_active: true
 default_router: false
 default_priority: 100

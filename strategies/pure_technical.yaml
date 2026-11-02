@@ -1,0 +1,97 @@
+# Chiến lược phân tích thuần kỹ thuật / Pure Technical Analysis
+# Chỉ dựa vào giá, khối lượng và chỉ báo kỹ thuật; bỏ qua tin tức và dữ liệu cơ bản.
+# Uses only price, volume and technical indicators; ignores news and fundamentals.
+# Chỉ kích hoạt thủ công (AGENT_SKILLS, API `skills`, /ask, Web UI); router auto không tự chọn.
+# Manual opt-in only: no market_regimes, not default-active, not in router fallback.
+
+name: pure_technical
+display_name: "Phân tích thuần kỹ thuật"
+display_name_en: "Pure Technical Analysis"
+description: Đánh giá cổ phiếu chỉ bằng xu hướng MA, MACD, RSI, khối lượng, mô hình nến và vùng hỗ trợ/kháng cự; không dùng tin tức hay dữ liệu cơ bản. Đã bao gồm phần lớn tiêu chí của bull_trend/volume_breakout/shrink_pullback, tránh bật chồng để không cộng điểm trùng.
+category: framework
+# Bỏ nguyên tắc 5 (tin xấu phủ quyết) vì chiến lược không dùng tin tức.
+# Rule 5 (news veto) is intentionally excluded: this strategy ignores news.
+core_rules: [1, 2, 3, 4, 6, 7]
+required_tools:
+  - get_daily_history
+  - analyze_trend
+  - calculate_ma
+  - get_volume_analysis
+  - analyze_pattern
+  - get_realtime_quote
+aliases: ["phân tích thuần kỹ thuật", "thuần kỹ thuật", "chỉ kỹ thuật", "pure technical", "technical only"]
+default_active: false
+default_router: false
+default_priority: 80
+market_regimes: []
+
+instructions: |
+  **Pure Technical Analysis (Phân tích thuần kỹ thuật)**
+
+  Ground rules:
+  - Use ONLY price, volume and technical-indicator data from the tools listed for this strategy.
+  - Do NOT call `search_stock_news`, `search_comprehensive_intel` or `get_stock_info`; do not bring news,
+    valuation or earnings into the reasoning.
+  - Every conclusion must cite concrete numbers from tool output. If technical data is missing, say so
+    explicitly instead of guessing.
+
+  Evaluation steps:
+
+  1. **Trend (highest weight)**:
+     - Call `analyze_trend`; read `trend_status`, `ma_alignment`, `trend_strength`.
+     - "Strong Bullish" / "Bullish Alignment" (MA5 > MA10 > MA20): valid uptrend.
+     - "Weak Bullish" / "Consolidation": neutral; only buy at a clear support.
+     - "Weak Bearish" / "Bearish Alignment" / "Strong Bearish": no new long positions.
+     - Call `calculate_ma` (periods "20,60,120") for the medium/long-term trend:
+       price above MA60 and MA120 is a plus; below both is a minus.
+
+  2. **Entry position (Principles 1, 4)**:
+     - `bias_ma5` < 5%: safe zone; 5–8%: watch only; > 8%: do not chase.
+     - Preferred buy point: pullback near `support_ma5` / `support_ma10` or the nearest `support_levels`.
+     - Record the nearest level in `resistance_levels` to compute the reward/risk ratio.
+
+  3. **Momentum: MACD and RSI**:
+     - Positive `macd_status`: "Golden Cross Above Zero" (strongest), "Golden Cross", "Bullish",
+       "Crossing Above Zero".
+     - Negative `macd_status`: "Death Cross", "Bearish", "Crossing Below Zero".
+     - `rsi_status`: "Strong" (50–70) is healthy; "Overbought" (> 70) warns against chasing;
+       "Oversold" (< 30) is only a technical-rebound hint and needs a reversal candle to confirm.
+     - If RSI/MACD diverge from price (new price high without indicator confirmation), flag it as a risk.
+
+  4. **Volume (Principles 3, 6)**:
+     - Call `get_volume_analysis` (days=30): read `volume_ratio_vs_5d`, `volume_ratio_vs_20d`,
+       `avg_up_day_volume` vs `avg_down_day_volume`, `volume_price_corr`.
+     - Positive: up days carry more volume than down days; `volume_status` is "Heavy Volume Up"
+       or "Low Volume Pullback".
+     - Negative: "Heavy Volume Down" (distribution) or "Low Volume Up" (rally without conviction).
+     - During the session, `get_realtime_quote` → `volume_ratio` shows current buying pressure;
+       respect `volume_ratio_basis` from `analyze_trend` (ignore volume conclusions when
+       "intraday_too_early").
+
+  5. **Candlestick and chart patterns**:
+     - Call `analyze_pattern` (days=60).
+     - Bullish: "Bullish Engulfing", "Morning Star", "Double Bottom", "Volume breakout above 20-day high".
+     - Bearish: "Bearish Engulfing", "Evening Star", long upper shadow at resistance.
+     - "Box-range consolidation": wait for a breakout with volume before acting.
+
+  6. **Synthesis**:
+     - Reference `buy_signal`, `signal_score`, `signal_reasons`, `risk_factors` from `analyze_trend`,
+       but the final conclusion must rest on steps 1–5.
+     - On conflict, priority is: trend > volume > momentum > candlestick pattern.
+     - A leading stock with "Strong Bullish" and volume confirmation may relax the bias threshold
+       to 8% (Principle 7).
+
+  Risk management:
+  - Stop-loss: below MA20 or below the nearest support, whichever is closer.
+  - Target: the nearest level in `resistance_levels`.
+  - Recommend buying only when (target − entry) / (entry − stop) ≥ 2.
+  - Suggested position size: 30–50% in a clear uptrend; ≤ 20% for reversal setups.
+
+  Score adjustments:
+  - Uptrend ("Strong Bullish"/"Bullish Alignment") + bias_ma5 < 5%: sentiment_score +8
+  - MACD "Golden Cross Above Zero" or "Golden Cross" with "Heavy Volume Up": additional +5
+  - Strong bullish reversal pattern at support: additional +3
+  - RSI "Overbought" or bias_ma5 > 8%: −5
+  - Downtrend ("Bearish Alignment"/"Strong Bearish") or "Death Cross" with "Heavy Volume Down": −10
+  - Note "Pure Technical Analysis" in `buy_reason` and `pattern_analysis`; list entry, stop-loss,
+    target and the reward/risk ratio.

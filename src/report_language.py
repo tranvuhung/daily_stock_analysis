@@ -234,6 +234,7 @@ _STRATEGY_SKILL_CANONICAL_MAP = {
     "một tăng ba giảm": "one_yang_three_yin",
     "điều chỉnh với khối lượng cạn": "shrink_pullback",
     "lý thuyết sóng": "wave_theory",
+    "phân tích thuần kỹ thuật": "pure_technical",
     "bull trend": "bull_trend",
     "bull_trend": "bull_trend",
     "hot theme": "hot_theme",
@@ -264,6 +265,9 @@ _STRATEGY_SKILL_CANONICAL_MAP = {
     "shrink_pullback": "shrink_pullback",
     "wave theory": "wave_theory",
     "wave_theory": "wave_theory",
+    "pure technical analysis": "pure_technical",
+    "pure technical": "pure_technical",
+    "pure_technical": "pure_technical",
 }
 
 _STRATEGY_SKILL_TRANSLATIONS = {
@@ -282,6 +286,7 @@ _STRATEGY_SKILL_TRANSLATIONS = {
     "one_yang_three_yin": { "vi": "Một tăng ba giảm", "en": "One Yang Three Yin", },
     "shrink_pullback": { "vi": "Điều chỉnh với khối lượng cạn", "en": "Shrink Pullback", },
     "wave_theory": { "vi": "Lý thuyết sóng", "en": "Wave Theory", },
+    "pure_technical": { "vi": "Phân tích thuần kỹ thuật", "en": "Pure Technical Analysis", },
 }
 
 _VOLUME_STATUS_CANONICAL_MAP = {

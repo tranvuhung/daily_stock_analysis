@@ -20,6 +20,7 @@ export const CHAT_SKILL_TEXT: Record<UiLanguage, Record<string, SkillText>> = {
     wave_theory: { name: 'Lý thuyết sóng Elliott', description: 'Dựa trên cấu trúc sóng đẩy và sóng điều chỉnh Elliott để xác định vị trí sóng hiện tại và giá mục tiêu tiềm năng.' },
     emotion_cycle: { name: 'Chu kỳ tâm lý', description: 'Dựa trên tâm lý thị trường, tỷ lệ quay vòng và cấu trúc giá-khối lượng để nhận diện đáy hoảng loạn và đỉnh hưng phấn, hành động ngược tâm lý.' },
     one_yang_three_yin: { name: 'Một nến tăng kẹp ba nến giảm', description: 'Phát hiện mô hình tích luỹ một nến tăng kẹp ba nến giảm — tín hiệu vào lệnh theo xu hướng tiếp diễn.' },
+    pure_technical: { name: 'Phân tích thuần kỹ thuật', description: 'Đánh giá cổ phiếu chỉ bằng xu hướng MA, MACD, RSI, khối lượng, mô hình nến và hỗ trợ/kháng cự — không dùng tin tức hay dữ liệu cơ bản.' },
   },
   en: {
     bull_trend: { name: 'Bullish trend (default)', description: 'Default priority strategy: identifies bullish MA alignment, trend continuation and buy-the-dip opportunities.' },
@@ -35,6 +36,7 @@ export const CHAT_SKILL_TEXT: Record<UiLanguage, Record<string, SkillText>> = {
     wave_theory: { name: 'Elliott wave theory', description: 'Uses Elliott impulse and corrective wave structure to locate the current wave and potential price targets.' },
     emotion_cycle: { name: 'Sentiment cycle', description: 'Uses market sentiment, turnover and price-volume structure to spot panic bottoms and euphoric tops, positioning against sentiment.' },
     one_yang_three_yin: { name: 'One yang, three yin', description: 'Detects the one-bullish-candle-enclosing-three-bearish-candles consolidation pattern — a trend continuation entry signal.' },
+    pure_technical: { name: 'Pure technical analysis', description: 'Evaluates stocks using only MA trend, MACD, RSI, volume, candlestick patterns and support/resistance — no news or fundamentals.' },
   },
 };
 

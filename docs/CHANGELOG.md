@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [feat] Thêm chiến lược dựng sẵn "Phân tích thuần kỹ thuật" (`pure_technical`): chỉ dựa vào MA, MACD, RSI, khối lượng, mô hình nến và hỗ trợ/kháng cự, không dùng tin tức hay dữ liệu cơ bản; chỉ kích hoạt thủ công (`AGENT_SKILLS`, trường `skills` của API, `/ask`, Web UI), router auto không tự chọn.
 - [fix] Báo cáo hằng ngày, tiêu đề thông báo, chữ trên ảnh chia sẻ, thông điệp chống nhiễu cảnh báo, kết quả gửi thử Webhook và chẩn đoán cấu hình thông báo không còn hiển thị tiếng Trung; nội dung lấy theo nhãn `vi`/`en` của `REPORT_LANGUAGE`. **Lưu ý tương thích:** tiêu đề email mặc định đổi thành `📈 Báo cáo phân tích cổ phiếu - <ngày>`, trường `title` của Webhook (Bark, `$title` trong `CUSTOM_WEBHOOK_BODY_TEMPLATE`), tiêu đề Gotify/ntfy/Pushover/Slack đổi thành `Báo cáo phân tích cổ phiếu`, tên bot Discord đổi thành `Bot phân tích cổ phiếu`; bộ lọc phía người nhận đang khớp theo tiêu đề cũ cần cập nhật.
 - [improve] Ảnh chia sẻ không còn tự gắn thương hiệu Xiaohongshu mặc định khi chưa cấu hình `SHARE_IMAGE_XIAOHONGSHU_*`; hậu tố cắt bớt nội dung đổi thành `...(Quá dài, đã rút gọn)`.
 - [docs] Dịch toàn bộ tài liệu chuyên đề trong `docs/` từ tiếng Trung sang tiếng Việt (giữ nguyên thẻ loại thay đổi của CHANGELOG và các chuỗi literal mà code còn đọc/xuất); cập nhật nội dung lỗi thời theo code: ngôn ngữ WebUI `vi`/`en`, `REPORT_LANGUAGE` chỉ `vi`, nhãn ảnh chia sẻ `vi`/`en`, tiêu đề `## Data Limitations` trong prompt, số bất biến Baseline là chín.
