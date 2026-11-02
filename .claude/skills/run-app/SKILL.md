@@ -44,6 +44,12 @@ Dùng `start` khi muốn chạy đúng dịch vụ như triển khai thật.
 ./scripts/run-app.sh build-web          # npm run lint && npm run build
 ```
 
+Muốn mở ứng dụng cho điện thoại/máy khác cùng mạng LAN truy cập qua IP của máy, dùng
+`scripts/run-app-lan.sh`. Đây là lớp bọc của `run-app.sh`, nhận cùng các lệnh `start` / `serve` / `status` / `stop` / `smoke`.
+Script đặt `RUN_HOST=0.0.0.0`, không sửa `WEBUI_HOST` trong `.env`, tự dò IP LAN để in URL truy cập rồi
+kiểm tra health qua chính IP đó, và cảnh báo khi `ADMIN_AUTH_ENABLED` chưa bật hoặc tường lửa macOS có thể chặn.
+Lệnh `./scripts/run-app-lan.sh ip` chỉ in URL mà không khởi động gì. Nếu dò IP sai, đặt `RUN_LAN_IP=<ip>`.
+
 `start` mặc định truyền `--no-run-immediately`: `.env` đang đặt `SCHEDULE_RUN_IMMEDIATELY=true`
 nên nếu không chặn thì vừa khởi động là phân tích toàn bộ `STOCK_LIST`. Trước khi chạy, `start`
 tiền kiểm và cảnh báo nếu `STOCK_LIST` không có mã Việt Nam hợp lệ nào (hệ thống chỉ hỗ trợ
