@@ -30,6 +30,11 @@ class PreparedAgentChatTurn:
     run_id: str
     user_message_id: int
 
+    @property
+    def active_stock_code(self) -> str:
+        """Mã đang hỏi sau lượt này. / Active stock after this turn."""
+        return self.prepared.active_stock_code
+
 
 class AgentChatExecutor:
     """Prepare one DSA Chat request and delegate only execution to a backend."""

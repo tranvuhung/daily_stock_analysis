@@ -57,20 +57,11 @@ const QUICK_QUESTIONS: Array<{
 
 const MAX_SELECTED_SKILLS = 3;
 const CONTEXT_COMPRESSION_CONFIG_KEY = 'AGENT_CONTEXT_COMPRESSION_ENABLED';
-// Từ khoá tiếng Việt / tiếng Anh khớp với backend `src/agent/stock_scope.py` (_VI_EN_*).
-// Vietnamese/English intent keywords mirror the backend `_VI_EN_*` patterns.
-const STRONG_COMPARE_STOCK_MESSAGE_RE = /\bvs\b|so sánh|so với|đối chiếu|\bcompare\b|\bversus\b/i;
-const WEAK_COMPARE_STOCK_MESSAGE_RE = /khác nhau|khác biệt|chênh lệch|\bdifference\b/i;
-const CHOICE_COMPARE_STOCK_MESSAGE_RE = /mã nào|con nào|cái nào|nên chọn|\bwhich\b/i;
-// "HPG và FPT khác nhau" / "HPG and FPT difference": liên từ nối mã mới với mã hiện tại.
-// Conjunction linking the new stock with the current one.
-const LINKED_COMPARE_STOCK_MESSAGE_RE = /(?:(?:^|\s)(?:và|với)\s|\band\b|\bwith\b)[^,.!?]{0,40}(?:khác nhau|khác biệt|chênh lệch|\bdifference\b)/i;
-const SWITCH_STOCK_MESSAGE_RE = /phân tích|đánh giá|nghiên cứu|nhận định|chuyển sang|đổi sang|\bxem\b|\bsoi\b|có nên|thế nào|ra sao|\banaly[sz]e\b|\blook at\b|\bswitch to\b/i;
-
-type ActiveStockResolution = {
-  context: ActiveStockContext;
-  useForCurrentSend: boolean;
-};
+// Mã đang hỏi do backend quyết định (`src/agent/stock_scope.py`); Web chỉ gửi lại mã
+// lượt trước và nhận mã mới từ sự kiện `accepted`. Từ khoá dưới đây chỉ dùng để đoán mã
+// theo tên công ty cho Codex (backend không tra theo tên).
+// The backend owns the active stock; this keyword list only gates Codex name matching.
+const NAME_SWITCH_STOCK_MESSAGE_RE = /phân tích|đánh giá|nghiên cứu|nhận định|chuyển sang|đổi sang|\bxem\b|\bsoi\b|có nên|thế nào|ra sao|\banaly(?:[sz]e|[sz]ed|[sz]ing|sis|ses)\b|\blook at\b|\bswitch to\b/i;
 
 const resolveUniqueStockNameContext = (
   message: string,
@@ -159,94 +150,29 @@ const resolveComparisonStockKey = (
   return resolveRegisteredIndexCanonical(index, trimmed) ?? normalizeStockCode(trimmed);
 };
 
-const isCompareStockMessage = (
-  message: string,
-  stockCodes: string[],
-  currentStockKey?: string | null,
-): boolean => {
-  if (STRONG_COMPARE_STOCK_MESSAGE_RE.test(message)) {
-    return true;
-  }
-  const current = currentStockKey ?? null;
-  const newStockCodes = current
-    ? stockCodes.filter((code) => code !== current)
-    : stockCodes;
-  if (newStockCodes.length >= 2) {
-    return true;
-  }
-  if (CHOICE_COMPARE_STOCK_MESSAGE_RE.test(message) && stockCodes.length >= 2) {
-    return true;
-  }
-  if (!WEAK_COMPARE_STOCK_MESSAGE_RE.test(message)) {
-    return false;
-  }
-  if (stockCodes.length >= 2) {
-    return true;
-  }
-  if (!currentStockKey) {
-    return false;
-  }
-  const hasNewStock = stockCodes.some((code) => code !== current);
-  return hasNewStock && LINKED_COMPARE_STOCK_MESSAGE_RE.test(message);
+/**
+ * Áp mã đang hỏi do backend trả về lên ngữ cảnh hiện tại.
+ * Cùng mã thì giữ tên đã biết; mã khác thì tên để trống (backend không trả tên).
+ * Apply the backend-resolved active stock, keeping the known name for the same stock.
+ */
+const extractSingleStockCode = (message: string, index: StockIndexItem[]): string | null => {
+  const codes = extractStockCodesFromMessage(message, index);
+  return codes.length === 1 ? codes[0] : null;
 };
 
-const resolveActiveStockContextFromMessage = (
-  message: string,
+const applyBackendActiveStock = (
+  backendCode: string | null | undefined,
   currentContext: ActiveStockContext | null,
   index: StockIndexItem[],
-): ActiveStockResolution | null => {
-  const stockCodes = extractStockCodesFromMessage(message, index);
-  const stockCode = stockCodes[0] ?? null;
-  if (!stockCode) {
-    return null;
-  }
-
-  // Registry-first identity keys so an index context (VNINDEX) is never
-  // folded with the bare same-code stock when comparing or switching.
-  const currentStockKey = resolveComparisonStockKey(currentContext?.stock_code, index);
-  const isCompare = isCompareStockMessage(message, stockCodes, currentStockKey);
-  const isSwitch = SWITCH_STOCK_MESSAGE_RE.test(message);
-  const newStockCodes = currentStockKey
-    ? stockCodes.filter((code) => code !== currentStockKey)
-    : stockCodes;
-  // Explicit switches can mention the old stock; use the single new code when present.
-  const targetStockCode = isSwitch && newStockCodes.length === 1
-    ? newStockCodes[0]
-    : stockCode;
-  const isDifferentStock = currentStockKey !== resolveComparisonStockKey(targetStockCode, index);
-
-  // Compare messages and implicit follow-ups must not rewrite the active stock context.
-  if (isCompare || (currentContext && !isSwitch)) {
-    return null;
-  }
-
-  return {
-    context: {
-      stock_code: targetStockCode,
-      stock_name: currentContext && !isDifferentStock
-        ? currentContext.stock_name
-        : null,
-    },
-    // Only explicit switches should affect the context sent with the current request.
-    useForCurrentSend: isSwitch && isDifferentStock,
-  };
-};
-
-const restoreActiveStockContextFromMessages = (
-  messages: Message[],
-  index: StockIndexItem[],
 ): ActiveStockContext | null => {
-  let restoredContext: ActiveStockContext | null = null;
-  for (const message of messages) {
-    if (message.role !== 'user') {
-      continue;
-    }
-    const resolution = resolveActiveStockContextFromMessage(message.content, restoredContext, index);
-    if (resolution) {
-      restoredContext = resolution.context;
-    }
+  const backendKey = resolveComparisonStockKey(backendCode, index);
+  if (!backendKey) {
+    return currentContext;
   }
-  return restoredContext;
+  if (currentContext && resolveComparisonStockKey(currentContext.stock_code, index) === backendKey) {
+    return currentContext;
+  }
+  return { stock_code: backendKey, stock_name: null };
 };
 
 const ChatPage: React.FC = () => {
@@ -398,6 +324,7 @@ const ChatPage: React.FC = () => {
   const {
     messages,
     selectedSkillIds: sessionSelectedSkillIds,
+    sessionActiveStockCode,
     loading,
     progressSteps,
     sessionId,
@@ -424,13 +351,15 @@ const ChatPage: React.FC = () => {
     if (stockIndexLoading) {
       return;
     }
-    const restoredContext = restoreActiveStockContextFromMessages(messages, stockIndex);
+    // Khôi phục mã đang hỏi do backend tính lại cho phiên vừa tải.
+    // Restore the backend-replayed active stock of the loaded session.
+    const restoredContext = applyBackendActiveStock(sessionActiveStockCode, null, stockIndex);
     if (!restoredContext) {
       return;
     }
     setActiveStockContext(restoredContext);
     setActiveStockCode(restoredContext.stock_code);
-  }, [activeStockContext, messages, sessionId, stockIndex, stockIndexLoading]);
+  }, [activeStockContext, messages, sessionActiveStockCode, sessionId, stockIndex, stockIndexLoading]);
 
   const syncScrollState = useCallback(() => {
     const viewport = messagesViewportRef.current;
@@ -778,28 +707,27 @@ const ChatPage: React.FC = () => {
         ? overrideStockContext
         : undefined;
 
-      let nextActiveStockContext = codexStockContext ?? activeStockContext;
-      let useActiveContextForThisSend = Boolean(codexStockContext);
-      const stockResolution = codexStockContext
-        ? null
-        : resolveActiveStockContextFromMessage(msgText, activeStockContext, stockIndex);
-      if (stockResolution) {
-        nextActiveStockContext = stockResolution.context;
-        useActiveContextForThisSend = stockResolution.useForCurrentSend;
-      } else if (
-        agentStatus?.backend === 'codex_app_server'
-        && !codexStockContext
-        && (!nextActiveStockContext || SWITCH_STOCK_MESSAGE_RE.test(msgText))
+      // Web không tự đoán chuyển mã / so sánh: gửi mã đang hỏi của lượt trước và để
+      // backend (`resolve_stock_scope`) quyết định. Chỉ Codex có gợi ý mã từ câu hỏi nhanh
+      // hoặc tên công ty, vì backend không tra mã theo tên.
+      // The Web sends the previous active stock and lets the backend decide; only
+      // Codex adds an explicit hint from quick questions or a company name.
+      let hintStockContext: ActiveStockContext | null = codexStockContext ?? null;
+      if (
+        !hintStockContext
+        && agentStatus?.backend === 'codex_app_server'
+        && extractStockCodesFromMessage(msgText, stockIndex).length === 0
+        && (!activeStockContext || NAME_SWITCH_STOCK_MESSAGE_RE.test(msgText))
       ) {
-        const nameContext = resolveUniqueStockNameContext(msgText, stockIndex);
-        if (nameContext) {
-          nextActiveStockContext = nameContext;
-          useActiveContextForThisSend = true;
-        }
+        hintStockContext = resolveUniqueStockNameContext(msgText, stockIndex);
       }
-      const contextForSend = useActiveContextForThisSend
-        ? nextActiveStockContext
-        : followUpContextRef.current ?? nextActiveStockContext ?? undefined;
+      const contextForSend = hintStockContext
+        ?? followUpContextRef.current
+        ?? activeStockContext
+        ?? undefined;
+      const sentStockContext: ActiveStockContext | null = contextForSend
+        ? { stock_code: contextForSend.stock_code, stock_name: contextForSend.stock_name }
+        : null;
 
       const payload = {
         message: msgText,
@@ -812,10 +740,20 @@ const ChatPage: React.FC = () => {
       await startStream(payload, {
         skillNames: usedSkillNames,
         skillName: usedSkillNames.join(', '),
-        onAccepted: () => {
+        onAccepted: (event) => {
           followUpHydrationTokenRef.current += 1;
           followUpContextRef.current = null;
           setIsFollowUpContextLoading(false);
+          // Backend cũ không trả `active_stock_code`: giữ mã đã gửi, hoặc lấy mã duy nhất
+          // trong câu hỏi khi chưa có mã nào. / Older backends: keep the sent stock.
+          const backendStockCode = event && 'active_stock_code' in event
+            ? event.active_stock_code
+            : sentStockContext?.stock_code ?? extractSingleStockCode(msgText, stockIndex);
+          const nextActiveStockContext = applyBackendActiveStock(
+            backendStockCode,
+            sentStockContext,
+            stockIndex,
+          );
           if (nextActiveStockContext) {
             setActiveStockContext(nextActiveStockContext);
             setActiveStockCode(nextActiveStockContext.stock_code);

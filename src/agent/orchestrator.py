@@ -62,7 +62,7 @@ from src.agent.runtime_facts import (
     build_agent_runtime_facts,
 )
 from src.agent.runner import parse_dashboard_json
-from src.agent.stock_scope import resolve_stock_scope
+from src.agent.stock_scope import resolve_active_stock_code, resolve_stock_scope
 from src.agent.stream_events import stream_event
 from src.utils.sniper_points import strip_vn_thousands_separators
 from src.agent.tools.registry import ToolRegistry
@@ -107,6 +107,8 @@ class PreparedOrchestratorChatTurn:
 
     session_id: str
     context: AgentContext
+    # Mã đang hỏi sau lượt này (nguồn sự thật cho Web). / Active stock after this turn.
+    active_stock_code: str = ""
 
 
 class AgentOrchestrator:
@@ -449,6 +451,7 @@ class AgentOrchestrator:
         return PreparedOrchestratorChatTurn(
             session_id=session_id,
             context=ctx,
+            active_stock_code=resolve_active_stock_code(message, scope_resolution),
         )
 
     def execute_turn(

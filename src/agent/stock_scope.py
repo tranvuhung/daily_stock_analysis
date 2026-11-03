@@ -31,9 +31,18 @@ SWITCH_CLEANUP_KEYS = {
 # Vietnamese/English intent keywords for switch/compare decisions.
 _SWITCH_PATTERN = re.compile(
     r"phân tích|đánh giá|nghiên cứu|nhận định|chuyển sang|đổi sang|\bxem\b|\bsoi\b|"
-    r"có nên|thế nào|ra sao|\banaly[sz]e\b|\blook at\b|\bswitch to\b",
+    r"có nên|thế nào|ra sao|"
+    r"\banaly(?:[sz]e|[sz]ed|[sz]ing|sis|ses)\b|\blook at\b|\bswitch to\b",
     re.IGNORECASE,
 )
+# Mã có thật trong danh mục nhưng trùng thuật ngữ hay gặp khi hỏi về mã đang xét
+# (CEO, VND tiền tệ, CPI lạm phát...). Không tự chuyển sang các mã này khi câu hỏi
+# không có từ khoá chuyển mã rõ ràng; "Phân tích VND" vẫn chuyển như bình thường.
+# Real tickers that double as common jargon: never switched to implicitly.
+_IMPLICIT_SWITCH_AMBIGUOUS_CODES = frozenset({
+    "API", "APP", "ART", "AVG", "CAR", "CEO", "CPI", "FIT", "HOT",
+    "NET", "ONE", "SBV", "TIP", "TOP", "UPCOM", "VIP", "VIX", "VND",
+})
 _STRONG_COMPARE_PATTERN = re.compile(
     r"so sánh|so với|đối chiếu|\bcompare\b|\bversus\b|\bvs\b",
     re.IGNORECASE,
@@ -185,6 +194,62 @@ def _is_compare_message(message: str, candidates: List[str], current_code: str) 
     return len(candidates) >= 2
 
 
+def _is_implicit_switch(candidates: List[str], current_code: str) -> bool:
+    """Câu hỏi chỉ nêu đúng một mã mới (không nhắc mã hiện tại) thì coi là chuyển mã.
+
+    Không cần từ khoá chuyển mã: "Give an in-depth analysis of NLG", "NLG thì sao?",
+    "Tell me about NLG" đều hỏi về NLG. Chỉ áp dụng khi mã mới có trong stock index
+    và không trùng thuật ngữ phổ biến; câu nhắc cả mã hiện tại vẫn giữ mã hiện tại
+    trừ khi có từ khoá chuyển mã.
+
+    A message naming exactly one new indexed ticker, without the current one, is a switch.
+    """
+    if len(candidates) != 1 or candidates[0] == current_code:
+        return False
+    code = candidates[0]
+    if code in _IMPLICIT_SWITCH_AMBIGUOUS_CODES:
+        return False
+    try:
+        from src.data.stock_index_loader import resolve_index_stock_code
+
+        return resolve_index_stock_code(code) is not None
+    except Exception:
+        # Không đọc được stock index thì giữ hành vi cũ (chỉ chuyển khi có từ khoá).
+        # Fail closed to the keyword-only behaviour when the index is unavailable.
+        return False
+
+
+def resolve_active_stock_code(message: str, resolution: StockScopeResolution) -> str:
+    """Mã đang hỏi sau lượt chat; ``""`` nếu chưa xác định được.
+
+    Lượt đầu không có ngữ cảnh mà câu hỏi nêu đúng một mã thì lấy mã đó. Đây là
+    nguồn sự thật duy nhất cho Web khi cập nhật mã đang hỏi.
+
+    Active stock after this turn: the single source of truth the Web adopts.
+    """
+    code = normalize_vn_stock_code(resolution.effective_context.get("stock_code"))
+    if code:
+        return code
+    candidates = extract_stock_codes(message or "")
+    return candidates[0] if len(candidates) == 1 else ""
+
+
+def replay_active_stock_code(user_messages: Iterable[str]) -> str:
+    """Tính lại mã đang hỏi của một phiên bằng cách chạy lại từng câu hỏi của người dùng.
+
+    Web gửi mã đang hỏi do backend trả về ở lượt trước, nên chạy lại tuần tự cho ra
+    cùng kết quả khi tải lại phiên.
+
+    Replay the user turns of a session to restore its active stock.
+    """
+    current = ""
+    for message in user_messages:
+        context = {"stock_code": current} if current else None
+        resolution = resolve_stock_scope(message, context)
+        current = resolve_active_stock_code(message, resolution) or current
+    return current
+
+
 def _with_skills(context: Dict[str, Any], skills: Optional[Iterable[str]]) -> Dict[str, Any]:
     if skills is None:
         return context
@@ -226,8 +291,10 @@ def resolve_stock_scope(
         current_code = ""
 
     if not current_code:
-        if invalid_context_code or strict_initial_scope:
-            candidates = extract_stock_codes(message_text)
+        candidates = extract_stock_codes(message_text)
+        # Lượt đầu chưa có mã mà câu hỏi nêu đúng một mã: nhận mã đó làm mã đang hỏi,
+        # thay cho việc Web tự đoán mã rồi gửi lên. / First turn naming one ticker adopts it.
+        if invalid_context_code or strict_initial_scope or len(candidates) == 1:
             if strict_initial_scope and not invalid_context_code and not candidates:
                 return StockScopeResolution(
                     effective_context=_with_skills(original_context, skills),
@@ -263,7 +330,10 @@ def resolve_stock_scope(
     if _is_compare_message(message_text, candidates, current_code):
         mode = "compare"
         allowed.update(candidates)
-    elif _is_switch_intent(message_text) and len(new_candidates) == 1:
+    elif len(new_candidates) == 1 and (
+        _is_switch_intent(message_text)
+        or _is_implicit_switch(candidates, current_code)
+    ):
         mode = "switch"
         expected = new_candidates[0]
         allowed = {expected}

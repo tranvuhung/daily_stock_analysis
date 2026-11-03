@@ -31,7 +31,7 @@ from src.agent.llm_adapter import LLMToolAdapter
 from src.agent.provider_trace import persist_provider_trace_turns
 from src.agent.runner import run_agent_loop, parse_dashboard_json
 from src.agent.runtime_facts import AgentRuntimeFacts
-from src.agent.stock_scope import StockScope, resolve_stock_scope
+from src.agent.stock_scope import StockScope, resolve_active_stock_code, resolve_stock_scope
 from src.agent.output_language_guard import enforce_vietnamese_output
 from src.storage import get_db
 from src.agent.tools.registry import ToolRegistry
@@ -408,6 +408,9 @@ class PreparedAgentChat:
     history_messages: List[Dict[str, Any]]
     stock_scope: Optional[StockScope]
     report_language: str = "vi"
+    # Mã đang hỏi sau lượt này (nguồn sự thật cho Web); "" nếu chưa xác định.
+    # Active stock after this turn, the source of truth for the Web.
+    active_stock_code: str = ""
 
 
 # Ghi chú lưu vào lịch sử khi lượt chat không thành công, theo ngôn ngữ báo cáo.
@@ -614,6 +617,7 @@ def prepare_agent_chat(
         history_messages=history_messages,
         stock_scope=scope_resolution.stock_scope,
         report_language=report_language,
+        active_stock_code=resolve_active_stock_code(message, scope_resolution),
     )
 
 

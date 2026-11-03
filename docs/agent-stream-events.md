@@ -42,6 +42,7 @@ Unknown event types should be ignored or displayed with a generic fallback.
 
 | Type | Producer | Meaning | Important Fields |
 | --- | --- | --- | --- |
+| `accepted` | SSE endpoint | The turn was prepared and persisted; always the first event. | `backend`, `request_id`, `session_id`, `active_stock_code` (backend-resolved active stock for this turn, `null` when unknown; the Web sends it back as `context.stock_code` on the next turn) |
 | `stage_start` | single-agent loop, multi-agent orchestrator | An agent or pipeline stage has started. | `stage`, `message` |
 | `stage_done` | single-agent loop, multi-agent orchestrator | An agent or pipeline stage has completed. | `stage`, `status`, `duration` |
 | `thinking` | single-agent loop | The agent is deciding the next action. | `step`, `message` |

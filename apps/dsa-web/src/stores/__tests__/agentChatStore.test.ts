@@ -533,6 +533,34 @@ describe('agentChatStore.startStream', () => {
 });
 
 describe('agentChatStore.switchSession', () => {
+  it('stores the backend-replayed active stock and clears it for a new chat', async () => {
+    vi.mocked(agentApi.getChatSessionMessages).mockResolvedValue({
+      session_id: 'session-stock',
+      messages: [
+        { id: 'msg-1', role: 'user', content: 'Give an in-depth analysis of NLG', created_at: null },
+      ],
+      session_state: { selected_skill_ids: null, active_stock_code: 'NLG' },
+    });
+
+    await useAgentChatStore.getState().switchSession('session-stock');
+    expect(useAgentChatStore.getState().sessionActiveStockCode).toBe('NLG');
+
+    useAgentChatStore.getState().startNewChat();
+    expect(useAgentChatStore.getState().sessionActiveStockCode).toBeNull();
+  });
+
+  it('treats a missing active_stock_code from an older backend as unknown', async () => {
+    useAgentChatStore.setState({ sessionActiveStockCode: 'HPG' });
+    vi.mocked(agentApi.getChatSessionMessages).mockResolvedValue({
+      session_id: 'session-legacy',
+      messages: [],
+      session_state: { selected_skill_ids: null },
+    });
+
+    await useAgentChatStore.getState().switchSession('session-legacy');
+    expect(useAgentChatStore.getState().sessionActiveStockCode).toBeNull();
+  });
+
   it('clears transient loading state when switching sessions during a stream', async () => {
     const ac = new AbortController();
     vi.mocked(agentApi.getChatSessionMessages).mockResolvedValue({

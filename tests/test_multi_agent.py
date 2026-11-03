@@ -2138,6 +2138,23 @@ class TestOrchestratorExecution(unittest.TestCase):
 
         add_message.assert_called_once_with("session-1", "assistant", append_chat_disclaimer("assistant reply", None))
 
+    def test_prepare_turn_exposes_backend_resolved_active_stock(self):
+        """Lượt hỏi tiếp về mã khác trả mã mới cho Web. / Switching follow-ups expose the new stock."""
+        orch = self._make_orchestrator()
+
+        with patch("src.agent.orchestrator.build_visible_chat_history", return_value=[]), \
+             patch("src.agent.chat_context.attach_latest_analysis_reference", side_effect=lambda ctx, _msg: ctx), \
+             patch("src.agent.conversation.conversation_manager.get_or_create"), \
+             patch("src.agent.conversation.conversation_manager.add_user_message"):
+            turn = orch.prepare_turn(
+                message="Give an in-depth analysis of NLG",
+                session_id="session-stock",
+                context={"stock_code": "BSR"},
+            )
+
+        self.assertEqual(turn.active_stock_code, "NLG")
+        self.assertEqual(turn.context.stock_code, "NLG")
+
     def test_chat_transaction_persists_user_before_multi_agent_execution(self):
         """SSE acceptance can occur after persistence but before the pipeline starts."""
         from src.agent.orchestrator import OrchestratorResult

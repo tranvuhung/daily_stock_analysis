@@ -71,6 +71,8 @@ export interface ChatSessionDetail {
   messages: ChatSessionMessage[];
   session_state: {
     selected_skill_ids: string[] | null;
+    /** Mã đang hỏi do backend tính lại (backend cũ không có trường này). / Backend-replayed active stock. */
+    active_stock_code?: string | null;
   };
 }
 

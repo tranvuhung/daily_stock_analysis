@@ -66,6 +66,8 @@ export interface StreamAcceptedEvent {
   backend: 'litellm' | 'codex_app_server';
   request_id: string;
   session_id: string;
+  /** Mã đang hỏi do backend xác định cho lượt này. / Backend-resolved active stock. */
+  active_stock_code?: string | null;
 }
 
 type StreamTerminalStatus = 'cancelled' | 'timeout' | null;
@@ -120,6 +122,8 @@ function getStreamFailureError(
 interface AgentChatState {
   messages: Message[];
   selectedSkillIds: string[] | null;
+  /** Mã đang hỏi của phiên vừa tải, do backend tính lại. / Backend-replayed active stock of the loaded session. */
+  sessionActiveStockCode: string | null;
   loading: boolean;
   progressSteps: ProgressStep[];
   sessionId: string;
@@ -169,6 +173,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
   return {
   messages: [],
   selectedSkillIds: null,
+  sessionActiveStockCode: null,
   loading: false,
   progressSteps: [],
   sessionId: getInitialSessionId(),
@@ -225,11 +230,12 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
                 content: m.content,
               })),
               selectedSkillIds: detail.session_state.selected_skill_ids,
+              sessionActiveStockCode: detail.session_state.active_stock_code ?? null,
             });
           }
         } else {
           const newId = generateUUID();
-          set({ sessionId: newId, selectedSkillIds: null });
+          set({ sessionId: newId, selectedSkillIds: null, sessionActiveStockCode: null });
           localStorage.setItem(STORAGE_KEY_SESSION, newId);
         }
       } else {
@@ -250,6 +256,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
     set({
       messages: [],
       selectedSkillIds: null,
+      sessionActiveStockCode: null,
       sessionId: targetSessionId,
       loading: false,
       progressSteps: [],
@@ -275,6 +282,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
           content: m.content,
         })),
         selectedSkillIds: detail.session_state.selected_skill_ids,
+        sessionActiveStockCode: detail.session_state.active_stock_code ?? null,
       });
     } catch {
       // Ignore
@@ -289,6 +297,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
       sessionId: newId,
       messages: [],
       selectedSkillIds: null,
+      sessionActiveStockCode: null,
       loading: false,
       progressSteps: [],
       chatError: null,

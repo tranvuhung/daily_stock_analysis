@@ -134,6 +134,7 @@ def test_chat_session_messages_api_does_not_expose_provider_trace(tmp_path: Path
     ]
     assert response.json()["session_state"] == {
         "selected_skill_ids": ["technical"],
+        "active_stock_code": None,
     }
     assert "SECRET_REASONING" not in response.text
     assert "SECRET_TOOL_RESULT" not in response.text
@@ -348,6 +349,7 @@ def test_chat_session_messages_returns_null_when_state_is_missing(tmp_path: Path
     assert response.status_code == 200
     assert response.json()["session_state"] == {
         "selected_skill_ids": None,
+        "active_stock_code": None,
     }
 
 
@@ -458,6 +460,7 @@ def test_stream_prepares_and_persists_before_accepted_then_starts_backend() -> N
         "backend": "codex_app_server",
         "request_id": "accepted-request",
         "session_id": "accepted-session",
+        "active_stock_code": None,
     }
     executor.execute_turn.assert_not_called()
 
@@ -743,3 +746,52 @@ def test_codex_chat_availability_does_not_make_research_available() -> None:
          pytest.raises(Exception) as exc_info:
         asyncio.run(agent_endpoint.agent_research(agent_endpoint.ResearchRequest(question="why")))
     assert getattr(exc_info.value, "status_code", None) == 400
+
+
+def test_stream_accepted_event_carries_backend_resolved_active_stock() -> None:
+    # Web dùng mã này làm ngữ cảnh lượt sau thay cho việc tự đoán bằng regex.
+    # The Web adopts this code for the next turn instead of guessing locally.
+    executor = _executor(_result())
+    executor.prepare_turn.return_value = SimpleNamespace(active_stock_code="NLG")
+
+    async def exercise() -> dict:
+        with patch("api.v1.endpoints.agent.asyncio.to_thread", side_effect=_immediate_to_thread), \
+             patch("api.v1.endpoints.agent.get_config", return_value=_litellm_config()), \
+             patch("api.v1.endpoints.agent._build_executor", return_value=executor):
+            response = await agent_endpoint.agent_chat_stream(
+                agent_endpoint.ChatRequest(
+                    message="Give an in-depth analysis of NLG",
+                    session_id="stock-session",
+                    request_id="stock-request",
+                    context={"stock_code": "BSR"},
+                ),
+                session_service=AgentChatSessionService(),
+            )
+            iterator = response.body_iterator
+            first = json.loads((await anext(iterator)).removeprefix("data: ").strip())
+            await iterator.aclose()
+            return first
+
+    first_event = asyncio.run(exercise())
+    assert first_event["type"] == "accepted"
+    assert first_event["active_stock_code"] == "NLG"
+
+
+def test_chat_session_messages_replays_active_stock(tmp_path: Path) -> None:
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'active-stock.db'}")
+    for question, answer in (
+        ("Give an in-depth analysis of BSR", "BSR answer"),
+        ("Give an in-depth analysis of NLG", "NLG answer"),
+        ("Cắt lỗ ở đâu?", "stop-loss answer"),
+    ):
+        db.save_conversation_message("stock-session", "user", question)
+        db.save_conversation_message("stock-session", "assistant", answer)
+
+    with patch("api.middlewares.auth.is_auth_enabled", return_value=False), \
+         patch("api.v1.endpoints.agent.get_config", return_value=_litellm_config()):
+        response = TestClient(create_app(static_dir=tmp_path / "static")).get(
+            "/api/v1/agent/chat/sessions/stock-session"
+        )
+
+    assert response.status_code == 200
+    assert response.json()["session_state"]["active_stock_code"] == "NLG"

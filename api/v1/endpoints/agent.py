@@ -263,6 +263,10 @@ class SessionsResponse(BaseModel):
 
 class SessionStateResponse(BaseModel):
     selected_skill_ids: Optional[List[str]]
+    # Mã đang hỏi của phiên, tính lại từ các câu hỏi của người dùng bằng cùng logic
+    # stock scope của backend; None nếu chưa xác định.
+    # Active stock of the session, replayed with the backend stock-scope logic.
+    active_stock_code: Optional[str] = None
 
 class SessionMessagesResponse(BaseModel):
     session_id: str
@@ -306,8 +310,34 @@ async def get_chat_session_messages(
         messages=detail.messages,
         session_state=SessionStateResponse(
             selected_skill_ids=detail.selected_skill_ids,
+            active_stock_code=_replay_session_active_stock_code(detail.messages),
         ),
     )
+
+
+def _turn_active_stock_code(turn: Any) -> Optional[str]:
+    """Mã đang hỏi của lượt đã chuẩn bị; None nếu chưa xác định. / Active stock of a prepared turn."""
+    code = getattr(turn, "active_stock_code", None)
+    return code if isinstance(code, str) and code else None
+
+
+def _replay_session_active_stock_code(messages: List[Dict[str, Any]]) -> Optional[str]:
+    """Tính lại mã đang hỏi của phiên; lỗi thì trả None (fail-open, Web giữ trạng thái trống).
+
+    Replay the session's active stock; fails open to None.
+    """
+    from src.agent.stock_scope import replay_active_stock_code
+
+    try:
+        code = replay_active_stock_code(
+            str(message.get("content") or "")
+            for message in messages
+            if message.get("role") == "user"
+        )
+    except Exception as exc:
+        logger.debug("Không tính lại được mã đang hỏi của phiên (fail-open): %s", exc)
+        return None
+    return code or None
 
 
 @router.delete("/chat/sessions/{session_id}")
@@ -597,6 +627,9 @@ async def agent_chat_stream(
                 "backend": backend_id,
                 "request_id": request_id,
                 "session_id": session_id,
+                # Mã đang hỏi do backend xác định cho lượt này; Web dùng làm ngữ cảnh lượt sau.
+                # Backend-resolved active stock; the Web sends it back on the next turn.
+                "active_stock_code": _turn_active_stock_code(turn),
             }
             yield "data: " + json.dumps(accepted_event, ensure_ascii=False) + "\n\n"
 

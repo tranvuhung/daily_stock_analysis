@@ -354,3 +354,19 @@ def test_failed_turn_note_has_no_disclaimer() -> None:
         _executor(backend).chat("question", "session")
 
     assert "khuyến nghị đầu tư" not in add_message.call_args_list[-1].args[2]
+
+
+def test_prepared_turn_exposes_backend_resolved_active_stock() -> None:
+    backend = _Backend(runtime_owns_loop=True)
+    prepared = PreparedAgentChat(
+        system_prompt="system",
+        history_messages=[],
+        stock_scope=None,
+        active_stock_code="NLG",
+    )
+    with patch("src.agent.chat_executor.prepare_agent_chat", return_value=prepared), patch(
+        "src.agent.chat_executor.conversation_manager.get_or_create"
+    ), patch("src.agent.chat_executor.conversation_manager.add_user_message", return_value=1):
+        turn = _executor(backend).prepare_turn(message="Give an in-depth analysis of NLG", session_id="session")
+
+    assert turn.active_stock_code == "NLG"

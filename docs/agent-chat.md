@@ -71,16 +71,19 @@ Nhãn tiến trình ("Đang lập kế hoạch phân tích...", "Đã xong «L�
 
 ## 5. Phạm vi mã cổ phiếu (stock scope)
 
-Mỗi lượt hỏi được gắn một phạm vi mã; công cụ dữ liệu chỉ được gọi cho các mã trong phạm vi (`src/agent/stock_scope.py`, Web mirror ở `ChatPage.tsx` + `utils/chatStockCode.ts`).
+Mỗi lượt hỏi được gắn một phạm vi mã; công cụ dữ liệu chỉ được gọi cho các mã trong phạm vi. **Backend là nơi quyết định duy nhất** (`src/agent/stock_scope.py`): Web gửi lại mã đang hỏi của lượt trước trong `context.stock_code` và nhận mã mới từ trường `active_stock_code` của sự kiện SSE `accepted`; Web không tự đoán chuyển mã / so sánh.
 
 | Chế độ | Khi nào | Mã được phép |
 | --- | --- | --- |
-| `maintain` | Câu hỏi tiếp theo về mã hiện tại, hoặc không có ý định chuyển rõ ràng | Chỉ mã hiện tại |
-| `switch` | Có từ khoá chuyển mã **và** đúng một mã mới, ví dụ "Phân tích mã LAS", "Xem LAS thế nào", "LAS có nên mua không?", "Analyze FPT", "分析 LAS" | Chỉ mã mới |
-| `compare` | Từ khoá so sánh / lựa chọn, ví dụ "So sánh HAG và LAS", "HAG với LAS mã nào tốt hơn" | Mã hiện tại + các mã được nhắc |
+| `maintain` | Câu hỏi không nêu mã mới ("Cắt lỗ ở đâu?", "ROE của BSR bao nhiêu?"), hoặc nêu cả mã hiện tại lẫn một mã mới mà không có từ khoá chuyển mã | Chỉ mã hiện tại |
+| `switch` | Đúng một mã mới, và (a) có từ khoá chuyển mã — "Phân tích mã LAS", "LAS có nên mua không?", "Analyze FPT" — hoặc (b) câu chỉ nêu mã mới đó (không nhắc mã hiện tại), mã có trong stock index và không trùng thuật ngữ — "Give an in-depth analysis of NLG", "NLG thì sao?", "Tell me about NLG" | Chỉ mã mới |
+| `compare` | Từ khoá so sánh / lựa chọn, hoặc từ hai mã mới trở lên — "So sánh HAG và LAS", "HAG vs LAS", "HAG với LAS mã nào tốt hơn" | Mã hiện tại + các mã được nhắc |
 
-- Từ khoá tiếng Việt / tiếng Anh (`_VI_EN_*`) chỉ dùng để quyết định switch/compare. Mã viết thường (`phân tích las`) **không** được nhận diện — hãy viết hoa mã (LAS), vì trích mã chữ thường chỉ bật với từ khoá tiếng Trung để tránh nhận nhầm từ tiếng Việt không dấu thành mã.
-- Khi AI trả lời "phiên đang giới hạn cho mã X", nghĩa là lượt đó ở chế độ `maintain`; viết lại câu hỏi có từ khoá chuyển mã và mã viết hoa, hoặc bắt đầu hội thoại mới.
+- Lượt đầu của phiên (chưa có mã) mà câu hỏi nêu đúng một mã thì mã đó thành mã đang hỏi.
+- Chuyển ngầm (b) không áp dụng cho mã có thật nhưng trùng thuật ngữ hay gặp (`CEO`, `VND`, `CPI`, `TOP`…, danh sách `_IMPLICIT_SWITCH_AMBIGUOUS_CODES`); muốn chuyển sang các mã này thì dùng từ khoá, ví dụ "Phân tích VND".
+- Mã viết thường (`phân tích las`) chỉ được nhận khi câu có từ khoá chuyển mã / so sánh và mã có trong stock index.
+- Khi tải lại một phiên, `GET /api/v1/agent/chat/sessions/{id}` trả `session_state.active_stock_code`, tính lại bằng cách chạy lại các câu hỏi của người dùng qua cùng logic trên.
+- Khi AI trả lời "phiên đang giới hạn cho mã X", nghĩa là lượt đó ở chế độ `maintain`; viết lại câu hỏi chỉ nêu mã mới (hoặc có từ khoá chuyển mã), hoặc bắt đầu hội thoại mới.
 
 ### Nhất quán với báo cáo phân tích
 

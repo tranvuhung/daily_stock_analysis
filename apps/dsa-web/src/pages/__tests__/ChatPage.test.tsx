@@ -78,9 +78,23 @@ const mockStopStream = vi.fn();
 const mockClearCompletionBadge = vi.fn();
 const mockStartNewChat = vi.fn();
 
+// Giả lập backend: sự kiện `accepted` mang mã đang hỏi do `resolve_stock_scope` quyết định.
+// Simulates the backend's `accepted` event carrying the resolved active stock.
+const acceptWithActiveStock = (activeStockCode: string | null, backend: 'litellm' | 'codex_app_server' = 'litellm') =>
+  async (_payload: unknown, meta?: { onAccepted?: (event: unknown) => void }) => {
+    meta?.onAccepted?.({
+      type: 'accepted',
+      backend,
+      request_id: 'request-test',
+      session_id: 'session-1',
+      active_stock_code: activeStockCode,
+    });
+  };
+
 const mockStoreState = {
   messages: [] as Message[],
   selectedSkillIds: null as string[] | null,
+  sessionActiveStockCode: null as string | null,
   loading: false,
   progressSteps: [] as ProgressStep[],
   sessionId: 'session-1',
@@ -210,6 +224,7 @@ beforeEach(() => {
   mockGetStatus.mockReset();
   mockStoreState.messages = [];
   mockStoreState.selectedSkillIds = null;
+  mockStoreState.sessionActiveStockCode = null;
   mockStoreState.loading = false;
   mockStoreState.progressSteps = [];
   mockStoreState.chatError = null;
@@ -658,12 +673,9 @@ describe('ChatPage', () => {
   it.each([
     ['VNINDEX', 'VNINDEX'],
     ['VN30', 'VN30'],
-  ] as const)('sends an explicit index code %s as its registry canonical', async (inputCode, expectedCanonical) => {
+  ] as const)('adopts the backend-resolved index code %s as its registry canonical', async (inputCode, expectedCanonical) => {
     mockGetStatus.mockResolvedValueOnce(CODEX_STATUS);
-    let sentPayload: { context?: { stock_code: string; stock_name: string | null } } | undefined;
-    mockStartStream.mockImplementation(async (payload) => {
-      sentPayload = payload as typeof sentPayload;
-    });
+    mockStartStream.mockImplementation(acceptWithActiveStock(inputCode, 'codex_app_server'));
 
     render(
       <MemoryRouter initialEntries={['/chat']}>
@@ -676,8 +688,16 @@ describe('ChatPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
 
-    expect(sentPayload?.context?.stock_code).toBe(expectedCanonical);
-    expect(sentPayload?.context?.stock_name).toBeNull();
+    // Lượt đầu Web không tự đoán mã; backend quyết định. / The Web no longer guesses on the first turn.
+    expect(mockStartStream.mock.calls[0][0].context).toBeUndefined();
+
+    fireEvent.change(input, { target: { value: 'Tiếp tục xem hỗ trợ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(2));
+    expect(mockStartStream.mock.calls[1][0].context).toEqual({
+      stock_code: expectedCanonical,
+      stock_name: null,
+    });
   });
 
   it.each([
@@ -686,7 +706,9 @@ describe('ChatPage', () => {
     ['HNXINDEX', 'HNXINDEX'],
     ['HPG.VN', 'HPG'],
     ['FUEVN100', 'FUEVN100'],
-  ] as const)('sends %s as %s under the default LiteLLM backend', async (inputCode, expectedCanonical) => {
+  ] as const)('falls back to the single code %s -> %s when an older backend omits active_stock_code', async (inputCode, expectedCanonical) => {
+    // Mock mặc định gửi `accepted` không có `active_stock_code` (backend cũ).
+    // The default mock emits an accepted event without `active_stock_code` (older backend).
     render(
       <MemoryRouter initialEntries={['/chat']}>
         <ChatPage />
@@ -696,7 +718,11 @@ describe('ChatPage', () => {
     const input = await screen.findByPlaceholderText(/Analyze FPT/);
     fireEvent.change(input, { target: { value: `Analyze ${inputCode}` } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
+    expect(mockStartStream.mock.calls[0][0].context).toBeUndefined();
 
+    fireEvent.change(input, { target: { value: 'Tiếp tục xem hỗ trợ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -762,6 +788,10 @@ describe('ChatPage', () => {
     const sendButton = screen.getByRole('button', { name: 'Send' });
     await waitFor(() => expect(sendButton).toBeEnabled());
     fireEvent.click(sendButton);
+    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(input, { target: { value: 'Tiếp tục xem hỗ trợ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -1446,9 +1476,9 @@ describe('ChatPage', () => {
         }),
       );
     });
-    // Câu gợi ý nêu rõ mã (FPT) nên được gửi kèm ngữ cảnh mã đó.
-    // The quick question names a ticker (FPT), so its stock context is sent.
-    expect(mockStartStream.mock.calls.at(-1)?.[0]?.context).toEqual({ stock_code: 'FPT', stock_name: null });
+    // LiteLLM: Web không tự đoán mã từ câu gợi ý; backend nhận FPT từ câu hỏi.
+    // LiteLLM: the Web does not guess the ticker; the backend resolves FPT from the message.
+    expect(mockStartStream.mock.calls.at(-1)?.[0]?.context).toBeUndefined();
   });
 
   it('keeps a quick question in the input until the server accepts it', async () => {
@@ -1882,7 +1912,8 @@ describe('ChatPage', () => {
     });
   });
 
-  it('switches active stock context for explicit switch messages', async () => {
+  it('sends the current stock and adopts the backend switch for explicit switch messages', async () => {
+    mockStartStream.mockImplementation(acceptWithActiveStock('FPT'));
     render(
       <MemoryRouter initialEntries={['/chat?stock=HPG&name=Hoa%20Phat']}>
         <ChatPage />
@@ -1896,18 +1927,31 @@ describe('ChatPage', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
+    // Web gửi mã hiện tại; backend quyết định chuyển sang FPT.
+    // The Web sends the current stock; the backend decides to switch to FPT.
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenLastCalledWith(
         expect.objectContaining({
           message: 'Chuyển sang FPT xem',
-          context: {
-            stock_code: 'FPT',
-            stock_name: null,
-          },
+          context: expect.objectContaining({ stock_code: 'HPG' }),
         }),
         expect.objectContaining({
           skillName: 'Bullish trend (default)',
         }),
+      );
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/Analyze FPT/), {
+      target: { value: 'Tiếp tục xem hỗ trợ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(mockStartStream).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          message: 'Tiếp tục xem hỗ trợ',
+          context: { stock_code: 'FPT', stock_name: null },
+        }),
+        expect.anything(),
       );
     });
   });
@@ -1915,7 +1959,8 @@ describe('ChatPage', () => {
   it.each([
     ['Phân tích mã LAS'],
     ['LAS có nên mua không?'],
-  ])('switches active stock context for Vietnamese switch message %s', async (message) => {
+  ])('adopts the backend switch for Vietnamese switch message %s', async (message) => {
+    mockStartStream.mockImplementation(acceptWithActiveStock('LAS'));
     render(
       <MemoryRouter initialEntries={['/chat?stock=HAG&name=HAG']}>
         <ChatPage />
@@ -1933,10 +1978,20 @@ describe('ChatPage', () => {
       expect(mockStartStream).toHaveBeenLastCalledWith(
         expect.objectContaining({
           message,
-          context: {
-            stock_code: 'LAS',
-            stock_name: null,
-          },
+          context: expect.objectContaining({ stock_code: 'HAG' }),
+        }),
+        expect.anything(),
+      );
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/Analyze FPT/), {
+      target: { value: 'Tiếp tục xem hỗ trợ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(mockStartStream).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          context: { stock_code: 'LAS', stock_name: null },
         }),
         expect.anything(),
       );
@@ -2005,7 +2060,60 @@ describe('ChatPage', () => {
     });
   });
 
-  it('switches to the single new stock when the current stock appears first', async () => {
+  // Hồi quy: hỏi tiếp một mã khác bằng câu tiếng Anh không có từ khoá chuyển mã.
+  // Regression: an English follow-up about another stock must not keep the old one.
+  it('follows the backend from BSR to NLG and keeps NLG for plain follow-ups', async () => {
+    const backendStocks = ['BSR', 'NLG', 'NLG'];
+    mockStartStream.mockImplementation(async (payload, meta) =>
+      acceptWithActiveStock(backendStocks[mockStartStream.mock.calls.length - 1] ?? null)(payload, meta));
+
+    render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+
+    const input = await screen.findByPlaceholderText(/Analyze FPT/);
+    const send = async (message: string, calls: number) => {
+      fireEvent.change(input, { target: { value: message } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(calls));
+    };
+
+    await send('Give an in-depth analysis of BSR', 1);
+    await send('Give an in-depth analysis of NLG', 2);
+    await send('Cắt lỗ ở đâu?', 3);
+
+    expect(mockStartStream.mock.calls[0][0].context).toBeUndefined();
+    expect(mockStartStream.mock.calls[1][0].context).toEqual({ stock_code: 'BSR', stock_name: null });
+    expect(mockStartStream.mock.calls[2][0].context).toEqual({ stock_code: 'NLG', stock_name: null });
+  });
+
+  it('keeps the current stock when the backend cannot resolve one', async () => {
+    mockStartStream.mockImplementation(acceptWithActiveStock(null));
+
+    render(
+      <MemoryRouter initialEntries={['/chat?stock=HPG&name=Hoa%20Phat']}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByDisplayValue('Give an in-depth analysis of Hoa Phat(HPG)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByPlaceholderText(/Analyze FPT/), { target: { value: 'Tiếp tục' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(mockStartStream).toHaveBeenLastCalledWith(
+        expect.objectContaining({ context: { stock_code: 'HPG', stock_name: 'Hoa Phat' } }),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('adopts the backend switch when the current stock appears first', async () => {
+    mockStartStream.mockImplementation(acceptWithActiveStock('FPT'));
     render(
       <MemoryRouter initialEntries={['/chat?stock=HPG&name=Hoa%20Phat']}>
         <ChatPage />
@@ -2023,10 +2131,7 @@ describe('ChatPage', () => {
       expect(mockStartStream).toHaveBeenLastCalledWith(
         expect.objectContaining({
           message: 'Bỏ qua HPG, chuyển sang FPT xem',
-          context: {
-            stock_code: 'FPT',
-            stock_name: null,
-          },
+          context: expect.objectContaining({ stock_code: 'HPG' }),
         }),
         expect.objectContaining({
           skillName: 'Bullish trend (default)',
@@ -2175,7 +2280,8 @@ describe('ChatPage', () => {
     });
   });
 
-  it('switches active stock context for single-stock difference phrasing', async () => {
+  it('adopts the backend switch for single-stock difference phrasing', async () => {
+    mockStartStream.mockImplementation(acceptWithActiveStock('FPT'));
     render(
       <MemoryRouter initialEntries={['/chat?stock=HPG&name=Hoa%20Phat']}>
         <ChatPage />
@@ -2193,14 +2299,24 @@ describe('ChatPage', () => {
       expect(mockStartStream).toHaveBeenLastCalledWith(
         expect.objectContaining({
           message: 'Analyze lợi thế khác biệt của FPT',
-          context: {
-            stock_code: 'FPT',
-            stock_name: null,
-          },
+          context: expect.objectContaining({ stock_code: 'HPG' }),
         }),
         expect.objectContaining({
           skillName: 'Bullish trend (default)',
         }),
+      );
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/Analyze FPT/), {
+      target: { value: 'Tiếp tục xem hỗ trợ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(mockStartStream).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          context: { stock_code: 'FPT', stock_name: null },
+        }),
+        expect.anything(),
       );
     });
   });
@@ -2237,7 +2353,8 @@ describe('ChatPage', () => {
     });
   });
 
-  it('restores active stock context from loaded session messages', async () => {
+  it('restores the backend-replayed active stock of a loaded session', async () => {
+    mockStoreState.sessionActiveStockCode = 'FPT';
     mockStoreState.messages = [
       { id: 'm-1', role: 'user', content: 'Phân tích HPG' },
       { id: 'm-2', role: 'assistant', content: 'HPG analysis result' },
@@ -2619,6 +2736,7 @@ describe('ChatPage', () => {
     mockStockIndexState.error = null;
     mockStockIndexState.fallback = false;
     mockStockIndexState.loaded = true;
+    mockStoreState.sessionActiveStockCode = 'VN30';
     mockStoreState.messages = [
       { id: 'm-1', role: 'user', content: 'Analyze VN30' },
       { id: 'm-2', role: 'assistant', content: 'VN30 analysis result', skillName: 'Index analysis' },
@@ -2664,6 +2782,7 @@ describe('ChatPage', () => {
     mockStockIndexState.index = [];
     mockStockIndexState.loading = true;
     mockStockIndexState.loaded = false;
+    mockStoreState.sessionActiveStockCode = 'VN30';
     mockStoreState.messages = [
       { id: 'm-1', role: 'user', content: 'Analyze VN30' },
       { id: 'm-2', role: 'assistant', content: 'VN30 analysis result', skillName: 'Index analysis' },
