@@ -465,7 +465,7 @@ describe('PortfolioPage', () => {
     expect(await screen.findByText('FPT')).toBeInTheDocument();
     expect(screen.getByText('420')).toBeInTheDocument();
     expect(screen.getByText('VND 4,200')).toBeInTheDocument();
-    expect(screen.getByText('+5.00%')).toBeInTheDocument();
+    expect(screen.getByText('+5,00%')).toBeInTheDocument();
     expect(screen.getByText('Close · 2026-03-18')).toBeInTheDocument();
     expect(screen.getByText('No price')).toBeInTheDocument();
     expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(2);

@@ -6,6 +6,7 @@ import type {
 } from '../../types/analysis';
 import { Badge, Button, Card, ScoreGauge } from '../common';
 import { formatDateTime } from '../../utils/format';
+import { formatSharePrice, formatSignedPct } from '../../utils/portfolioFormat';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
@@ -57,12 +58,6 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     return undefined;
   };
 
-  const formatChangePct = (changePct: number | undefined): string => {
-    if (changePct === undefined || changePct === null) return '--';
-    const sign = changePct > 0 ? '+' : '';
-    return `${sign}${changePct.toFixed(2)}%`;
-  };
-
   return (
     <div className="space-y-5">
       {/* Main information area - two-column layout */}
@@ -81,10 +76,10 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   {meta.currentPrice != null && (
                     <div className="flex items-baseline gap-2">
                       <span className="text-xl font-bold font-mono" style={getPriceChangeStyle(meta.changePct)}>
-                        {meta.currentPrice.toFixed(2)}
+                        {formatSharePrice(meta.currentPrice)}
                       </span>
                       <span className="text-sm font-semibold font-mono" style={getPriceChangeStyle(meta.changePct)}>
-                        {formatChangePct(meta.changePct)}
+                        {formatSignedPct(meta.changePct)}
                       </span>
                     </div>
                   )}

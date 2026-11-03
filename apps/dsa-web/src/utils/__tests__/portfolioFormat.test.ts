@@ -35,8 +35,8 @@ describe('portfolioFormat', () => {
     expect(formatMoney(-18789000)).toBe('VND -18,789,000');
     expect(formatMoney(null)).toBe('--');
     expect(formatMoney(25000)).toBe('VND 25,000');
-    expect(formatSignedPct(3.456)).toBe('+3.46%');
-    expect(formatSignedPct(-1.2)).toBe('-1.20%');
+    expect(formatSignedPct(3.456)).toBe('+3,46%');
+    expect(formatSignedPct(-1.2)).toBe('-1,20%');
   });
 
   it('formats quantities with commas and share prices with dots, keeping real decimals', () => {

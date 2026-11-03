@@ -9,6 +9,7 @@ import {
   type DecisionActionLabelMap,
 } from '../../utils/decisionAction';
 import { formatDateTime } from '../../utils/format';
+import { formatSharePrice, formatSignedPct } from '../../utils/portfolioFormat';
 import { Badge, Button, Card } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
@@ -42,13 +43,6 @@ const isPresent = <T,>(value: T | null | undefined): value is T =>
 const formatNumber = (value?: number, digits = 2): string =>
   typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '--';
 
-const formatChangePct = (value?: number): string => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return '--';
-  }
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
-};
 
 const formatHistoryTime = (value?: string | null): string => {
   const formatted = formatDateTime(value);
@@ -351,10 +345,10 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                           {formatNumber(item.sentimentScore, 0)}
                         </td>
                         <td className="px-3 py-3 font-mono text-secondary-text">
-                          {formatNumber(item.currentPrice, 2)}
+                          {formatSharePrice(item.currentPrice)}
                         </td>
                         <td className="px-3 py-3 font-mono font-semibold" style={getPriceChangeStyle(item.changePct)}>
-                          {formatChangePct(item.changePct)}
+                          {formatSignedPct(item.changePct)}
                         </td>
                         <td className="px-3 py-3 font-mono text-secondary-text">
                           {formatNumber(item.volumeRatio, 2)}

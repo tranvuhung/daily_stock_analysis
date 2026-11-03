@@ -51,15 +51,21 @@ export function formatSharePrice(value: number | undefined | null): string {
   return groupNumber(Number(value), '.', ',');
 }
 
+// Phần trăm theo kiểu Việt Nam (dấu phẩy thập phân, 2 chữ số), đồng bộ với formatSharePrice: 1.94 -> "1,94%".
+// Vietnamese-style percentage (comma decimal, 2 digits), consistent with formatSharePrice.
+function toViPct(value: number): string {
+  return `${value.toFixed(2).replace('.', ',')}%`;
+}
+
 export function formatPct(value: number | undefined | null): string {
   if (value == null || Number.isNaN(value)) return '--';
-  return `${value.toFixed(2)}%`;
+  return toViPct(value);
 }
 
 export function formatSignedPct(value: number | undefined | null): string {
   if (value == null || Number.isNaN(value)) return '--';
   const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
+  return `${sign}${toViPct(value)}`;
 }
 
 export function hasPositionPrice(row: PortfolioPositionItem): boolean {
