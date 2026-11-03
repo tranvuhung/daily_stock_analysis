@@ -55,6 +55,7 @@
 | [DecisionSignal - tín hiệu quyết định](decision-signals.md) | Trường dữ liệu, API, hiển thị Web, liên kết cảnh báo/thông báo/rủi ro danh mục, đánh giá hậu kiểm, che dữ liệu nhạy cảm, rollback |
 | [ResearchArtifact](research-artifact.md) | Hợp đồng `structured_report`: Thesis / Evidence / Invalidation / Next Action / Data Quality |
 | [Nguồn tin tức / tình báo](intelligence-sources.md) | Cấu hình RSS/Atom, kiểm thử, kéo tin, khử trùng lặp, lưu trữ |
+| [Luồng thu thập tin tức](news-collection-flow.md) | Search engine + kho RSS, lọc/xếp hạng, đưa vào phân tích thường / Agent / chat, đánh dấu bằng chứng |
 | [Gói ngữ cảnh phân tích](analysis-context-pack.md) | AnalysisContextPack: phạm vi, trạng thái chất lượng trường, tiêu thụ trong prompt, hiển thị lịch sử/API/Web |
 | [Prompt nhận diện ảnh](image-extract-prompt.md) | Prompt và giới hạn khi nhận diện mã cổ phiếu từ ảnh |
 | [Tích hợp OpenClaw Skill](openclaw-skill-integration.md) | Tích hợp ngoài qua OpenClaw / Skill |
