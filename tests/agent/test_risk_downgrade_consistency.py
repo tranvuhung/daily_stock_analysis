@@ -105,3 +105,54 @@ def test_declared_confidence_level_is_kept_for_low_score_sell():
     assert _resolve_confidence_label("Medium", 0.35, "vi") == "Trung bình"
     assert _resolve_confidence_label("rất chắc", 0.35, "vi") == "Thấp"
     assert _resolve_confidence_label(None, 0.8, "vi") == "Cao"
+
+
+# Thân bài ~700 ký tự (giống HCM #194): trước đây bị cắt còn ~634 ký tự, đứt giữa chữ "duy tr…".
+# ~700-char body (like HCM #194) was previously cut to ~634 chars mid-word.
+_LONG_HCM_BODY = (
+    "Cổ phiếu HCM của Chứng khoán HSC ghi nhận phiên hồi phục tích cực lên mức 23.600 VNĐ (+1,94%), "
+    "đóng cửa trên các đường trung bình ngắn hạn MA5 và MA20. Tín hiệu kỹ thuật phát ra điểm sáng khi "
+    "đường MACD xuất hiện giao cắt vàng và vùng 22.500 - 22.600 VNĐ xác lập mô hình Hai đáy ngắn hạn "
+    "khá vững chắc. Về mặt cơ bản, HSC báo lãi Q2/2026 tăng trưởng 42% YoY nhờ dư nợ margin mở rộng. "
+    "Tuy nhiên, đà tăng bị kiềm chế bởi áp lực pha loãng ROE (xuống 8,13%) sau đợt tăng vốn phình to "
+    "và xu hướng điều chỉnh chung của VN-Index xuống dưới mốc 1.700 điểm. Với bối cảnh rủi ro thị "
+    "trường chung còn hiện hữu, khuyến nghị duy trì trạng thái quan sát và chờ tín hiệu xác nhận rõ hơn."
+)
+
+_FINAL_SELL_CONCLUSION = (
+    "Kết luận cuối sau quản trị rủi ro: Giảm tỷ trọng/Bán. "
+    "Không mở vị thế mới; ưu tiên giảm tỷ trọng các vị thế đang nắm giữ."
+)
+
+
+def test_long_body_is_not_cut_by_system_prefix_and_conclusion():
+    assert 634 < len(_LONG_HCM_BODY) <= 800
+    orch = AgentOrchestrator(tool_registry=MagicMock(), llm_adapter=MagicMock())
+    payload = _hold_payload()
+    payload["analysis_summary"] = _LONG_HCM_BODY
+
+    summary = orch._finalize_dashboard_payload(payload, _downgraded_ctx())["analysis_summary"]
+
+    assert _LONG_HCM_BODY in summary
+    assert "…" not in summary
+    assert summary.startswith("[Hạ bậc do quản trị rủi ro: Nắm giữ -> Bán]")
+    assert summary.endswith(_FINAL_SELL_CONCLUSION)
+
+
+def test_runaway_body_is_cut_at_sentence_boundary_and_keeps_conclusion():
+    from src.agent.orchestrator import _ANALYSIS_SUMMARY_MAX_CHARS
+
+    orch = AgentOrchestrator(tool_registry=MagicMock(), llm_adapter=MagicMock())
+    payload = _hold_payload()
+    payload["analysis_summary"] = " ".join([_LONG_HCM_BODY] * 3)
+
+    summary = orch._finalize_dashboard_payload(payload, _downgraded_ctx())["analysis_summary"]
+
+    assert summary.endswith(_FINAL_SELL_CONCLUSION)
+    body = summary[: -len(_FINAL_SELL_CONCLUSION)].rstrip()
+    # Thân bài kết thúc trọn câu, không đứt giữa từ.
+    # The body ends on a full sentence, not mid-word.
+    assert body.endswith(".")
+    assert "…" not in body
+    prefix = "[Hạ bậc do quản trị rủi ro: Nắm giữ -> Bán]"
+    assert len(body) - len(prefix) - 1 <= _ANALYSIS_SUMMARY_MAX_CHARS

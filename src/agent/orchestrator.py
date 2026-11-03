@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import inspect
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from math import ceil
@@ -1492,14 +1493,18 @@ class AgentOrchestrator:
                 body = body[len(transition_prefix):].strip()
             if final_conclusion and body.endswith(final_conclusion):
                 body = body[: -len(final_conclusion)].strip()
-            body_limit = _ANALYSIS_SUMMARY_MAX_CHARS - len(transition_prefix) - len(final_conclusion) - 2
-            body = _truncate_text(body, max(0, body_limit))
+            # Trần chỉ áp cho thân bài LLM viết; tiền tố và kết luận do hệ thống sinh không
+            # trừ vào hạn mức đó và không bị cắt (trước đây thân bài chỉ còn ~630 ký tự).
+            # The cap applies to the LLM body only; the system-generated prefix and final
+            # conclusion are appended afterwards and never truncated.
+            body = _truncate_text(body, _ANALYSIS_SUMMARY_MAX_CHARS)
             analysis_summary = " ".join(
                 part for part in (transition_prefix, body, final_conclusion) if part
             )
-        # Chỉ chặn trường hợp quá dài bất thường; schema yêu cầu ~100-150 từ.
-        # Only guards runaway output; the schema asks for ~100-150 words.
-        analysis_summary = _truncate_text(analysis_summary, _ANALYSIS_SUMMARY_MAX_CHARS)
+        else:
+            # Chỉ chặn trường hợp quá dài bất thường; schema yêu cầu ~100-150 từ.
+            # Only guards runaway output; the schema asks for ~100-150 words.
+            analysis_summary = _truncate_text(analysis_summary, _ANALYSIS_SUMMARY_MAX_CHARS)
 
         trend_prediction = _first_non_empty_text(
             payload.get("trend_prediction"),
@@ -2431,11 +2436,46 @@ _ANALYSIS_SUMMARY_MAX_CHARS = 800
 _ONE_SENTENCE_MAX_CHARS = 160
 
 
+# Dấu kết thúc câu/vế: chỉ tính khi theo sau là khoảng trắng, để "23.600" hay "1,94%" không bị coi là ranh giới.
+# Sentence/clause terminators; only count when followed by whitespace so "23.600" is not a boundary.
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?;。！？；](?=\s)")
+# Chỉ lùi về ranh giới câu nếu giữ lại được ít nhất tỷ lệ này của giới hạn; tránh cắt mất quá nhiều.
+# Only fall back to a sentence boundary when it keeps at least this share of the limit.
+_TRUNCATE_MIN_KEEP_RATIO = 0.5
+
+
 def _truncate_text(text: Any, limit: int) -> str:
+    """Rút gọn văn bản về tối đa ``limit`` ký tự mà không cắt giữa câu/giữa từ.
+
+    Ưu tiên kết thúc ở ranh giới câu gần nhất (giữ nguyên dấu câu, không thêm "…");
+    không có ranh giới phù hợp thì cắt ở khoảng trắng gần nhất rồi thêm "…";
+    chuỗi không có khoảng trắng mới cắt cứng theo ký tự.
+
+    Shorten text to at most ``limit`` chars without splitting a sentence or word:
+    prefer the last sentence boundary, then the last whitespace (+ "…"),
+    and hard-cut only when there is no whitespace at all.
+    """
     value = str(text or "").strip()
     if len(value) <= limit:
         return value
-    return value[: max(0, limit - 1)].rstrip() + "…"
+    if limit <= 1:
+        return "…" if limit == 1 else ""
+
+    min_keep = int(limit * _TRUNCATE_MIN_KEEP_RATIO)
+    # Ranh giới câu: phần giữ lại kết thúc bằng dấu câu nên không cần "…".
+    # Sentence boundary: the kept part ends with punctuation, so no ellipsis is needed.
+    window = value[: limit + 1]
+    boundaries = [m.end() for m in _SENTENCE_BOUNDARY_RE.finditer(window) if m.end() <= limit]
+    if boundaries and boundaries[-1] >= min_keep:
+        return value[: boundaries[-1]].rstrip()
+
+    # Ranh giới từ: chừa 1 ký tự cho "…".
+    # Word boundary: reserve one char for the ellipsis.
+    cut = value[: limit - 1]
+    space = cut.rfind(" ")
+    if space >= min_keep:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
 
 
 def _extract_latest_news_title(intelligence: Dict[str, Any]) -> str:
