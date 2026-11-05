@@ -122,5 +122,99 @@ class VnSessionPromptTestCase(unittest.TestCase):
         self.assertIn("Latest earnings release: Q2/2026 published 2026-08-22", prompt)
 
 
+def _financial_context(report, growth=None):
+    return {
+        "code": "FPT",
+        "stock_name": "FPT",
+        "date": "2026-11-05",
+        "today": {},
+        "fundamental_context": {
+            "earnings": {"data": {"financial_report": report}},
+            "growth": {"data": growth or {}},
+        },
+    }
+
+
+class FinancialReportPromptTestCase(unittest.TestCase):
+    """Bảng BCTC (Vietcap IQ) trong prompt / Financial statements table in the prompt."""
+
+    def test_amounts_are_formatted_in_billions_with_period_and_growth(self) -> None:
+        report = {
+            "period": "2026-Q3", "report_date": "2026-09-30", "public_date": "2026-10-29",
+            "revenue": 13754159003395.0, "net_profit_parent": 2723122579228.0,
+            "operating_cash_flow": -2097643895402.0, "roe": 26.02, "template": "corporate",
+            "total_assets": 7.5329e13, "equity": 4.4039e13,
+            "financial_reports": [
+                {"period": "2026-Q3", "revenue": 13754159003395.0, "revenue_yoy": -20.05,
+                 "net_profit_parent": 2723122579228.0, "net_profit_parent_yoy": 11.84},
+            ],
+        }
+        growth = {"revenue_yoy": -20.05, "net_profit_yoy": 11.84, "gross_margin": 31.0,
+                  "liabilities_to_equity": 0.71, "yoy_basis": "same_quarter_prior_year"}
+
+        prompt = _prompt(_financial_context(report, growth))
+
+        self.assertIn("| Latest reporting period | 2026-Q3 (period end 2026-09-30, published 2026-10-29) |", prompt)
+        self.assertIn("| Revenue | 13,754.2 bn VND |", prompt)
+        # Giữ dấu âm của dòng tiền / Negative cash flow keeps its sign
+        self.assertIn("| Operating cash flow | -2,097.6 bn VND |", prompt)
+        self.assertIn("| ROE | 26.02% | TTM |", prompt)
+        self.assertIn("| Revenue growth (YoY) | -20.05% | vs same quarter last year |", prompt)
+        self.assertIn("| Gross margin | 31.0% |", prompt)
+        self.assertIn("| Liabilities / equity | 0.71x |", prompt)
+        self.assertIn("| 2026-Q3 | 13,754.2 bn VND | -20.05% | 2,723.1 bn VND | +11.84% |", prompt)
+        # Không còn in số thô / Raw numbers are no longer printed
+        self.assertNotIn("13754159003395", prompt)
+
+    def test_scope_change_warning_adds_caveat_and_marks_history(self) -> None:
+        report = {
+            "period": "2026-Q3", "report_date": "2026-09-30", "revenue": 1.3754e13,
+            "net_profit_parent": 2.723e12, "roe": 26.02, "template": "corporate",
+            "financial_reports": [
+                {"period": "2026-Q3", "revenue": 1.3754e13, "revenue_yoy": -20.05,
+                 "net_profit_parent": 2.723e12, "net_profit_parent_yoy": 11.84,
+                 "yoy_warning": "scope_change_suspected"},
+                {"period": "2025-Q4", "revenue": 2.0225e13, "revenue_yoy": 14.87,
+                 "net_profit_parent": 2.51e12, "net_profit_parent_yoy": 19.8, "yoy_warning": None},
+            ],
+        }
+        growth = {"revenue_yoy": -20.05, "net_profit_yoy": 11.84, "yoy_basis": "same_quarter_prior_year",
+                  "yoy_warning": "scope_change_suspected", "yoy_note": "Suspected consolidation-scope change"}
+
+        prompt = _prompt(_financial_context(report, growth))
+
+        self.assertIn(
+            "| Revenue growth (YoY) | -20.05% | vs same quarter last year; ⚠️ not like-for-like, see note below |",
+            prompt,
+        )
+        self.assertIn("| ⚠️ YoY caveat | Suspected consolidation-scope change | |", prompt)
+        self.assertIn("| 2026-Q3 ⚠️ | 13,754.0 bn VND |", prompt)
+        self.assertIn("| 2025-Q4 | 20,225.0 bn VND |", prompt)
+        self.assertIn("⚠️ = YoY suspected not like-for-like", prompt)
+
+    def test_bank_template_uses_operating_income_label_and_bank_metrics(self) -> None:
+        report = {
+            "period": "2026-Q3", "report_date": "2026-09-30", "revenue": 1.6588e13,
+            "net_profit_parent": 7.943e12, "roe": 15.22, "template": "bank",
+            "bank_ratios": {"nim": 3.65, "npl_ratio": 1.27, "casa_ratio": 32.53},
+        }
+
+        prompt = _prompt(_financial_context(report, {"revenue_yoy": 16.47}))
+
+        self.assertIn("| Total operating income | 16,588.0 bn VND |", prompt)
+        self.assertIn("| Total operating income growth (YoY) | +16.47% |", prompt)
+        self.assertIn("| Bank metrics | NIM 3.65%, NPL 1.27%, CASA 32.53% | TTM |", prompt)
+        self.assertNotIn("| Gross margin |", prompt)
+
+    def test_missing_statements_keep_na_rows_and_no_optional_rows(self) -> None:
+        prompt = _prompt(_financial_context({"report_date": "2025-12-31"}))
+
+        self.assertIn("| Latest reporting period | 2025-12-31 |", prompt)
+        self.assertIn("| Revenue | N/A |", prompt)
+        self.assertNotIn("growth (YoY)", prompt)
+        self.assertNotIn("Recent quarters", prompt)
+        self.assertIn("Never make it up", prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

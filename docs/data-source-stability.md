@@ -15,6 +15,7 @@ Hệ thống chỉ hỗ trợ thị trường Việt Nam (xem [Phạm vi thị t
 | Nến ngày cổ phiếu / kỹ thuật | FiinTrade (tuỳ chọn), VCI (Vietcap), SSI iBoard, vnstock (tuỳ chọn), Yahoo (chỉ HOSE) | `DataFetcherManager` thử theo priority: FiinTrade(P-1, nếu bật) → VCI(P0) → SSI(P1) → vnstock(P2, nếu bật) → Yahoo(P4) | Lỗi thì sang nguồn kế; lỗi liên tiếp sẽ ngắt mạch nguồn đó một thời gian ngắn; tất cả đều lỗi thì ném ngoại lệ tổng hợp |
 | Giá realtime | FiinTrade PriceDepth (tuỳ chọn, đứng đầu khi bật), SSI iBoard (VCI là lựa chọn thứ hai qua `REALTIME_SOURCE_PRIORITY`), TVSI MQTT (tuỳ chọn) | Snapshot toàn thị trường (HOSE/HNX/UPCoM mỗi sàn một request), tra từng mã trúng cache trong tiến trình | Snapshot lỗi thì trả `None` và hạ cấp về giá đóng cửa lịch sử; một sàn lỗi không ảnh hưởng hai sàn còn lại |
 | Nến ngày chỉ số | FiinTrade (khi có origin), VCI (Vietcap) | `VNINDEX` / `VN30` / `VN100` / `HNXIndex` / `HNX30` / `UPCOMINDEX` (VCI gọi là `HNXUpcomIndex`, SSI là `HNXUPCOMINDEX`, FiinTrade là `UpcomIndex`), dùng cùng API nến ngày với cổ phiếu | FiinTrade lỗi thì sang VCI, rồi SSI. **Yahoo không tham gia** vì không có lịch sử chỉ số Việt Nam |
+| Báo cáo tài chính (fundamentals) | VCI — Vietcap IQ (`iq.vietcap.com.vn`, mặc định bật) | `VciFetcher.get_financial_report`: 3 báo cáo `financial-statement` + `statistics-financial`, cache 6 giờ/mã; điền `earnings.financial_report` và khối `growth` | Lỗi / mã không có BCTC (ETF, chỉ số) thì khối `growth` là `failed` / `not_supported`, `earnings` giữ phần cổ tức của FiinTrade; phân tích vẫn chạy. Tắt bằng `VCI_FINANCIALS_ENABLED=false` |
 | Điểm lại thị trường | FiinTrade (chỉ số, độ rộng, dòng tiền khối ngoại/tự doanh; khi có origin), VCI (chỉ số), SSI (độ rộng thị trường) | `MARKET_REVIEW_REGION=vn` | FiinTrade lỗi thì chuyển sang VCI/SSI; một chỉ số lỗi chỉ bỏ qua chỉ số đó; độ rộng lỗi thì báo cáo thiếu khối độ rộng; dòng tiền lỗi thì bỏ mục Fund Flows; mã dẫn dắt / đột biến KL / diễn biến trong phiên lỗi thì bỏ phần tương ứng của mục Market Drivers |
 
 ## Chuỗi hạ cấp
@@ -163,6 +164,8 @@ Không cần cấu hình gì để chạy: VCI + SSI là mặc định. Các tu�
 # FiinTrade: mặc định bật khi có origin trong whitelist của FiinTrade, đứng trước VCI
 # FIINTRADE_ORIGIN=
 # FIINTRADE_ENABLED=true
+# Báo cáo tài chính Vietcap IQ (mặc định bật; false để tắt)
+# VCI_FINANCIALS_ENABLED=true
 # vnstock tuỳ chọn: chỉ bật khi chấp nhận giấy phép Personal Use và telemetry của vnstock
 # pip install -r requirements-vn-optional.txt
 # VNSTOCK_ENABLED=false

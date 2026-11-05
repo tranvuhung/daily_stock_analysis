@@ -1498,6 +1498,114 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         self.assertNotIn("元", out)
 
     @mock.patch("src.notification.get_config")
+    def test_financial_summary_marks_yoy_when_scope_change_suspected(
+        self, mock_get_config: mock.MagicMock
+    ):
+        """Cờ đổi phạm vi hợp nhất: ô YoY có ⚠️ và có chú thích dưới bảng.
+
+        Suspected scope change: YoY cells carry ⚠️ and a note follows the table.
+        """
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        service = NotificationService()
+        result = AnalysisResult(
+            code="FPT", name="FPT Corp", sentiment_score=40, trend_prediction="Giảm",
+            operation_advice="Nắm giữ", analysis_summary="Ổn định",
+        )
+        context = self._make_fundamental_context()
+        context["growth"]["data"].update(
+            {"revenue_yoy": -20.05, "net_profit_yoy": 11.84, "yoy_warning": "scope_change_suspected"}
+        )
+        result.fundamental_context = context
+
+        out = service.generate_single_stock_report(result)
+
+        self.assertIn("-20.05% ⚠️", out)
+        self.assertIn("11.84% ⚠️", out)
+        self.assertIn("nghi thay đổi phạm vi hợp nhất", out)
+
+    def _render_financial_summary(self, report_update, growth_update, code="TCB"):
+        service = NotificationService()
+        result = AnalysisResult(
+            code=code, name=code, sentiment_score=50, trend_prediction="Đi ngang",
+            operation_advice="Nắm giữ", analysis_summary="Ổn định",
+        )
+        context = self._make_fundamental_context()
+        context["earnings"]["data"]["financial_report"].update(report_update)
+        context["growth"]["data"].update(growth_update)
+        result.fundamental_context = context
+        return service.generate_single_stock_report(result)
+
+    @mock.patch("src.notification.get_config")
+    def test_financial_summary_bank_uses_operating_income_and_nim(
+        self, mock_get_config: mock.MagicMock
+    ):
+        """Ngân hàng: nhãn tổng thu nhập hoạt động, cột NIM, dòng chỉ số ngân hàng.
+
+        Bank: operating-income label, NIM column and a bank metrics line.
+        """
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        out = self._render_financial_summary(
+            {"template": "bank", "bank_ratios": {
+                "nim": 3.65, "npl_ratio": 1.27, "casa_ratio": 32.53, "cost_to_income": 30.1,
+            }},
+            {"gross_margin": None, "net_margin": 47.9},
+        )
+
+        self.assertIn("| Tổng thu nhập hoạt động |", out)
+        self.assertIn("| Thu nhập HĐ so cùng kỳ |", out)
+        self.assertNotIn("Doanh thu so cùng kỳ", out)
+        self.assertIn("| NIM |", out)
+        self.assertNotIn("Biên lợi nhuận gộp", out)
+        self.assertIn("| 3.65% |", out)
+        self.assertIn("Chỉ số ngân hàng (TTM): NPL 1.27% · CASA 32.53% · CIR 30.10%", out)
+
+    @mock.patch("src.notification.get_config")
+    def test_financial_summary_insurer_uses_insurance_revenue_and_net_margin(
+        self, mock_get_config: mock.MagicMock
+    ):
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        out = self._render_financial_summary(
+            {"template": "insurance"}, {"gross_margin": None, "net_margin": 6.42}, code="BVH",
+        )
+
+        self.assertIn("| Doanh thu thuần KD bảo hiểm |", out)
+        self.assertIn("| Biên lợi nhuận ròng |", out)
+        self.assertIn("| 6.42% |", out)
+        self.assertNotIn("Chỉ số ngân hàng", out)
+
+    @mock.patch("src.notification.get_config")
+    def test_financial_summary_corporate_keeps_revenue_and_gross_margin(
+        self, mock_get_config: mock.MagicMock
+    ):
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        out = self._render_financial_summary(
+            {"template": "corporate"}, {"net_margin": 19.8}, code="FPT",
+        )
+
+        self.assertIn("| Kỳ báo cáo | Doanh thu |", out)
+        self.assertIn("| Biên lợi nhuận gộp |", out)
+        self.assertIn("91.55%", out)
+        self.assertNotIn("Biên lợi nhuận ròng", out)
+
+    @mock.patch("src.notification.get_config")
+    def test_financial_summary_has_no_scope_note_without_warning(
+        self, mock_get_config: mock.MagicMock
+    ):
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        service = NotificationService()
+        result = AnalysisResult(
+            code="HPG", name="Hòa Phát", sentiment_score=72, trend_prediction="Tăng",
+            operation_advice="Nắm giữ", analysis_summary="Ổn định",
+        )
+        result.fundamental_context = self._make_fundamental_context()
+
+        out = service.generate_single_stock_report(result)
+
+        self.assertIn("Tóm tắt tài chính", out)
+        self.assertNotIn("⚠️ Số so cùng kỳ", out)
+        self.assertNotIn("15.23% ⚠️", out)
+
+    @mock.patch("src.notification.get_config")
     def test_generate_single_stock_report_skips_fundamental_blocks_when_missing(
         self, mock_get_config: mock.MagicMock
     ):

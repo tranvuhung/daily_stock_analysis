@@ -3866,23 +3866,27 @@ Follow the JSON structure below exactly. It is one complete [Decision Dashboard]
         if isinstance(financial_report, dict) or isinstance(dividend_metrics, dict):
             financial_report = financial_report if isinstance(financial_report, dict) else {}
             dividend_metrics = dividend_metrics if isinstance(dividend_metrics, dict) else {}
+            growth_block = (
+                fundamental_context.get("growth", {})
+                if isinstance(fundamental_context, dict)
+                else {}
+            )
+            growth_data = growth_block.get("data", {}) if isinstance(growth_block, dict) else {}
             ttm_yield = dividend_metrics.get("ttm_dividend_yield_pct", "N/A")
             ttm_cash = dividend_metrics.get("ttm_cash_dividend_per_share", "N/A")
             ttm_count = dividend_metrics.get("ttm_event_count", "N/A")
-            report_date = financial_report.get("report_date", "N/A")
+            financial_rows = self._build_financial_report_rows(
+                financial_report, growth_data if isinstance(growth_data, dict) else {}
+            )
             prompt += f"""
 ### Financials and Dividends (value-investing lens)
 | Metric | Value | Note |
 |------|------|------|
-| Latest reporting period | {report_date} | From structured financial fields |
-| Revenue | {financial_report.get('revenue', 'N/A')} | |
-| Net profit attributable to parent | {financial_report.get('net_profit_parent', 'N/A')} | |
-| Operating cash flow | {financial_report.get('operating_cash_flow', 'N/A')} | |
-| ROE | {financial_report.get('roe', 'N/A')} | |
+{financial_rows}
 | Cash dividend per share (TTM) | {ttm_cash} | Cash dividends only, pre-tax |
 | Dividend yield (TTM) | {ttm_yield} | Formula: TTM cash dividend per share / current price x 100% |
 | Dividend events (TTM) | {ttm_count} | |
-
+{self._build_financial_history_section(financial_report)}
 > If any field above is N/A or missing, state plainly that the data is missing and no judgement can be made. Never make it up.
 """
 
@@ -4229,6 +4233,133 @@ Output the complete Decision Dashboard in JSON."""
         if rt.get('avg_volume_1m') is not None:
             rows.append(f"| Avg volume (1 month) | {rt['avg_volume_1m']:,} shares | Compare with today's volume |")
         return "\n".join(rows)
+
+    # Nhãn doanh thu theo mẫu BCTC / Revenue label per statement template
+    _REVENUE_LABELS = {
+        "bank": ("Total operating income", "Bank: net interest + fee + other operating income"),
+        "insurance": ("Net insurance revenue", "Insurer: net revenue from insurance business"),
+    }
+    _BANK_RATIO_LABELS = (
+        ("nim", "NIM"),
+        ("npl_ratio", "NPL"),
+        ("casa_ratio", "CASA"),
+        ("ldr", "LDR"),
+        ("cost_to_income", "CIR"),
+        ("npl_coverage", "NPL coverage"),
+        ("car", "CAR"),
+    )
+
+    @staticmethod
+    def _fmt_vnd_bn(value: Any) -> str:
+        """Số tiền VND -> "1,234.5 bn VND" (giữ dấu âm); không phải số thì N/A.
+
+        Format a VND amount in billions, keeping the sign; N/A when not numeric.
+        """
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return "N/A"
+        if number != number:
+            return "N/A"
+        return f"{number / 1e9:,.1f} bn VND"
+
+    @staticmethod
+    def _fmt_pct(value: Any) -> str:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return "N/A"
+        if number != number:
+            return "N/A"
+        return f"{number:+.2f}%"
+
+    @classmethod
+    def _build_financial_report_rows(
+        cls, financial_report: Dict[str, Any], growth: Dict[str, Any]
+    ) -> str:
+        """Dòng bảng BCTC cho prompt: kỳ, doanh thu, lợi nhuận, dòng tiền, ROE, tăng
+        trưởng, biên lợi nhuận, đòn bẩy, chỉ số ngân hàng. Dòng tuỳ chọn chỉ hiện khi có số.
+
+        Financial-report rows for the prompt; optional rows appear only with data.
+        """
+        period = financial_report.get("period")
+        report_date = financial_report.get("report_date", "N/A")
+        public_date = financial_report.get("public_date")
+        if period:
+            period_text = f"{period} (period end {report_date}"
+            period_text += f", published {public_date})" if public_date else ")"
+        else:
+            period_text = str(report_date)
+        template = financial_report.get("template")
+        revenue_label, revenue_note = cls._REVENUE_LABELS.get(template, ("Revenue", ""))
+        yoy_note = (
+            "vs same quarter last year"
+            if growth.get("yoy_basis") == "same_quarter_prior_year"
+            else "vs prior year"
+        )
+        # YoY nghi không cùng cơ sở (đổi phạm vi hợp nhất) / YoY suspected not like-for-like
+        if growth.get("yoy_warning"):
+            yoy_note += "; ⚠️ not like-for-like, see note below"
+        roe = financial_report.get("roe")
+        rows = [
+            f"| Latest reporting period | {period_text} | From structured financial fields |",
+            f"| {revenue_label} | {cls._fmt_vnd_bn(financial_report.get('revenue'))} | {revenue_note} |",
+            f"| Net profit attributable to parent | {cls._fmt_vnd_bn(financial_report.get('net_profit_parent'))} | |",
+            f"| Operating cash flow | {cls._fmt_vnd_bn(financial_report.get('operating_cash_flow'))} | |",
+            f"| ROE | {f'{roe}%' if roe is not None else 'N/A'} | TTM |",
+        ]
+        optional = (
+            (f"{revenue_label} growth (YoY)", cls._fmt_pct(growth.get("revenue_yoy")) if growth.get("revenue_yoy") is not None else None, yoy_note),
+            ("Net profit growth (YoY)", cls._fmt_pct(growth.get("net_profit_yoy")) if growth.get("net_profit_yoy") is not None else None, f"Parent shareholders, {yoy_note}"),
+            ("Gross margin", f"{growth['gross_margin']}%" if growth.get("gross_margin") is not None else None, "Latest period"),
+            ("Net margin", f"{growth['net_margin']}%" if growth.get("net_margin") is not None else None, "Latest period, profit after tax / revenue"),
+            ("Total assets", cls._fmt_vnd_bn(financial_report["total_assets"]) if financial_report.get("total_assets") is not None else None, ""),
+            ("Equity", cls._fmt_vnd_bn(financial_report["equity"]) if financial_report.get("equity") is not None else None, ""),
+            ("Liabilities / equity", f"{growth['liabilities_to_equity']}x" if growth.get("liabilities_to_equity") is not None else None, "Balance sheet, latest period"),
+        )
+        rows.extend(f"| {label} | {value} | {note} |" for label, value, note in optional if value is not None)
+        bank_ratios = financial_report.get("bank_ratios")
+        if isinstance(bank_ratios, dict) and bank_ratios:
+            text = ", ".join(
+                f"{label} {bank_ratios[key]}%" for key, label in cls._BANK_RATIO_LABELS if key in bank_ratios
+            )
+            rows.append(f"| Bank metrics | {text} | TTM |")
+        if growth.get("yoy_warning") and growth.get("yoy_note"):
+            rows.append(f"| ⚠️ YoY caveat | {growth['yoy_note']} | |")
+        return "\n".join(rows)
+
+    @classmethod
+    def _build_financial_history_section(cls, financial_report: Dict[str, Any]) -> str:
+        """Bảng các quý gần nhất (doanh thu, LNST mẹ, tăng trưởng); rỗng nếu không có.
+
+        Recent quarters table; empty string when there is no history.
+        """
+        history = financial_report.get("financial_reports")
+        if not isinstance(history, list) or not history:
+            return ""
+        lines = [
+            "",
+            "Recent quarters (YoY = vs same quarter last year):",
+            "| Period | Revenue | Revenue YoY | Net profit (parent) | Net profit YoY |",
+            "|------|------|------|------|------|",
+        ]
+        flagged = False
+        for row in history:
+            if not isinstance(row, dict):
+                continue
+            marker = " ⚠️" if row.get("yoy_warning") else ""
+            flagged = flagged or bool(marker)
+            lines.append(
+                f"| {row.get('period', 'N/A')}{marker} | {cls._fmt_vnd_bn(row.get('revenue'))} | "
+                f"{cls._fmt_pct(row.get('revenue_yoy'))} | {cls._fmt_vnd_bn(row.get('net_profit_parent'))} | "
+                f"{cls._fmt_pct(row.get('net_profit_parent_yoy'))} |"
+            )
+        if flagged:
+            lines.append(
+                "⚠️ = YoY suspected not like-for-like (consolidation-scope change; "
+                "prior-year figures not restated)."
+            )
+        return "\n".join(lines) + "\n"
 
     @staticmethod
     def _build_corporate_events_section(fundamental_context: Any) -> str:

@@ -305,7 +305,7 @@ For the notification baseline, diagnostics, and deployment notes, see [Notificat
 | `FUNDAMENTAL_CACHE_MAX_ENTRIES` | Maximum entries for fundamental cache (evicted by time within TTL) | `256` | Optional |
 
 > **Behavior Notes (Vietnam only):**
-> - Vietnam stocks have no fundamental / capital-flow / board feeds today; those blocks degrade to `not_supported` and never block the technical/news pipeline.
+> - Vietnam stocks get valuation from the realtime snapshot, financial statements and YoY growth from Vietcap IQ (`VCI_FINANCIALS_ENABLED`, on by default), and dividends / insider trades / foreign ownership from FiinTrade when it is configured. Capital-flow and board blocks have no feed; missing blocks degrade to `not_supported` and never block the technical/news pipeline.
 > - The A-share board / sector / concept leaderboards were removed: `belong_boards`, `sector_rankings`, `concept_rankings`, and `market_structure` no longer exist on `ReportDetails`.
 > - Any exception uses fail-open logic and only logs errors.
 > - **Timeout control** is a `best-effort` soft timeout: the stage degrades quickly within the budget but does not guarantee a hard interrupt of underlying network calls.

@@ -2,9 +2,10 @@
 """
 Kiểm thử fundamental context có cấu trúc (thị trường Việt Nam).
 
-Việt Nam có khối định giá lấy từ snapshot realtime; khi FiinTrade được bật thì có
-thêm earnings (cổ tức, phát hành, ngày KQKD) và institution (giao dịch nội bộ, sở
-hữu nước ngoài). Khối tăng trưởng luôn ``not_supported``.
+Việt Nam có khối định giá lấy từ snapshot realtime; BCTC Vietcap IQ cho
+``earnings.financial_report`` và khối growth; khi FiinTrade được bật thì earnings có
+thêm cổ tức, phát hành, ngày KQKD và có institution (giao dịch nội bộ, sở hữu nước
+ngoài).
 
 Tests for the structured fundamental context (Vietnam only).
 """
@@ -308,6 +309,145 @@ class TestFundamentalContextWithFiinTrade(unittest.TestCase):
         self.assertEqual(ctx["coverage"]["earnings"], "not_supported")
         self.assertEqual(ctx["coverage"]["institution"], "not_supported")
         self.assertEqual(ctx["earnings"]["data"], {})
+
+
+class _VciStub:
+    """Nguồn BCTC giả (cùng tên VciFetcher) / Financial statements stub."""
+
+    name = "VciFetcher"
+    priority = 0
+
+    def __init__(self, financials=None, error=None):
+        self._financials = financials
+        self._error = error
+        self.calls = 0
+
+    def get_financial_report(self, stock_code):
+        self.calls += 1
+        if self._error:
+            raise RuntimeError(self._error)
+        return self._financials
+
+
+def _financials():
+    """Payload đúng dạng ``normalize_vci_financials`` (FPT Q3/2026, đơn vị VND / %)."""
+
+    def _period(period, revenue, parent, rev_yoy, parent_yoy):
+        return {
+            "period": period, "period_type": "quarter", "report_date": "2026-09-30",
+            "public_date": "2026-10-29", "revenue": revenue, "gross_profit": revenue * 0.31,
+            "profit_before_tax": parent * 1.2, "net_profit": parent * 1.01, "net_profit_parent": parent,
+            "basic_eps": 1174.0, "operating_cash_flow": 2.098e12, "total_assets": 7.5329e13,
+            "total_liabilities": 3.129e13, "equity": 4.4039e13, "roe": 26.02, "roa": 13.46,
+            "gross_margin": 31.0, "net_margin": 19.84, "liabilities_to_equity": 0.71,
+            "revenue_yoy": rev_yoy, "net_profit_parent_yoy": parent_yoy,
+        }
+
+    quarters = [_period(f"2026-Q{q}", 1.3754e13, 2.723e12, -20.05, 11.84) for q in (3, 2, 1)]
+    quarters += [_period("2025-Q4", 2.0e13, 2.5e12, 14.87, 8.0), _period("2025-Q3", 1.72e13, 2.435e12, 10.0, 5.0)]
+    years = [dict(_period("2025", 7.0113e13, 9.376e12, 11.56, 19.33), period_type="year", report_date="2025-12-31")]
+    return {"symbol": "FPT", "source": "vci_iq", "currency": "VND", "template": "corporate",
+            "quarters": quarters, "years": years, "missing_sections": []}
+
+
+@patch.dict("os.environ", {"VCI_FINANCIALS_ENABLED": "true"})
+class TestFundamentalContextWithVciFinancials(unittest.TestCase):
+    def _run(self, *fetchers, code="FPT"):
+        manager = DataFetcherManager(fetchers=list(fetchers))
+        quote = _quote(pe_ratio=10.8, pb_ratio=2.7, total_mv=1.08e14)
+        with patch("src.config.get_config", return_value=_cfg()), \
+                patch.object(manager, "get_realtime_quote", return_value=quote):
+            return manager.get_fundamental_context(code)
+
+    def test_scope_change_flag_reaches_growth_block_and_history(self) -> None:
+        financials = _financials()
+        financials["quarters"][0]["yoy_warning"] = "scope_change_suspected"
+
+        ctx = self._run(_VciStub(financials=financials))
+
+        growth = ctx["growth"]["data"]
+        self.assertEqual(growth["yoy_warning"], "scope_change_suspected")
+        self.assertIn("consolidation-scope change", growth["yoy_note"])
+        history = ctx["earnings"]["data"]["financial_report"]["financial_reports"]
+        self.assertEqual(history[0]["yoy_warning"], "scope_change_suspected")
+        self.assertIsNone(history[1].get("yoy_warning"))
+        self.assertEqual(ctx["coverage"]["growth"], "ok")
+
+    def test_statements_fill_financial_report_and_growth_without_fiintrade(self) -> None:
+        ctx = self._run(_VciStub(financials=_financials()))
+
+        report = ctx["earnings"]["data"]["financial_report"]
+        # Giữ đúng tên trường cũ mà prompt / thông báo / API lịch sử đang đọc.
+        # Legacy field names consumed by the prompt, notifications and history API.
+        self.assertEqual(report["report_date"], "2026-09-30")
+        self.assertEqual(report["revenue"], 1.3754e13)
+        self.assertEqual(report["net_profit_parent"], 2.723e12)
+        self.assertEqual(report["operating_cash_flow"], 2.098e12)
+        self.assertEqual(report["roe"], 26.02)
+        self.assertEqual(report["currency"], "VND")
+        self.assertEqual(report["period"], "2026-Q3")
+        self.assertEqual(len(report["financial_reports"]), 4)
+        self.assertEqual(report["annual_reports"][0]["period"], "2025")
+
+        growth = ctx["growth"]["data"]
+        self.assertEqual(growth["revenue_yoy"], -20.05)
+        self.assertEqual(growth["net_profit_yoy"], 11.84)
+        self.assertEqual(growth["gross_margin"], 31.0)
+        self.assertEqual(growth["yoy_basis"], "same_quarter_prior_year")
+        # Không có cờ thì không thêm trường cảnh báo / No warning fields without a flag
+        self.assertNotIn("yoy_warning", growth)
+        self.assertNotIn("yoy_note", growth)
+
+        self.assertEqual(ctx["coverage"]["growth"], "ok")
+        # Không có cổ tức (FiinTrade tắt) nên earnings chỉ "partial".
+        # No dividends without FiinTrade, so earnings is "partial".
+        self.assertEqual(ctx["coverage"]["earnings"], "partial")
+        self.assertEqual(ctx["coverage"]["institution"], "not_supported")
+        self.assertEqual(ctx["status"], "partial")
+
+    def test_statements_with_fiintrade_make_every_block_ok(self) -> None:
+        events = TestFundamentalContextWithFiinTrade()._events()
+        fiin = _FiinTradeStub(quote=TestFundamentalContextWithFiinTrade()._quote(), events=events)
+        ctx = self._run(fiin, _VciStub(financials=_financials()))
+
+        data = ctx["earnings"]["data"]
+        self.assertIn("financial_report", data)
+        self.assertEqual(data["dividend"]["ttm_event_count"], 2)
+        self.assertEqual(ctx["coverage"], {
+            "valuation": "ok", "growth": "ok", "earnings": "ok", "institution": "ok",
+        })
+        self.assertEqual(ctx["status"], "ok")
+        providers = [item["provider"] for item in ctx["earnings"]["source_chain"]]
+        self.assertEqual(providers, ["fiintrade_events", "vci_financials"])
+
+    def test_statement_failure_keeps_fiintrade_earnings(self) -> None:
+        fiin = _FiinTradeStub(
+            quote=TestFundamentalContextWithFiinTrade()._quote(),
+            events=TestFundamentalContextWithFiinTrade()._events(),
+        )
+        ctx = self._run(fiin, _VciStub(error="iq down"))
+
+        self.assertEqual(ctx["coverage"]["growth"], "failed")
+        self.assertEqual(ctx["coverage"]["earnings"], "partial")
+        self.assertIn("dividend", ctx["earnings"]["data"])
+        self.assertNotIn("financial_report", ctx["earnings"]["data"])
+        self.assertTrue(any("iq down" in err for err in ctx["growth"]["errors"]))
+
+    def test_symbol_without_statements_is_not_supported(self) -> None:
+        ctx = self._run(_VciStub(financials=None), code="E1VFVN30")
+
+        self.assertEqual(ctx["coverage"]["growth"], "not_supported")
+        self.assertEqual(ctx["coverage"]["earnings"], "not_supported")
+        self.assertEqual(ctx["earnings"]["data"], {})
+
+    def test_disabled_flag_skips_the_provider(self) -> None:
+        stub = _VciStub(financials=_financials())
+        with patch.dict("os.environ", {"VCI_FINANCIALS_ENABLED": "false"}):
+            ctx = self._run(stub)
+
+        self.assertEqual(stub.calls, 0)
+        self.assertEqual(ctx["coverage"]["growth"], "not_supported")
+        self.assertEqual(ctx["coverage"]["earnings"], "not_supported")
 
 
 if __name__ == "__main__":

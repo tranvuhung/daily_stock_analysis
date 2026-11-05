@@ -477,9 +477,12 @@ class DataCapabilityService:
 
         realtime_disabled = not bool(getattr(self.config, "enable_realtime_quote", True))
         fundamental_priority = scoped("vn.realtime")
-        # Việt Nam chỉ có khối định giá (PE/PB/vốn hoá) lấy từ snapshot realtime
-        # Vietnam only has the valuation block (PE/PB/market cap) from the realtime snapshot
-        fundamental_priority["warnings"].append("valuation_only")
+        from data_provider.vci_fetcher import is_vci_financials_enabled
+
+        # Tắt BCTC Vietcap IQ thì chỉ còn khối định giá (PE/PB/vốn hoá) từ snapshot realtime.
+        # With Vietcap IQ statements off, only the valuation block from the realtime snapshot remains.
+        if not is_vci_financials_enabled():
+            fundamental_priority["warnings"].append("valuation_only")
 
         return [
             self._aggregate_market_dataset(

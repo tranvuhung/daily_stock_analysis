@@ -587,6 +587,17 @@ _REPORT_LABELS: Dict[str, Dict[str, str]] = {
         "revenue_yoy_label": "Doanh thu so cùng kỳ",
         "net_profit_yoy_label": "Lợi nhuận so cùng kỳ",
         "gross_margin_label": "Biên lợi nhuận gộp",
+        "net_margin_label": "Biên lợi nhuận ròng",
+        "revenue_label_bank": "Tổng thu nhập hoạt động",
+        "revenue_yoy_label_bank": "Thu nhập HĐ so cùng kỳ",
+        "revenue_label_insurance": "Doanh thu thuần KD bảo hiểm",
+        "nim_label": "NIM",
+        "bank_ratios_label": "Chỉ số ngân hàng (TTM)",
+        "npl_coverage_label": "Bao phủ nợ xấu",
+        "yoy_scope_change_note": (
+            "⚠️ Số so cùng kỳ có thể không cùng cơ sở: nghi thay đổi phạm vi hợp nhất "
+            "(thoái/mua công ty con), số năm trước chưa được trình bày lại."
+        ),
         "shareholder_return_heading": "Lợi ích cổ đông",
         "ttm_cash_dividend_label": "Cổ tức tiền mặt/cp 12 tháng (trước thuế)",
         "ttm_event_count_label": "Số lần trả cổ tức 12 tháng",
@@ -758,6 +769,17 @@ _REPORT_LABELS: Dict[str, Dict[str, str]] = {
         "revenue_yoy_label": "Revenue YoY",
         "net_profit_yoy_label": "Net Profit YoY",
         "gross_margin_label": "Gross Margin",
+        "net_margin_label": "Net Margin",
+        "revenue_label_bank": "Total Operating Income",
+        "revenue_yoy_label_bank": "Operating Income YoY",
+        "revenue_label_insurance": "Net Insurance Revenue",
+        "nim_label": "NIM",
+        "bank_ratios_label": "Bank metrics (TTM)",
+        "npl_coverage_label": "NPL coverage",
+        "yoy_scope_change_note": (
+            "⚠️ YoY may not be like-for-like: suspected consolidation-scope change "
+            "(subsidiary divestment/acquisition); prior-year figures are not restated."
+        ),
         "shareholder_return_heading": "Shareholder Return",
         "ttm_cash_dividend_label": "TTM Cash Dividend / Share (Pre-tax)",
         "ttm_event_count_label": "TTM Dividend Events",

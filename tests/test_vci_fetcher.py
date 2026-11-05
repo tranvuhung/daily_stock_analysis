@@ -239,5 +239,287 @@ class VciNormalizeEdgeCaseTestCase(unittest.TestCase):
         self.assertEqual(list(out.columns), STANDARD_COLUMNS)
 
 
+# ----------------------------------------------------------------------
+# BCTC Vietcap IQ / Vietcap IQ financial statements
+# Số lấy từ response thật (FPT, TCB; tỷ đồng nhân 1e9), rút gọn còn các mã đang dùng.
+# Values from real responses (FPT, TCB), trimmed to the codes in use.
+# ----------------------------------------------------------------------
+_BN = 1e9
+
+
+def _is_row(year, quarter, revenue, gross, npat, parent, eps, public="2026-10-29T00:00:00", **extra):
+    row = {
+        "organCode": "FPT", "ticker": "FPT", "yearReport": year, "lengthReport": quarter,
+        "publicDate": public, "isa3": revenue * _BN, "isa5": gross * _BN,
+        "isa16": npat * 1.2 * _BN, "isa20": npat * _BN, "isa22": parent * _BN, "isa23": eps,
+        # Mẫu DN thường vẫn có mã ngân hàng/bảo hiểm = 0 / Other templates' codes are 0
+        "isb27": 0, "isb38": 0, "isi64": 0, "iss42": 0,
+    }
+    row.update(extra)
+    return row
+
+
+_FPT_STATEMENTS = {
+    "INCOME_STATEMENT": {
+        "quarters": [
+            _is_row(2025, 3, 17204, 6517, 2900, 2435, 1429.0),
+            _is_row(2026, 3, 13754, 4264, 2729, 2723, 1174.0),
+        ],
+        "years": [
+            _is_row(2024, 5, 62849, 23698, 9427, 7857, 4292.0),
+            _is_row(2025, 5, 70113, 25889, 11232, 9376, 5216.0),
+        ],
+    },
+    "BALANCE_SHEET": {
+        "quarters": [
+            {"yearReport": 2026, "lengthReport": 3, "bsa53": 75329 * _BN, "bsa54": 31290 * _BN, "bsa78": 44039 * _BN},
+        ],
+        "years": [
+            {"yearReport": 2025, "lengthReport": 5, "bsa53": 88142 * _BN, "bsa54": 44394 * _BN, "bsa78": 43748 * _BN},
+        ],
+    },
+    "CASH_FLOW": {
+        "quarters": [{"yearReport": 2026, "lengthReport": 3, "cfa18": 2098 * _BN, "cfa26": -1771 * _BN, "cfa34": -1806 * _BN}],
+        "years": [{"yearReport": 2025, "lengthReport": 5, "cfa18": 10136 * _BN}],
+    },
+}
+_FPT_STATISTICS = [
+    {"yearReport": 2026, "quarter": 3, "roe": 0.2601821724, "roa": 0.1346453811},
+    {"yearReport": 2025, "quarter": 5, "roe": 0.2829, "roa": 0.14},
+]
+
+
+def _iq_router(statements, statistics, fail=()):
+    """``session.get`` giả theo URL; section trong ``fail`` trả HTTP lỗi."""
+
+    def _get(url, timeout=None):
+        for section in ("INCOME_STATEMENT", "BALANCE_SHEET", "CASH_FLOW"):
+            if f"section={section}" in url:
+                if section in fail:
+                    raise module.requests.HTTPError(f"{section} 500")
+                return _response({"successful": True, "data": statements[section]})
+        if url.endswith("/statistics-financial"):
+            if "STATISTICS" in fail:
+                raise module.requests.HTTPError("statistics 500")
+            return _response({"successful": True, "data": statistics})
+        raise AssertionError(f"unexpected url {url}")
+
+    return _get
+
+
+def _q(year, quarter, revenue_yoy, profit_yoy, total_assets):
+    return {"year": year, "quarter": quarter, "period": f"{year}-Q{quarter}",
+            "revenue_yoy": revenue_yoy, "net_profit_parent_yoy": profit_yoy,
+            "total_assets": total_assets, "yoy_warning": None}
+
+
+def _flagged(periods):
+    return [p["period"] for p in periods if p.get("yoy_warning")]
+
+
+class VciScopeChangeFlagTestCase(unittest.TestCase):
+    """Cờ nghi đổi phạm vi hợp nhất / Suspected consolidation-scope change flag."""
+
+    def test_fpt_like_divestment_flags_quarters_after_break_and_that_year(self) -> None:
+        # Số thật FPT: Q1/2026 YoY doanh thu 14.87 -> -22.28, tổng tài sản -22%.
+        # Real FPT pattern: revenue YoY 14.87 -> -22.28 while total assets drop 22%.
+        quarters = [
+            _q(2026, 3, -20.05, 11.84, 75.3), _q(2026, 2, -17.06, 13.74, 74.0),
+            _q(2026, 1, -22.28, 14.40, 70.0), _q(2025, 4, 14.87, 19.80, 90.0),
+            _q(2025, 3, 8.19, 16.56, 86.0),
+        ]
+        years = [{"year": 2025, "period": "2025"}, {"year": 2026, "period": "2026"}]
+
+        module._flag_scope_change(quarters, years)
+
+        self.assertEqual(_flagged(quarters), ["2026-Q3", "2026-Q2", "2026-Q1"])
+        self.assertEqual(_flagged(years), ["2026"])
+        self.assertEqual(quarters[0]["yoy_warning"], module.YOY_SCOPE_CHANGE_WARNING)
+
+    def test_cyclical_swing_without_asset_shift_is_not_flagged(self) -> None:
+        # Mã chu kỳ: YoY nhảy mạnh nhưng tổng tài sản chỉ đổi vài %.
+        # Cyclical: big YoY swing while total assets barely move.
+        quarters = [_q(2025, 2, -9.21, 28.24, 105.8), _q(2025, 1, 22.0, 15.0, 100.0)]
+
+        module._flag_scope_change(quarters, [])
+
+        self.assertEqual(_flagged(quarters), [])
+
+    def test_asset_move_opposite_to_jump_is_not_a_break(self) -> None:
+        quarters = [_q(2024, 3, -25.0, 10.0, 115.4), _q(2024, 2, 14.8, 12.0, 100.0)]
+
+        module._flag_scope_change(quarters, [])
+
+        self.assertEqual(_flagged(quarters), [])
+
+    def test_break_without_revenue_profit_divergence_is_not_flagged(self) -> None:
+        # Doanh thu và lợi nhuận cùng giảm: suy giảm thật, không gắn cờ.
+        # Revenue and profit both fall: a real downturn, not flagged.
+        quarters = [_q(2026, 1, -22.0, -30.0, 70.0), _q(2025, 4, 15.0, 10.0, 90.0)]
+
+        module._flag_scope_change(quarters, [])
+
+        self.assertEqual(_flagged(quarters), [])
+
+    def test_flag_stops_once_base_period_is_after_the_break(self) -> None:
+        # Từ quý thứ 5 sau điểm gãy, gốc so sánh đã cùng phạm vi.
+        # From the 5th quarter after the break the base is like-for-like.
+        quarters = [
+            _q(2027, 1, -18.0, 12.0, 74.0), _q(2026, 4, -19.0, 12.0, 73.0),
+            _q(2026, 3, -20.0, 12.0, 72.0), _q(2026, 2, -20.0, 12.0, 71.0),
+            _q(2026, 1, -22.0, 14.0, 70.0), _q(2025, 4, 15.0, 19.0, 90.0),
+        ]
+
+        module._flag_scope_change(quarters, [])
+
+        self.assertEqual(_flagged(quarters), ["2026-Q4", "2026-Q3", "2026-Q2", "2026-Q1"])
+
+    def test_missing_values_do_not_raise(self) -> None:
+        quarters = [_q(2026, 1, None, 14.0, 70.0), _q(2025, 4, 15.0, None, None)]
+
+        module._flag_scope_change(quarters, [])
+
+        self.assertEqual(_flagged(quarters), [])
+
+
+class VciFinancialNormalizeTestCase(unittest.TestCase):
+    def test_corporate_latest_quarter_fields_and_units(self):
+        payload = module.normalize_vci_financials("FPT", _FPT_STATEMENTS, _FPT_STATISTICS)
+
+        self.assertEqual(payload["template"], "corporate")
+        self.assertEqual(payload["currency"], "VND")
+        latest = payload["quarters"][0]
+        self.assertEqual(latest["period"], "2026-Q3")
+        self.assertEqual(latest["report_date"], "2026-09-30")
+        self.assertEqual(latest["public_date"], "2026-10-29")
+        self.assertEqual(latest["revenue"], 13754 * _BN)
+        self.assertEqual(latest["net_profit_parent"], 2723 * _BN)
+        self.assertEqual(latest["operating_cash_flow"], 2098 * _BN)
+        self.assertEqual(latest["total_assets"], 75329 * _BN)
+        self.assertEqual(latest["equity"], 44039 * _BN)
+        # Tỷ lệ theo đơn vị % / Ratios in percent units
+        self.assertEqual(latest["roe"], 26.02)
+        self.assertEqual(latest["gross_margin"], 31.0)
+        self.assertEqual(latest["liabilities_to_equity"], 0.71)
+        # Quý so cùng quý năm trước: 13754 / 17204 - 1 / Quarter vs same quarter last year
+        self.assertEqual(latest["revenue_yoy"], -20.05)
+        self.assertEqual(latest["net_profit_parent_yoy"], 11.83)
+
+    def test_years_are_newest_first_with_prior_year_growth(self):
+        payload = module.normalize_vci_financials("FPT", _FPT_STATEMENTS, _FPT_STATISTICS)
+
+        self.assertEqual([p["period"] for p in payload["years"]], ["2025", "2024"])
+        self.assertEqual(payload["years"][0]["report_date"], "2025-12-31")
+        self.assertEqual(payload["years"][0]["revenue_yoy"], 11.56)
+        # Năm đầu chuỗi không có kỳ so sánh / No base period for the oldest year
+        self.assertIsNone(payload["years"][1]["revenue_yoy"])
+
+    def test_bank_template_uses_total_operating_income_and_bank_ratios(self):
+        bank_row = _is_row(2026, 3, 0, 0, 8337, 7943, 0.0, isb27=11700 * _BN, isb38=16588 * _BN)
+        statements = {"INCOME_STATEMENT": {"quarters": [bank_row], "years": []}}
+        statistics = [{
+            "yearReport": 2026, "quarter": 3, "roe": 0.1522, "netInterestMargin": 0.036482293,
+            "npl": 0.0127212867, "casaRatio": 0.3253, "cir": -0.3192267289,
+            "loansLossReservesToNPLs": -1.0709637921, "car": 0,
+        }]
+
+        latest = module.normalize_vci_financials("TCB", statements, statistics)["quarters"][0]
+
+        self.assertEqual(latest["revenue"], 16588 * _BN)
+        self.assertIsNone(latest["gross_profit"])
+        self.assertIsNone(latest["gross_margin"])
+        # EPS quý = 0 nghĩa là không công bố / Quarterly EPS of 0 means not reported
+        self.assertIsNone(latest["basic_eps"])
+        ratios = latest["bank_ratios"]
+        self.assertEqual(ratios["nim"], 3.65)
+        # Dấu âm theo quy ước hạch toán -> trị tuyệt đối / Accounting sign -> absolute
+        self.assertEqual(ratios["cost_to_income"], 31.92)
+        self.assertEqual(ratios["npl_coverage"], 107.1)
+        # CAR = 0 là thiếu số, không đưa vào / A zero CAR means missing
+        self.assertNotIn("car", ratios)
+
+    def test_insurer_with_other_income_is_not_detected_as_bank(self):
+        # Mẫu bảo hiểm cũng có isb34 (thu nhập khác) / Insurers also carry isb34
+        row = _is_row(2026, 3, 0, 0, 835, 824, 1110.0, isb34=590 * _BN, isi64=9856 * _BN)
+        statements = {"INCOME_STATEMENT": {"quarters": [row], "years": []}}
+
+        payload = module.normalize_vci_financials("BVH", statements, None)
+
+        self.assertEqual(payload["template"], "insurance")
+        self.assertEqual(payload["quarters"][0]["revenue"], 9856 * _BN)
+        self.assertIn("STATISTICS", payload["missing_sections"])
+
+    def test_growth_is_none_when_base_period_is_not_positive(self):
+        self.assertIsNone(module._growth_pct(100.0, -50.0))
+        self.assertIsNone(module._growth_pct(100.0, 0.0))
+        self.assertIsNone(module._growth_pct(None, 10.0))
+
+    def test_no_income_statement_periods_returns_none(self):
+        statements = {"INCOME_STATEMENT": {"quarters": [], "years": []}}
+        self.assertIsNone(module.normalize_vci_financials("E1VFVN30", statements, None))
+
+
+class VciFinancialReportTestCase(unittest.TestCase):
+    def setUp(self):
+        module.reset_financials_cache()
+        self.fetcher = VciFetcher(min_interval=0.0)
+        self.env = patch.dict("os.environ", {"VCI_FINANCIALS_ENABLED": "true"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.addCleanup(module.reset_financials_cache)
+
+    def test_fetches_three_sections_and_statistics_then_caches(self):
+        with patch.object(
+            self.fetcher._session, "get", side_effect=_iq_router(_FPT_STATEMENTS, _FPT_STATISTICS)
+        ) as mocked:
+            first = self.fetcher.get_financial_report("FPT")
+            second = self.fetcher.get_financial_report("fpt.vn")
+
+        self.assertEqual(mocked.call_count, 4)
+        self.assertIs(first, second)
+        self.assertEqual(first["quarters"][0]["period"], "2026-Q3")
+        self.assertEqual(first["missing_sections"], [])
+        urls = [call.args[0] for call in mocked.call_args_list]
+        self.assertTrue(all(url.startswith(module.VCI_IQ_BASE_URL) and "/company/FPT/" in url for url in urls))
+
+    def test_secondary_section_failure_is_fail_open(self):
+        with patch.object(
+            self.fetcher._session, "get",
+            side_effect=_iq_router(_FPT_STATEMENTS, _FPT_STATISTICS, fail=("CASH_FLOW", "STATISTICS")),
+        ):
+            payload = self.fetcher.get_financial_report("FPT")
+
+        self.assertEqual(payload["missing_sections"], ["CASH_FLOW", "STATISTICS"])
+        latest = payload["quarters"][0]
+        self.assertEqual(latest["revenue"], 13754 * _BN)
+        self.assertIsNone(latest["operating_cash_flow"])
+        self.assertIsNone(latest["roe"])
+
+    def test_income_statement_failure_returns_none_and_is_cached_briefly(self):
+        with patch.object(
+            self.fetcher._session, "get",
+            side_effect=_iq_router(_FPT_STATEMENTS, _FPT_STATISTICS, fail=("INCOME_STATEMENT",)),
+        ) as mocked:
+            self.assertIsNone(self.fetcher.get_financial_report("FPT"))
+            self.assertIsNone(self.fetcher.get_financial_report("FPT"))
+
+        # Lần hai trúng cache lỗi, không gọi lại / The second call hits the failure cache
+        self.assertEqual(mocked.call_count, 1)
+
+    def test_disabled_flag_and_index_codes_skip_network(self):
+        with patch.object(self.fetcher._session, "get") as mocked:
+            self.assertIsNone(self.fetcher.get_financial_report("VNINDEX"))
+            with patch.dict("os.environ", {"VCI_FINANCIALS_ENABLED": "false"}):
+                self.assertIsNone(self.fetcher.get_financial_report("FPT"))
+        mocked.assert_not_called()
+
+    def test_unsuccessful_envelope_is_treated_as_failure(self):
+        with patch.object(
+            self.fetcher._session, "get",
+            return_value=_response({"successful": False, "msg": "not found", "data": None}),
+        ):
+            self.assertIsNone(self.fetcher.get_financial_report("XXXX"))
+
+
 if __name__ == "__main__":
     unittest.main()

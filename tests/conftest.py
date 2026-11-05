@@ -25,6 +25,9 @@ from anyio._backends import _asyncio
 # ghi đè biến có sẵn); test nào cần thì tự bật bằng patch.dict / monkeypatch.
 # FiinTrade is on by default when an origin is set; force it off so tests stay offline.
 os.environ["FIINTRADE_ENABLED"] = "false"
+# BCTC Vietcap IQ mặc định bật: tắt để DataFetcherManager() không gọi mạng thật khi lấy
+# fundamentals. / Vietcap IQ statements are on by default; force off for offline tests.
+os.environ["VCI_FINANCIALS_ENABLED"] = "false"
 
 T = TypeVar("T")
 

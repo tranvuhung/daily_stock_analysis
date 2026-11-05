@@ -1785,6 +1785,20 @@ class NotificationService(
         report = blocks.get("financial_report") or {}
         growth = blocks.get("growth") or {}
         currency = report.get("currency") if isinstance(report.get("currency"), str) else None
+        # Nhãn doanh thu và cột cuối theo mẫu BCTC (Vietcap IQ): ngân hàng không có biên gộp
+        # nên dùng NIM; bảo hiểm / thiếu biên gộp thì dùng biên ròng.
+        # Revenue label and last column by statement template: banks show NIM instead of
+        # gross margin; insurers (or missing gross margin) show net margin.
+        template = report.get("template")
+        bank_ratios = report.get("bank_ratios") if isinstance(report.get("bank_ratios"), dict) else {}
+        revenue_label = labels.get(f"revenue_label_{template}") or labels["revenue_label"]
+        revenue_yoy_label = labels.get(f"revenue_yoy_label_{template}") or labels["revenue_yoy_label"]
+        if template == "bank":
+            last_label, last_value = labels.get("nim_label", "NIM"), bank_ratios.get("nim")
+        elif growth.get("gross_margin") is None and growth.get("net_margin") is not None:
+            last_label, last_value = labels.get("net_margin_label", "Net Margin"), growth.get("net_margin")
+        else:
+            last_label, last_value = labels["gross_margin_label"], growth.get("gross_margin")
         cells = {
             "report_date": self._format_text(report.get("report_date")),
             "revenue": self._format_amount_vn(report.get("revenue"), currency),
@@ -1793,19 +1807,26 @@ class NotificationService(
             "roe": self._format_percent(report.get("roe") if report.get("roe") is not None else growth.get("roe")),
             "revenue_yoy": self._format_percent(growth.get("revenue_yoy")),
             "net_profit_yoy": self._format_percent(growth.get("net_profit_yoy")),
-            "gross_margin": self._format_percent(growth.get("gross_margin")),
+            "gross_margin": self._format_percent(last_value),
         }
         if all(v == "N/A" for v in cells.values()):
             return
+        # Cờ nghi đổi phạm vi hợp nhất: đánh dấu ô YoY và thêm chú thích dưới bảng.
+        # Suspected scope change: mark the YoY cells and add a note under the table.
+        scope_warning = bool(growth.get("yoy_warning"))
+        if scope_warning:
+            for key in ("revenue_yoy", "net_profit_yoy"):
+                if cells[key] != "N/A":
+                    cells[key] += " ⚠️"
 
         lines.extend([
             f"### 💼 {labels['financial_summary_heading']}",
             "",
             (
-                f"| {labels['report_date_label']} | {labels['revenue_label']} | "
+                f"| {labels['report_date_label']} | {revenue_label} | "
                 f"{labels['net_profit_label']} | {labels['operating_cash_flow_label']} | "
-                f"{labels['roe_label']} | {labels['revenue_yoy_label']} | "
-                f"{labels['net_profit_yoy_label']} | {labels['gross_margin_label']} |"
+                f"{labels['roe_label']} | {revenue_yoy_label} | "
+                f"{labels['net_profit_yoy_label']} | {last_label} |"
             ),
             # Report period centered, amounts/ratios right-aligned — consistent with the existing market snapshot style
             "|:------:|-------:|-------:|-------:|------:|------:|------:|------:|",
@@ -1816,6 +1837,22 @@ class NotificationService(
             ),
             "",
         ])
+        # Chỉ số ngân hàng còn lại (NIM đã ở trong bảng) / Remaining bank metrics
+        if template == "bank":
+            metric_labels = (
+                ("npl_ratio", "NPL"), ("casa_ratio", "CASA"), ("ldr", "LDR"),
+                ("cost_to_income", "CIR"), ("npl_coverage", labels.get("npl_coverage_label", "NPL coverage")),
+                ("car", "CAR"),
+            )
+            metrics = [
+                f"{name} {self._format_percent(bank_ratios[key])}"
+                for key, name in metric_labels
+                if bank_ratios.get(key) is not None
+            ]
+            if metrics:
+                lines.extend([f"{labels.get('bank_ratios_label', 'Bank metrics')}: " + " · ".join(metrics), ""])
+        if scope_warning and labels.get("yoy_scope_change_note"):
+            lines.extend([labels["yoy_scope_change_note"], ""])
 
     def _append_shareholder_return(
         self,

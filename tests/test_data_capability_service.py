@@ -391,7 +391,8 @@ def test_market_overview_uses_vci_then_ssi() -> None:
     assert quality["fallback_from"] == ["vn:vci"]
 
 
-def test_fundamental_dataset_is_valuation_only_from_realtime_chain() -> None:
+def test_fundamental_dataset_is_valuation_only_when_vci_financials_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("VCI_FINANCIALS_ENABLED", "false")
     overview = DataCapabilityService(
         config=_config(),
         fetcher_manager=_default_manager(),
@@ -401,6 +402,17 @@ def test_fundamental_dataset_is_valuation_only_from_realtime_chain() -> None:
     assert quality["status"] == "ok"
     assert quality["source"] == "ssi"
     assert "vn:valuation_only" in quality["warnings"]
+
+
+def test_fundamental_dataset_drops_valuation_only_with_vci_financials(monkeypatch) -> None:
+    monkeypatch.setenv("VCI_FINANCIALS_ENABLED", "true")
+    overview = DataCapabilityService(
+        config=_config(),
+        fetcher_manager=_default_manager(),
+    ).get_overview()
+
+    quality = _dataset(overview, "financial.snapshot")
+    assert "vn:valuation_only" not in quality["warnings"]
 
 
 def test_disabled_runtime_features_surface_dataset_quality_warnings() -> None:

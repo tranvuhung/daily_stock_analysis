@@ -30,6 +30,7 @@
 | [FAQ (EN)](FAQ_EN.md) | Câu hỏi thường gặp về cấu hình, mô hình, thông báo, triển khai |
 | [Phạm vi thị trường](market-support.md) | Thị trường Việt Nam: định dạng mã, sàn, chỉ số, nguồn dữ liệu, các tính năng đã gỡ |
 | [Độ ổn định nguồn dữ liệu](data-source-stability.md) | Chuỗi VCI → SSI → vnstock (tuỳ chọn) → Yahoo, fallback và cấu hình khuyến nghị |
+| [Độ phủ dữ liệu VN](vn-data-coverage.md) | Các API FiinTrade đang gọi, dữ liệu đã đủ và còn thiếu so với kế hoạch Data Service |
 | [Nhật ký thay đổi](CHANGELOG.md) | Thay đổi theo phiên bản, điều chỉnh năng lực và ghi chú di chuyển |
 
 ## Cấu hình

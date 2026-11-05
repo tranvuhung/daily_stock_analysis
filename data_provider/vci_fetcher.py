@@ -9,6 +9,9 @@ Các endpoint công khai, không cần API Key:
 - ``POST /api/chart/OHLCChart/gap-chart`` nến ngày
 - ``GET  /api/price/symbols/getAll``      bảng mã đầy đủ (kèm tên công ty tiếng
   Việt và sàn niêm yết)
+- Vietcap IQ (``VCI_IQ_BASE_URL``): ``company/{symbol}/financial-statement?section=``
+  ``INCOME_STATEMENT|BALANCE_SHEET|CASH_FLOW`` và ``company/{symbol}/statistics-financial``
+  cho báo cáo tài chính (``get_financial_report``; tắt bằng ``VCI_FINANCIALS_ENABLED=false``)
 
 Hành vi API đã kiểm chứng trực tiếp (thiết kế dựa trên đây, không phải suy đoán):
 
@@ -52,6 +55,32 @@ VCI_BASE_URL = os.getenv("VCI_BASE_URL", "https://trading.vietcap.com.vn").rstri
 _CHART_PATH = "/api/chart/OHLCChart/gap-chart"
 _SYMBOLS_PATH = "/api/price/symbols/getAll"
 
+# Báo cáo tài chính + chỉ số tài chính (Vietcap IQ), khác host với nến ngày.
+# Financial statements + ratios (Vietcap IQ), a different host from the daily bars.
+VCI_IQ_BASE_URL = os.getenv("VCI_IQ_BASE_URL", "https://iq.vietcap.com.vn").rstrip("/")
+_IQ_COMPANY_PATH = "/api/iq-insight-service/v1/company/{symbol}"
+_IQ_STATEMENT_SECTIONS = ("INCOME_STATEMENT", "BALANCE_SHEET", "CASH_FLOW")
+# BCTC chỉ đổi theo quý: cache 6 giờ/mã để mỗi mã tốn tối đa 4 request mỗi buổi.
+# Statements change quarterly: cache 6h per symbol (at most 4 requests per symbol).
+_FINANCIALS_CACHE_TTL = 6 * 3600.0
+# Lỗi (mạng / mã không có BCTC) cache ngắn để không gọi lại liên tục trong một lượt chạy.
+# Failures are cached briefly so one run does not hammer the endpoint.
+_FINANCIALS_FAILURE_TTL = 300.0
+_FINANCIAL_QUARTERS_KEPT = 8
+_FINANCIAL_YEARS_KEPT = 5
+# Nghi đổi phạm vi hợp nhất (thoái/mua công ty con): số năm trước trong API là số đã
+# công bố lúc đó, không phải số trình bày lại, nên YoY có thể sai nghĩa. Dấu hiệu:
+# (1) điểm gãy: YoY doanh thu nhảy >= 25 điểm % giữa hai quý liền nhau VÀ tổng tài sản
+#     đổi >= 15% so với quý trước, cùng chiều cú nhảy (mã chu kỳ thường chỉ dao động vài %);
+# (2) YoY doanh thu và YoY LNST mẹ trái dấu, chênh >= 20 điểm %.
+# Suspected consolidation-scope change: prior-year figures are as originally published,
+# not restated. Signals: a break quarter (revenue YoY jumps >= 25pt and total assets move
+# >= 15% QoQ in the same direction) plus revenue/profit YoY of opposite sign >= 20pt apart.
+_SCOPE_BREAK_JUMP_PTS = 25.0
+_SCOPE_BREAK_ASSET_CHANGE_PCT = 15.0
+_SCOPE_BREAK_DIVERGENCE_PTS = 20.0
+YOY_SCOPE_CHANGE_WARNING = "scope_change_suspected"
+
 _DEFAULT_TIMEOUT = 20.0
 # Bảng mã khoảng 165 KB và gần như không đổi, cache một ngày là đủ; 0 nghĩa là
 # lần nào cũng tải lại.
@@ -74,6 +103,18 @@ _symbols_cache: Dict[str, Any] = {"data": None, "ts": 0.0}
 _symbols_lock = RLock()
 _last_request_at = 0.0
 _request_lock = RLock()
+# Cache BCTC theo mã: {symbol: (ts, payload|None)} / Per-symbol financials cache
+_financials_cache: Dict[str, Any] = {}
+_financials_lock = RLock()
+
+
+def is_vci_financials_enabled() -> bool:
+    """BCTC Vietcap IQ mặc định bật; đặt ``VCI_FINANCIALS_ENABLED=false`` để tắt hẳn.
+
+    Vietcap IQ financial statements are on by default; ``VCI_FINANCIALS_ENABLED=false``
+    turns them off (rollback switch).
+    """
+    return os.getenv("VCI_FINANCIALS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
 
 # Các chỉ số chính dùng cho điểm lại thị trường Việt Nam: (mã VCI, tên hiển thị).
@@ -97,6 +138,303 @@ def _finite_or_none(value: Any) -> Optional[float]:
     if number != number or number in (float("inf"), float("-inf")):
         return None
     return number
+
+
+# ----------------------------------------------------------------------
+# Chuẩn hoá BCTC Vietcap IQ / Vietcap IQ statement normalisation
+#
+# Mã khoản mục đã kiểm bằng endpoint ``financial-statement/metrics`` và đối chiếu số
+# FPT 2024 với VCI/SSI/FiinX (trùng 100%). Lợi nhuận, EPS, tổng tài sản/nợ/VCSH và
+# dòng tiền HĐKD dùng chung mã cho mọi mẫu biểu; chỉ "doanh thu" khác theo loại DN.
+# Field codes verified via ``financial-statement/metrics``; only "revenue" differs
+# between the corporate / bank / insurance templates.
+# ----------------------------------------------------------------------
+_COMMON_FIELDS = {
+    "profit_before_tax": "isa16",           # Lãi/(lỗ) trước thuế
+    "net_profit": "isa20",                  # Lãi/(lỗ) thuần sau thuế
+    "net_profit_parent": "isa22",           # LNST của cổ đông công ty mẹ
+    "basic_eps": "isa23",                   # Lãi cơ bản trên cổ phiếu (VND)
+    "total_assets": "bsa53",                # Tổng cộng tài sản
+    "total_liabilities": "bsa54",           # Nợ phải trả
+    "equity": "bsa78",                      # Vốn chủ sở hữu
+    "operating_cash_flow": "cfa18",         # LCTT thuần từ HĐKD
+    "investing_cash_flow": "cfa26",         # LCTT thuần từ HĐ đầu tư
+    "financing_cash_flow": "cfa34",         # LCTT thuần từ HĐ tài chính
+}
+# Doanh thu và lợi nhuận gộp theo mẫu biểu / Revenue & gross profit per template
+_TEMPLATE_REVENUE_FIELD = {
+    "corporate": "isa3",    # Doanh thu thuần
+    "securities": "isa3",   # Doanh thu thuần (CTCK)
+    "bank": "isb38",        # Tổng thu nhập hoạt động
+    "insurance": "isi64",   # Doanh thu thuần từ hoạt động kinh doanh bảo hiểm
+}
+_TEMPLATE_GROSS_PROFIT_FIELD = {"corporate": "isa5", "securities": "isa5"}
+# Chỉ số TTM từ ``statistics-financial`` (tỷ lệ 0.26 -> 26%). Các chỉ số chi phí của
+# ngân hàng mang dấu âm theo quy ước hạch toán nên lấy trị tuyệt đối.
+# TTM ratios from ``statistics-financial`` (fraction -> percent); bank cost ratios are
+# signed by accounting convention, so their absolute value is used.
+_RATIO_FIELDS = {"roe": "roe", "roa": "roa"}
+_BANK_RATIO_FIELDS = {
+    "nim": ("netInterestMargin", False),
+    "npl_ratio": ("npl", False),
+    "casa_ratio": ("casaRatio", False),
+    "ldr": ("ldrLoanDepositRatio", False),
+    "cost_to_income": ("cir", True),
+    "npl_coverage": ("loansLossReservesToNPLs", True),
+    "car": ("car", False),
+}
+_QUARTER_END = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
+
+
+def _detect_statement_template(row: Dict[str, Any]) -> str:
+    """Nhận diện mẫu biểu qua mã có số liệu: ngân hàng có thu nhập lãi thuần (isb27) /
+    tổng thu nhập hoạt động (isb38); isi = bảo hiểm; iss = chứng khoán; còn lại là DN
+    thường. Không dùng cả tiền tố ``isb`` vì mẫu bảo hiểm cũng có isb34–36 (thu nhập khác).
+
+    Detect the statement template. Banks are keyed on isb27/isb38 only, because the
+    insurance template also carries isb34–36 (other income).
+    """
+    def _nonzero(key: str) -> bool:
+        return _finite_or_none(row.get(key)) not in (None, 0.0)
+
+    def _has(prefix: str) -> bool:
+        return any(key.startswith(prefix) and _nonzero(key) for key in row)
+
+    if _nonzero("isb27") or _nonzero("isb38"):
+        return "bank"
+    if _has("isi"):
+        return "insurance"
+    if _has("iss"):
+        return "securities"
+    return "corporate"
+
+
+def _pct_or_none(value: Any, absolute: bool = False) -> Optional[float]:
+    number = _finite_or_none(value)
+    if number is None:
+        return None
+    if absolute:
+        number = abs(number)
+    return round(number * 100, 2)
+
+
+def _growth_pct(current: Optional[float], previous: Optional[float]) -> Optional[float]:
+    """% tăng trưởng; kỳ trước <= 0 thì không có nghĩa nên trả None.
+
+    Growth in percent; undefined (None) when the base period is not positive.
+    """
+    if current is None or previous is None or previous <= 0:
+        return None
+    return round((current - previous) / previous * 100, 2)
+
+
+def _flag_scope_change(quarters: List[Dict[str, Any]], years: List[Dict[str, Any]]) -> None:
+    """Gắn ``yoy_warning`` cho kỳ có YoY nghi bị méo do đổi phạm vi hợp nhất.
+
+    Kỳ quý bị gắn khi YoY doanh thu và LNST mẹ phân kỳ (trái dấu, chênh đủ lớn) và có
+    một điểm gãy (YoY doanh thu nhảy kèm tổng tài sản đổi mạnh cùng chiều) trong vòng
+    4 quý tính đến kỳ đó (gốc so sánh của kỳ
+    nằm trước điểm gãy). Kỳ năm bị gắn khi có quý bị gắn trong năm đó. Chỉ gắn cờ,
+    không sửa số.
+
+    Flag periods whose YoY is likely distorted by a consolidation-scope change. Figures
+    are left untouched; only ``yoy_warning`` is set.
+    """
+    by_key = {(p["year"], p["quarter"]): p for p in quarters if p.get("quarter")}
+
+    def _index(key: tuple) -> int:
+        return key[0] * 4 + key[1]
+
+    break_indices = []
+    for key, period in by_key.items():
+        prev_key = (key[0], key[1] - 1) if key[1] > 1 else (key[0] - 1, 4)
+        prev = by_key.get(prev_key)
+        if prev is None:
+            continue
+        cur_yoy, prev_yoy = period.get("revenue_yoy"), prev.get("revenue_yoy")
+        asset_change = _growth_pct(period.get("total_assets"), prev.get("total_assets"))
+        if cur_yoy is None or prev_yoy is None or asset_change is None:
+            continue
+        jump = cur_yoy - prev_yoy
+        if (
+            abs(jump) >= _SCOPE_BREAK_JUMP_PTS
+            and abs(asset_change) >= _SCOPE_BREAK_ASSET_CHANGE_PCT
+            and jump * asset_change > 0
+        ):
+            break_indices.append(_index(key))
+
+    flagged_years = set()
+    for key, period in by_key.items():
+        revenue_yoy = period.get("revenue_yoy")
+        profit_yoy = period.get("net_profit_parent_yoy")
+        if revenue_yoy is None or profit_yoy is None:
+            continue
+        diverges = revenue_yoy * profit_yoy < 0 and abs(revenue_yoy - profit_yoy) >= _SCOPE_BREAK_DIVERGENCE_PTS
+        if diverges and any(0 <= _index(key) - idx <= 3 for idx in break_indices):
+            period["yoy_warning"] = YOY_SCOPE_CHANGE_WARNING
+            flagged_years.add(key[0])
+    for period in years:
+        if period.get("year") in flagged_years:
+            period["yoy_warning"] = YOY_SCOPE_CHANGE_WARNING
+
+
+def _period_key(row: Dict[str, Any]) -> Optional[tuple]:
+    year = row.get("yearReport")
+    length = row.get("lengthReport", row.get("quarter"))
+    try:
+        return int(year), int(length)
+    except (TypeError, ValueError):
+        return None
+
+
+def _build_financial_period(
+    key: tuple,
+    template: str,
+    income: Dict[str, Any],
+    balance: Dict[str, Any],
+    cash_flow: Dict[str, Any],
+    ratios: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Gộp một kỳ của 3 báo cáo + chỉ số thành bản ghi chuẩn (VND, % theo đơn vị %).
+
+    Merge one period of the three statements + ratios into a normalised record.
+    """
+    year, length = key
+    is_year = length not in _QUARTER_END
+    merged = {**cash_flow, **balance, **income}
+    period: Dict[str, Any] = {
+        "period": str(year) if is_year else f"{year}-Q{length}",
+        "period_type": "year" if is_year else "quarter",
+        "year": year,
+        "quarter": None if is_year else length,
+        # Ngày kết thúc kỳ theo năm dương lịch / Calendar period end
+        "report_date": f"{year}-12-31" if is_year else f"{year}-{_QUARTER_END[length]}",
+        "public_date": str(income.get("publicDate") or "")[:10] or None,
+        "revenue": _finite_or_none(merged.get(_TEMPLATE_REVENUE_FIELD[template])),
+    }
+    gross_field = _TEMPLATE_GROSS_PROFIT_FIELD.get(template)
+    period["gross_profit"] = _finite_or_none(merged.get(gross_field)) if gross_field else None
+    for name, field in _COMMON_FIELDS.items():
+        period[name] = _finite_or_none(merged.get(field))
+    # Nhiều DN (ngân hàng, CTCK) không công bố EPS theo quý: API để 0, coi là thiếu.
+    # Many issuers do not report quarterly EPS; the API leaves 0, treat it as missing.
+    if period["basic_eps"] == 0:
+        period["basic_eps"] = None
+
+    revenue = period["revenue"]
+    period["gross_margin"] = (
+        round(period["gross_profit"] / revenue * 100, 2)
+        if period["gross_profit"] is not None and revenue and revenue > 0
+        else None
+    )
+    period["net_margin"] = (
+        round(period["net_profit"] / revenue * 100, 2)
+        if period["net_profit"] is not None and revenue and revenue > 0
+        else None
+    )
+    equity = period["equity"]
+    period["liabilities_to_equity"] = (
+        round(period["total_liabilities"] / equity, 2)
+        if period["total_liabilities"] is not None and equity and equity > 0
+        else None
+    )
+    for name, field in _RATIO_FIELDS.items():
+        period[name] = _pct_or_none(ratios.get(field))
+    if template == "bank":
+        bank = {
+            name: _pct_or_none(ratios.get(field), absolute=absolute)
+            for name, (field, absolute) in _BANK_RATIO_FIELDS.items()
+        }
+        # 0 nghĩa là nguồn không có số (ví dụ CAR luôn 0), không phải tỷ lệ bằng 0.
+        # A 0 means "not provided" (e.g. CAR is always 0), not a zero ratio.
+        period["bank_ratios"] = {k: v for k, v in bank.items() if v}
+    return period
+
+
+def normalize_vci_financials(
+    symbol: str,
+    statements: Dict[str, Any],
+    statistics: Optional[List[Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Chuẩn hoá payload ``financial-statement`` (3 section) + ``statistics-financial``.
+
+    Trả ``None`` khi không có kỳ nào của báo cáo KQKD (mã không có BCTC, ví dụ ETF).
+    Kỳ sắp xếp mới nhất trước; tăng trưởng so cùng kỳ năm trước.
+
+    Normalise the three statement sections + ratios. Returns ``None`` when the income
+    statement has no period. Periods are newest first; growth is year over year.
+    """
+    income_data = statements.get("INCOME_STATEMENT") or {}
+    if not isinstance(income_data, dict):
+        return None
+
+    def _index(section: str, bucket: str) -> Dict[tuple, Dict[str, Any]]:
+        data = statements.get(section) or {}
+        rows = data.get(bucket) if isinstance(data, dict) else None
+        out: Dict[tuple, Dict[str, Any]] = {}
+        for row in rows or []:
+            key = _period_key(row) if isinstance(row, dict) else None
+            if key is not None:
+                out[key] = row
+        return out
+
+    ratios_by_key: Dict[tuple, Dict[str, Any]] = {}
+    for row in statistics or []:
+        key = _period_key({"yearReport": row.get("yearReport"), "quarter": row.get("quarter")}) if isinstance(row, dict) else None
+        if key is not None:
+            ratios_by_key[key] = row
+
+    quarters_income = _index("INCOME_STATEMENT", "quarters")
+    years_income = _index("INCOME_STATEMENT", "years")
+    if not quarters_income and not years_income:
+        return None
+
+    latest_row = quarters_income[max(quarters_income)] if quarters_income else years_income[max(years_income)]
+    template = _detect_statement_template(latest_row)
+
+    def _periods(bucket: str, income_rows: Dict[tuple, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        balance_rows = _index("BALANCE_SHEET", bucket)
+        cash_rows = _index("CASH_FLOW", bucket)
+        built = {
+            key: _build_financial_period(
+                key, template, row, balance_rows.get(key, {}), cash_rows.get(key, {}),
+                ratios_by_key.get(key, {}),
+            )
+            for key, row in income_rows.items()
+        }
+        ordered = [built[key] for key in sorted(built, reverse=True)]
+        for period in ordered:
+            year, length = period["year"], period["quarter"] or 5
+            prior = built.get((year - 1, length))
+            period["revenue_yoy"] = _growth_pct(period["revenue"], prior["revenue"] if prior else None)
+            period["net_profit_parent_yoy"] = _growth_pct(
+                period["net_profit_parent"], prior["net_profit_parent"] if prior else None
+            )
+            period["yoy_warning"] = None
+        return ordered
+
+    # Dò điểm gãy trên toàn bộ chuỗi rồi mới cắt bớt, để quý cũ nhất được giữ vẫn có quý liền trước.
+    # Detect breaks on the full series before trimming.
+    all_quarters = _periods("quarters", quarters_income)
+    all_years = _periods("years", years_income)
+    _flag_scope_change(all_quarters, all_years)
+    quarters = all_quarters[:_FINANCIAL_QUARTERS_KEPT]
+    years = all_years[:_FINANCIAL_YEARS_KEPT]
+    missing_sections = [
+        section for section in _IQ_STATEMENT_SECTIONS
+        if not isinstance(statements.get(section), dict)
+    ]
+    if statistics is None:
+        missing_sections.append("STATISTICS")
+    return {
+        "symbol": symbol,
+        "source": "vci_iq",
+        "currency": "VND",
+        "template": template,
+        "quarters": quarters,
+        "years": years,
+        "missing_sections": missing_sections,
+    }
 
 
 def _parse_env_float(name: str, default: float) -> float:
@@ -487,6 +825,89 @@ class VciFetcher(BaseFetcher):
             )
         return results or None
 
+    # ------------------------------------------------------------------
+    # Báo cáo tài chính (Vietcap IQ) / Financial statements
+    # ------------------------------------------------------------------
+    def _iq_get(self, symbol: str, suffix: str) -> Any:
+        """GET một endpoint công ty của Vietcap IQ, trả ``data``; lỗi thì raise.
+
+        Không dùng tenacity: tầng fundamentals đã có ngân sách thời gian + retry riêng.
+        GET one Vietcap IQ company endpoint and return ``data``; raises on failure.
+        """
+        self._enforce_rate_limit()
+        url = f"{VCI_IQ_BASE_URL}{_IQ_COMPANY_PATH.format(symbol=symbol)}/{suffix}"
+        response = self._session.get(url, timeout=self.timeout)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("successful") is False:
+            raise DataFetchError(
+                f"[{self.name}] Vietcap IQ trả về lỗi cho {symbol}/{suffix}: "
+                f"{payload.get('msg') if isinstance(payload, dict) else type(payload).__name__}"
+            )
+        return payload.get("data")
+
+    def get_financial_report(self, stock_code: str) -> Optional[Dict[str, Any]]:
+        """BCTC chuẩn hoá (KQKD, cân đối, lưu chuyển tiền tệ + chỉ số TTM) của một mã.
+
+        Gọi 3 section ``financial-statement`` và ``statistics-financial`` (4 request),
+        cache 6 giờ. KQKD lỗi hoặc rỗng thì trả ``None``; các section khác lỗi thì vẫn
+        trả phần còn lại và ghi vào ``missing_sections`` (fail-open). Chỉ số và mã không
+        phải cổ phiếu trả ``None`` mà không gọi mạng.
+
+        Normalised statements for one symbol (4 requests, cached 6h). ``None`` when the
+        income statement is unavailable; other sections fail open.
+        """
+        if not is_vci_financials_enabled() or is_vn_index_code(stock_code):
+            return None
+        symbol = self.to_provider_symbol(stock_code)
+        if not symbol:
+            return None
+
+        now = time.time()
+        with _financials_lock:
+            cached = _financials_cache.get(symbol)
+        if cached is not None:
+            ts, payload = cached
+            ttl = _FINANCIALS_CACHE_TTL if payload is not None else _FINANCIALS_FAILURE_TTL
+            if now - ts < ttl:
+                return payload
+
+        started = time.monotonic()
+        statements: Dict[str, Any] = {}
+        payload: Optional[Dict[str, Any]] = None
+        try:
+            for section in _IQ_STATEMENT_SECTIONS:
+                try:
+                    statements[section] = self._iq_get(symbol, f"financial-statement?section={section}")
+                except Exception as exc:
+                    if section == "INCOME_STATEMENT":
+                        raise
+                    logger.warning("[%s] %s thiếu %s: %s", self.name, symbol, section, exc)
+            statistics: Optional[List[Dict[str, Any]]] = None
+            try:
+                data = self._iq_get(symbol, "statistics-financial")
+                statistics = data if isinstance(data, list) else None
+            except Exception as exc:
+                logger.warning("[%s] %s thiếu chỉ số tài chính: %s", self.name, symbol, exc)
+            payload = normalize_vci_financials(symbol, statements, statistics)
+            if payload is not None:
+                payload["as_of"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        except Exception as exc:
+            logger.warning("[%s] %s lấy BCTC thất bại: %s", self.name, symbol, exc)
+            payload = None
+
+        logger.info(
+            "[%s] [Financials] code=%s template=%s quarters=%s elapsed=%.2fs",
+            self.name,
+            symbol,
+            payload.get("template") if payload else None,
+            len(payload.get("quarters") or []) if payload else 0,
+            time.monotonic() - started,
+        )
+        with _financials_lock:
+            _financials_cache[symbol] = (time.time(), payload)
+        return payload
+
     def close(self) -> None:
         try:
             self._session.close()
@@ -500,3 +921,10 @@ def reset_symbols_cache() -> None:
     with _symbols_lock:
         _symbols_cache["data"] = None
         _symbols_cache["ts"] = 0.0
+
+
+def reset_financials_cache() -> None:
+    """Xoá cache BCTC (dùng cho test). / Clear the financials cache (tests)."""
+
+    with _financials_lock:
+        _financials_cache.clear()

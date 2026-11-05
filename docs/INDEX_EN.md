@@ -29,6 +29,7 @@ This is the entry point for project documentation. The README covers the project
 | [FAQ (EN)](FAQ_EN.md) | Common configuration, model, notification, deployment, and runtime issues |
 | [Market scope](market-support.md) (Vietnamese-only) | Vietnam market: code formats, exchanges, indices, data sources, removed features |
 | [Data-source stability](data-source-stability.md) (Vietnamese-only) | VCI → SSI → optional vnstock → Yahoo chain, fallback, and recommended configuration |
+| [VN data coverage](vn-data-coverage.md) (Vietnamese-only) | FiinTrade endpoints in use, which data is covered and which is still missing |
 | [Changelog](CHANGELOG.md) | Release notes, capability changes, and migration notes |
 
 ## Configuration

@@ -375,6 +375,13 @@ class BaseFetcher(ABC):
         """
         return None
 
+    def get_financial_report(self, stock_code: str) -> Optional[Dict[str, Any]]:
+        """BCTC chuẩn hoá (quý/năm, mới nhất trước); mặc định không hỗ trợ.
+
+        Normalised financial statements (newest first); unsupported by default.
+        """
+        return None
+
     def get_daily_data(
         self,
         stock_code: str,
@@ -529,15 +536,33 @@ class BaseFetcher(ABC):
 
 
 # Các khối dữ liệu cơ bản giữ trong fundamental_context. Thị trường Việt Nam có định
-# giá (PE/PB/vốn hoá) từ snapshot giá; khi FiinTrade được bật thì có thêm cổ tức / sự
-# kiện (earnings) và giao dịch nội bộ / sở hữu nước ngoài (institution). Tăng trưởng
-# chưa có nguồn nên luôn là ``not_supported``.
+# giá (PE/PB/vốn hoá) từ snapshot giá; BCTC Vietcap IQ (VciFetcher) cho
+# ``earnings.financial_report`` và khối ``growth``; khi FiinTrade được bật thì có thêm
+# cổ tức / sự kiện (earnings) và giao dịch nội bộ / sở hữu nước ngoài (institution).
 # Fundamental blocks kept in fundamental_context.
 FUNDAMENTAL_BLOCKS: Tuple[str, ...] = ("valuation", "growth", "earnings", "institution")
 _VN_UNSUPPORTED_FUNDAMENTAL_BLOCKS: Tuple[str, ...] = ("growth", "earnings", "institution")
 # Khối chỉ có nguồn khi FiinTrade được bật / Blocks served only when FiinTrade is enabled
 _VN_FIINTRADE_FUNDAMENTAL_BLOCKS: Tuple[str, ...] = ("earnings", "institution")
 _FIINTRADE_FETCHER_NAME = "FiinTradeFetcher"
+# Nguồn BCTC (Vietcap IQ) / Financial statements provider
+_VCI_FETCHER_NAME = "VciFetcher"
+# Số kỳ gọn đưa kèm financial_report (prompt/agent không cần cả 8 quý).
+# Compact history attached to financial_report.
+_FINANCIAL_HISTORY_QUARTERS = 4
+_FINANCIAL_HISTORY_YEARS = 3
+_FINANCIAL_HISTORY_FIELDS: Tuple[str, ...] = (
+    "period", "public_date", "revenue", "net_profit_parent", "operating_cash_flow",
+    "gross_margin", "net_margin", "roe", "revenue_yoy", "net_profit_parent_yoy", "yoy_warning",
+)
+# Ghi chú cho LLM khi YoY nghi bị méo do đổi phạm vi hợp nhất (cờ từ VciFetcher).
+# Note for the LLM when YoY is suspected to be distorted by a consolidation-scope change.
+_YOY_SCOPE_CHANGE_NOTE = (
+    "Suspected consolidation-scope change (e.g. divestment/acquisition of subsidiaries): "
+    "prior-year figures are as originally published, not restated, so YoY may not be "
+    "like-for-like. Do not read it as organic growth or decline; prefer company-reported "
+    "comparable growth when available."
+)
 # Cửa sổ thời gian của các mục sự kiện đưa vào fundamentals (ngày lịch).
 _DIVIDEND_TTM_DAYS = 365
 _ISSUANCE_WINDOW_DAYS = 365
@@ -2038,12 +2063,121 @@ class DataFetcherManager:
                 institution_payload[field] = value
 
         chain = [{"provider": "fiintrade_events", "result": "ok", "duration_ms": events_ms}]
-        # Chưa có báo cáo tài chính (financial_report) nên khối earnings là "partial".
-        # No financial_report yet, so the earnings block is "partial".
+        # Sự kiện một mình chưa đủ (thiếu financial_report) nên earnings là "partial";
+        # _merge_financial_report nâng lên "ok" khi có BCTC.
+        # Events alone lack financial_report, so earnings is "partial" until merged.
         return {
             "earnings": self._build_fundamental_block("partial", earnings_payload, chain, errors),
             "institution": self._build_fundamental_block("ok", institution_payload, chain, errors),
         }
+
+    @staticmethod
+    def _build_vn_financial_payloads(
+        financials: Optional[Dict[str, Any]],
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """Từ BCTC chuẩn hoá dựng ``financial_report`` (kỳ mới nhất + lịch sử gọn) và
+        payload khối ``growth``. Giữ đúng tên trường cũ (report_date / revenue /
+        net_profit_parent / operating_cash_flow / roe; revenue_yoy / net_profit_yoy /
+        gross_margin), tỷ lệ theo đơn vị %; chỉ thêm trường mới.
+
+        Build ``financial_report`` and the ``growth`` payload, keeping the legacy field
+        names and percent units; new fields are additive only.
+        """
+        if not isinstance(financials, dict):
+            return None, None
+        quarters = [p for p in financials.get("quarters") or [] if isinstance(p, dict)]
+        years = [p for p in financials.get("years") or [] if isinstance(p, dict)]
+        latest = quarters[0] if quarters else (years[0] if years else None)
+        if latest is None:
+            return None, None
+
+        report: Dict[str, Any] = {
+            key: latest.get(key)
+            for key in (
+                "report_date", "period", "period_type", "public_date",
+                "revenue", "gross_profit", "profit_before_tax", "net_profit",
+                "net_profit_parent", "basic_eps", "operating_cash_flow",
+                "total_assets", "total_liabilities", "equity", "roe", "roa",
+            )
+        }
+        report["currency"] = financials.get("currency") or "VND"
+        report["template"] = financials.get("template")
+        report["source"] = financials.get("source")
+        if latest.get("bank_ratios"):
+            report["bank_ratios"] = latest["bank_ratios"]
+        report["financial_reports"] = [
+            {key: period.get(key) for key in _FINANCIAL_HISTORY_FIELDS}
+            for period in quarters[:_FINANCIAL_HISTORY_QUARTERS]
+        ]
+        report["annual_reports"] = [
+            {key: period.get(key) for key in _FINANCIAL_HISTORY_FIELDS}
+            for period in years[:_FINANCIAL_HISTORY_YEARS]
+        ]
+
+        growth = {
+            "period": latest.get("period"),
+            # Quý so cùng quý năm trước; kỳ năm so năm trước.
+            # Quarter vs same quarter last year; year vs prior year.
+            "yoy_basis": "same_quarter_prior_year" if latest.get("period_type") == "quarter" else "prior_year",
+            "revenue_yoy": latest.get("revenue_yoy"),
+            "net_profit_yoy": latest.get("net_profit_parent_yoy"),
+            "gross_margin": latest.get("gross_margin"),
+            "net_margin": latest.get("net_margin"),
+            "roe": latest.get("roe"),
+            "liabilities_to_equity": latest.get("liabilities_to_equity"),
+        }
+        # Chỉ thêm khi có cờ để payload cũ không đổi / Added only when flagged
+        if latest.get("yoy_warning"):
+            growth["yoy_warning"] = latest["yoy_warning"]
+            growth["yoy_note"] = _YOY_SCOPE_CHANGE_NOTE
+        return report, growth
+
+    def _merge_financial_report(
+        self,
+        result_ctx: Dict[str, Any],
+        financials: Optional[Dict[str, Any]],
+        financials_err: Optional[str],
+        financials_ms: int,
+    ) -> None:
+        """Gắn BCTC vào khối ``earnings`` và dựng khối ``growth`` (fail-open).
+
+        ``earnings`` "ok" khi có cả BCTC và cổ tức (FiinTrade), "partial" khi chỉ có một.
+        Attach statements to ``earnings`` and build ``growth``; fail-open.
+        """
+        report, growth = self._build_vn_financial_payloads(financials)
+        status = "ok" if report else ("failed" if financials_err else "not_supported")
+        chain_item = {"provider": "vci_financials", "result": status, "duration_ms": financials_ms}
+        errors = [financials_err] if financials_err else (
+            [] if report else ["no financial statements for this symbol"]
+        )
+
+        if growth is not None:
+            result_ctx["growth"] = self._build_fundamental_block(
+                self._infer_block_status(growth, "partial"), growth, [chain_item], errors
+            )
+        else:
+            result_ctx["growth"] = self._build_fundamental_block(status, {}, [chain_item], errors)
+
+        # Khối earnings của FiinTrade (nếu đã dựng) / FiinTrade earnings block, if any
+        earnings = result_ctx.get("earnings")
+        if not isinstance(earnings, dict):
+            earnings = self._build_fundamental_block("not_supported", {}, [], [])
+        data = dict(earnings.get("data") or {})
+        chain = list(earnings.get("source_chain") or []) + [chain_item]
+        merged_errors = list(earnings.get("errors") or []) + errors
+        if report:
+            data["financial_report"] = report
+        has_dividend = isinstance(data.get("dividend"), dict)
+        if report and has_dividend:
+            earnings_status = "ok"
+        elif report or self._has_meaningful_payload(data):
+            earnings_status = "partial"
+        else:
+            # Không có gì: giữ trạng thái gốc (failed của FiinTrade) hoặc của BCTC.
+            # Nothing at all: keep the original (FiinTrade) status or the statements one.
+            previous = earnings.get("status")
+            earnings_status = previous if previous in ("failed",) else status
+        result_ctx["earnings"] = self._build_fundamental_block(earnings_status, data, chain, merged_errors)
 
     def get_fundamental_context(
         self,
@@ -2054,14 +2188,15 @@ class DataFetcherManager:
         Tổng hợp dữ liệu cơ bản theo ngữ nghĩa fail-open.
 
         Việt Nam có khối định giá (PE/PB/vốn hoá) lấy từ snapshot giá realtime (ưu
-        tiên FiinTrade vì SSI không có định giá). Khi FiinTrade được bật thì có thêm
-        khối ``earnings`` (cổ tức TTM, phát hành, ngày công bố KQKD) và
-        ``institution`` (giao dịch nội bộ, sở hữu nước ngoài). Các khối còn lại trả
-        ``not_supported`` mà không gọi provider nào.
+        tiên FiinTrade vì SSI không có định giá). BCTC Vietcap IQ (VciFetcher, tắt bằng
+        ``VCI_FINANCIALS_ENABLED=false``) cho ``earnings.financial_report`` và khối
+        ``growth``. Khi FiinTrade được bật thì ``earnings`` có thêm cổ tức TTM, phát
+        hành, ngày công bố KQKD và có khối ``institution`` (giao dịch nội bộ, sở hữu
+        nước ngoài). Khối không có nguồn trả ``not_supported`` mà không gọi provider.
 
         Aggregate fundamentals fail-open. Valuation comes from the realtime snapshot
-        (FiinTrade first); earnings/institution come from FiinTrade events when it is
-        enabled; other blocks are ``not_supported`` without provider calls.
+        (FiinTrade first); financial statements + growth come from Vietcap IQ;
+        dividends/events/institution come from FiinTrade when it is enabled.
         """
         from src.config import get_config
 
@@ -2138,9 +2273,7 @@ class DataFetcherManager:
                 [valuation_err] if valuation_err else [],
             ),
         }
-        unsupported_blocks = list(_VN_UNSUPPORTED_FUNDAMENTAL_BLOCKS)
         if fiintrade is not None:
-            unsupported_blocks = [b for b in unsupported_blocks if b not in _VN_FIINTRADE_FUNDAMENTAL_BLOCKS]
             remaining = max(0.0, stage_timeout - (time.time() - start_ts))
             events_timeout = min(fetch_timeout, remaining)
             if events_timeout > 0:
@@ -2154,8 +2287,32 @@ class DataFetcherManager:
             result_ctx.update(
                 self._build_vn_event_blocks(events_payload, events_err, events_ms, quote_payload)
             )
-        for block in unsupported_blocks:
-            result_ctx[block] = self._not_supported_block(_VN_FUNDAMENTAL_UNSUPPORTED_REASON)
+
+        # BCTC Vietcap IQ -> earnings.financial_report + growth (cache 6 giờ ở fetcher).
+        # Vietcap IQ statements -> earnings.financial_report + growth (cached 6h).
+        from .vci_fetcher import is_vci_financials_enabled
+
+        vci = (
+            self._get_fetcher_by_name(_VCI_FETCHER_NAME, capability="fundamental")
+            if is_vci_financials_enabled()
+            else None
+        )
+        if vci is not None:
+            remaining = max(0.0, stage_timeout - (time.time() - start_ts))
+            financials_timeout = min(fetch_timeout, remaining)
+            if financials_timeout > 0:
+                financials, financials_err, financials_ms = self._run_with_retry(
+                    lambda: self._call_fetcher_method(vci, "get_financial_report", stock_code),
+                    financials_timeout,
+                    "fundamental_financials",
+                )
+            else:
+                financials, financials_err, financials_ms = None, "fundamental stage timeout", 0
+            self._merge_financial_report(result_ctx, financials, financials_err, financials_ms)
+
+        for block in _VN_UNSUPPORTED_FUNDAMENTAL_BLOCKS:
+            if block not in result_ctx:
+                result_ctx[block] = self._not_supported_block(_VN_FUNDAMENTAL_UNSUPPORTED_REASON)
 
         block_statuses = {block: result_ctx[block].get("status", "not_supported") for block in FUNDAMENTAL_BLOCKS}
         result_ctx["coverage"] = block_statuses
@@ -2170,8 +2327,8 @@ class DataFetcherManager:
         elif all(value == "ok" for value in block_statuses.values()):
             result_ctx["status"] = "ok"
         else:
-            # Khối tăng trưởng chưa có nguồn nên thực tế kết quả tốt nhất là "partial".
-            # Growth has no Vietnam source yet, so in practice the best is "partial".
+            # "ok" cần cả 4 khối: BCTC (VCI) + FiinTrade (cổ tức, nội bộ); thiếu một là "partial".
+            # "ok" needs all four blocks (VCI statements + FiinTrade); otherwise "partial".
             result_ctx["status"] = "partial"
 
         result_ctx["elapsed_ms"] = int((time.time() - start_ts) * 1000)
