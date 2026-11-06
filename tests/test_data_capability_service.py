@@ -109,7 +109,7 @@ def test_provider_matrix_is_vietnam_only() -> None:
         fetcher_manager=_default_manager(),
     ).get_overview()
 
-    assert [item["name"] for item in overview["providers"]] == ["fiintrade", "vci", "ssi", "vnstock", "yfinance"]
+    assert [item["name"] for item in overview["providers"]] == ["fiintrade", "vci", "ssi", "vnstock", "fireant", "yfinance"]
     for provider in overview["providers"]:
         assert provider["markets"] == ["vn"]
         for markets in provider["dataset_markets"].values():

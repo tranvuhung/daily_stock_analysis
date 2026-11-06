@@ -4320,8 +4320,13 @@ Output the complete Decision Dashboard in JSON."""
         rows.extend(f"| {label} | {value} | {note} |" for label, value, note in optional if value is not None)
         bank_ratios = financial_report.get("bank_ratios")
         if isinstance(bank_ratios, dict) and bank_ratios:
+            # CAR có thể lấy từ kỳ khác (FireAnt chủ yếu công bố CAR theo năm): ghi kèm kỳ.
+            # CAR may come from another period (FireAnt mostly reports it yearly).
             text = ", ".join(
-                f"{label} {bank_ratios[key]}%" for key, label in cls._BANK_RATIO_LABELS if key in bank_ratios
+                f"{label} {bank_ratios[key]}%"
+                + (f" ({bank_ratios['car_period']})" if key == "car" and bank_ratios.get("car_period") else "")
+                for key, label in cls._BANK_RATIO_LABELS
+                if key in bank_ratios
             )
             rows.append(f"| Bank metrics | {text} | TTM |")
         if growth.get("yoy_warning") and growth.get("yoy_note"):

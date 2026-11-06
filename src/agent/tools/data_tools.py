@@ -363,7 +363,11 @@ get_stock_money_flow_tool = ToolDefinition(
                 "flows for today, 1 week, 1 month and year-to-date, in VND billion "
                 "(buy, sell, net = buy - sell). Each period carries its own from/to dates; "
                 "keep them when citing figures (proprietary data is published after the "
-                "session and its ranges can differ from foreign data).",
+                "session and its ranges can differ from foreign data). When present, "
+                "`daily` holds per-session flows (newest first, VND billion; null = not "
+                "published yet) and `sums` the 5/10/20-session net totals; "
+                "`period_source: fireant_daily` means periods are counted in sessions "
+                "(1/5/20), not calendar weeks/months.",
     parameters=[
         ToolParameter(
             name="stock_code",

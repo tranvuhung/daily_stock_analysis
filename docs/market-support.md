@@ -38,8 +38,11 @@ Mã không thuộc Việt Nam (ví dụ `600519`, `hk00700`, `AAPL`) bị từ c
 | Giá realtime | `SsiFetcher` (ưu tiên 1) | `GET iboard-query.ssi.com.vn/stock/exchange/{hose,hnx,upcom}`, **một request phủ cả sàn**; `prefetch_realtime_quotes` chỉ cần ba request cho toàn thị trường. |
 | Nến ngày dự phòng | `SsiFetcher` | `GET iboard-api.ssi.com.vn/statistics/charts/history` (định dạng TradingView UDF). |
 | Bổ sung tuỳ chọn | `VnstockFetcher` (ưu tiên 2) | Cần `VNSTOCK_ENABLED=true` và đã cài `requirements-vn-optional.txt`; mặc định tắt vì giấy phép vnstock là "Personal Use" và có telemetry. |
+| Dự phòng tuỳ chọn | `FireAntFetcher` (ưu tiên 3) | Cần `FIREANT_ENABLED=true`; mặc định tắt vì dùng token khách nhúng trong web FireAnt (không phải API key được cấp). Nến ngày dự phòng cho cổ phiếu 3 sàn, ETF và chỉ số (trừ VN100), không ghi DB; dòng tiền theo phiên (khoá `daily` của `get_stock_money_flow`); dự phòng định giá, cổ tức, giao dịch nội bộ và BCTC. Xem [Độ ổn định nguồn dữ liệu](data-source-stability.md#fireant-tuỳ-chọn-mặc-định-tắt). |
 | Dự phòng thứ ba | `YfinanceFetcher` (ưu tiên 4) | Hậu tố `.VN`, không cần key. **Chỉ phủ HOSE** (HNX / UPCoM / chỉ số không có dữ liệu), và nến ngày **không ghi vào DB**. Xem [Độ ổn định nguồn dữ liệu](data-source-stability.md). |
 | Giá realtime qua MQTT (tuỳ chọn) | TVSI MQTT | Tắt mặc định; cấu hình `TVSI_MQTT_*` trong `.env.example`. |
+
+Mỗi nguồn bật/tắt chủ động được bằng cờ `*_ENABLED` (`VCI_ENABLED`, `SSI_ENABLED`, `YFINANCE_ENABLED`, `FIREANT_ENABLED`…), xem [Cờ bật/tắt nguồn](data-source-stability.md#cờ-bậttắt-nguồn).
 
 Các nguồn A-share / quốc tế đã bị xoá: akshare, efinance, tushare, pytdx, baostock, tencent, tickflow, longbridge, futu, finnhub, alphavantage.
 

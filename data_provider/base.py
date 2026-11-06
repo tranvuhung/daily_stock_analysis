@@ -22,12 +22,13 @@ The repository serves the Vietnam market only. Strategy:
 3. Retries with exponential backoff
 """
 
-import os
+import copy
 import logging
 import re
 import random
 import time
 from threading import BoundedSemaphore, RLock, Thread
+from types import SimpleNamespace
 from abc import ABC, abstractmethod
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional, List, Tuple, Dict, Any
@@ -209,6 +210,11 @@ def _is_vn_market(code: str) -> bool:
 # tại đó. Phần lớn mã khác lệch trung bình chỉ 0,01-0,05%.
 _NON_PERSISTABLE_DAILY_SOURCES = {
     "YfinanceFetcher": {"vn"},
+    # FireAnt: đối chiếu 2026-11-05 cho thấy close đã điều chỉnh trùng VCI 100% (274
+    # phiên, 5 mã), nhưng vẫn chặn ghi DB cho tới khi kiểm thử drift chạy định kỳ ổn
+    # định (bước 5 của kế hoạch .claude/plans/fireant-source-and-source-flags.md).
+    # FireAnt stays non-persistable until the periodic drift check is established.
+    "FireAntFetcher": {"vn"},
 }
 
 
@@ -545,6 +551,15 @@ _VN_UNSUPPORTED_FUNDAMENTAL_BLOCKS: Tuple[str, ...] = ("growth", "earnings", "in
 # Khối chỉ có nguồn khi FiinTrade được bật / Blocks served only when FiinTrade is enabled
 _VN_FIINTRADE_FUNDAMENTAL_BLOCKS: Tuple[str, ...] = ("earnings", "institution")
 _FIINTRADE_FETCHER_NAME = "FiinTradeFetcher"
+_FIREANT_FETCHER_NAME = "FireAntFetcher"
+# Cờ bật/tắt của các nguồn có sẵn (xem data_provider/source_flags.py).
+# On/off flag of each built-in source.
+_FETCHER_ENABLE_FLAGS: Dict[str, str] = {
+    "VciFetcher": "VCI_ENABLED",
+    "SsiFetcher": "SSI_ENABLED",
+    "YfinanceFetcher": "YFINANCE_ENABLED",
+    "FireAntFetcher": "FIREANT_ENABLED",
+}
 # Nguồn BCTC (Vietcap IQ) / Financial statements provider
 _VCI_FETCHER_NAME = "VciFetcher"
 # Số kỳ gọn đưa kèm financial_report (prompt/agent không cần cả 8 quý).
@@ -737,7 +752,21 @@ class DataFetcherManager:
         for default_name in ("SsiFetcher", "VciFetcher"):
             if default_name not in ordered:
                 ordered.append(default_name)
-        return ordered
+        # Nguồn bị tắt bằng cờ (không được khởi tạo) thì bỏ khỏi chuỗi để không ghi nhận
+        # lỗi "fetcher unavailable" giả.
+        # Drop sources disabled by flag so they don't log fake "unavailable" runs.
+        return [name for name in ordered if not self._is_disabled_by_flag(name)]
+
+    @staticmethod
+    def _is_disabled_by_flag(fetcher_name: str) -> bool:
+        """Nguồn có bị tắt chủ động bằng cờ ``*_ENABLED`` hay không.
+
+        Whether a built-in source is switched off by its ``*_ENABLED`` flag.
+        """
+        from .source_flags import is_source_enabled
+
+        flag = _FETCHER_ENABLE_FLAGS.get(fetcher_name)
+        return bool(flag) and not is_source_enabled(flag)
 
     @staticmethod
     def _require_vn_market(market: str, stock_code: str) -> None:
@@ -946,19 +975,26 @@ class DataFetcherManager:
         """
         Khởi tạo danh sách nguồn dữ liệu mặc định của Việt Nam
 
+        Mỗi nguồn có cờ bật/tắt riêng trong ``.env`` (xem ``source_flags``):
+
         - FiinTradeFetcher: nến ngày trước VCI, mặc định bật khi có ``FIINTRADE_ORIGIN``
           (tắt bằng ``FIINTRADE_ENABLED=false``)
-        - VciFetcher: nến ngày (nguồn chính), chỉ số, bảng mã
-        - SsiFetcher: snapshot realtime toàn thị trường, nến ngày dự phòng
+        - VciFetcher: nến ngày (nguồn chính), chỉ số, bảng mã (``VCI_ENABLED``)
+        - SsiFetcher: snapshot realtime toàn thị trường, nến ngày dự phòng (``SSI_ENABLED``)
         - VnstockFetcher: tuỳ chọn, chỉ khi ``VNSTOCK_ENABLED=true`` và đã cài vnstock
-        - YfinanceFetcher: dự phòng cấp 3 cho nến ngày (chỉ HOSE, không ghi vào DB)
+        - FireAntFetcher: tuỳ chọn, chỉ khi ``FIREANT_ENABLED=true`` (mặc định tắt)
+        - YfinanceFetcher: dự phòng cuối cho nến ngày (chỉ HOSE, không ghi DB; ``YFINANCE_ENABLED``)
+
+        Every source has its own on/off flag; defaults keep the previous behaviour.
         """
         from .fiintrade_fetcher import FiinTradeFetcher, is_fiintrade_enabled
+        from .source_flags import is_source_enabled
         from .vci_fetcher import VciFetcher
         from .ssi_fetcher import SsiFetcher
         from .yfinance_fetcher import YfinanceFetcher
 
         candidates: List[BaseFetcher] = []
+        disabled: List[str] = []
 
         # FiinTrade chỉ trả dữ liệu cho origin trong whitelist của đối tác: mặc định
         # bật nhưng chỉ chạy khi người triển khai điền origin được cấp.
@@ -968,13 +1004,17 @@ class DataFetcherManager:
         else:
             logger.debug("[Khởi tạo nguồn] Bỏ qua FiinTradeFetcher (thiếu FIINTRADE_ORIGIN hoặc FIINTRADE_ENABLED=false)")
 
-        candidates.extend([VciFetcher(), SsiFetcher()])
+        for flag, factory in (("VCI_ENABLED", VciFetcher), ("SSI_ENABLED", SsiFetcher)):
+            if is_source_enabled(flag):
+                candidates.append(factory())
+            else:
+                disabled.append(flag)
 
         # vnstock là phụ thuộc tuỳ chọn: giấy phép của nó là "Custom (Personal Use)"
         # và kéo theo vnai - gói gửi dữ liệu sử dụng về phía tác giả. Vì vậy không
         # đưa vào requirements.txt; chỉ bật khi đặt tường minh VNSTOCK_ENABLED=true
         # và máy đã cài sẵn.
-        if str(os.getenv("VNSTOCK_ENABLED", "false")).strip().lower() == "true":
+        if is_source_enabled("VNSTOCK_ENABLED"):
             try:
                 from .vnstock_fetcher import VnstockFetcher
 
@@ -987,7 +1027,23 @@ class DataFetcherManager:
         else:
             logger.debug("[Khởi tạo nguồn] Bỏ qua VnstockFetcher (chưa bật)")
 
-        candidates.append(YfinanceFetcher())
+        # FireAnt dùng token khách của web (không phải API key được cấp) nên mặc định
+        # tắt; người triển khai bật chủ động bằng FIREANT_ENABLED=true.
+        # FireAnt relies on the web app's guest token, so it is opt-in.
+        if is_source_enabled("FIREANT_ENABLED"):
+            from .fireant_fetcher import FireAntFetcher
+
+            candidates.append(FireAntFetcher())
+        else:
+            logger.debug("[Khởi tạo nguồn] Bỏ qua FireAntFetcher (chưa bật)")
+
+        if is_source_enabled("YFINANCE_ENABLED"):
+            candidates.append(YfinanceFetcher())
+        else:
+            disabled.append("YFINANCE_ENABLED")
+
+        if disabled:
+            logger.info("[Khởi tạo nguồn] Nguồn bị tắt bằng cờ: %s", ", ".join(f"{f}=false" for f in disabled))
 
         self._ensure_concurrency_guards()
         with self._fetchers_lock:
@@ -995,6 +1051,12 @@ class DataFetcherManager:
             self._fetchers.sort(key=lambda f: f.priority)
             self._refresh_fetcher_indexes_locked()
 
+        if not candidates:
+            # Không ném lỗi lúc khởi tạo để Web/API vẫn lên; get_daily_data sẽ báo lỗi tổng hợp.
+            # Don't raise here so Web/API still start; get_daily_data reports the failure.
+            logger.error(
+                "[Khởi tạo nguồn] Không còn nguồn dữ liệu nào được bật: kiểm tra các cờ *_ENABLED trong .env"
+            )
         priority_info = ", ".join([f"{f.name}(P{f.priority})" for f in self._get_fetchers_snapshot()])
         logger.info(f"Đã khởi tạo {len(self._fetchers)} nguồn dữ liệu (theo ưu tiên): {priority_info}")
 
@@ -1679,11 +1741,38 @@ class DataFetcherManager:
         return {}
 
     def get_stock_money_flow(self, stock_code: str) -> Dict[str, Any]:
-        """Dòng tiền khối ngoại / tự doanh của một mã (nguồn đầu tiên có dữ liệu).
+        """Dòng tiền khối ngoại / tự doanh của một mã.
 
-        Lỗi của một nguồn chỉ được log, không làm hỏng luồng phân tích / Hỏi đáp.
-        Per-stock money flow from the first provider with data; fail-open.
+        Số theo kỳ lấy từ nguồn đầu tiên có dữ liệu (FiinTrade, rồi FireAnt tự tính từ
+        chuỗi ngày). Khi FireAnt bật, kết quả có thêm khoá ``daily`` (chuỗi theo phiên);
+        các khoá cũ giữ nguyên. Lỗi của một nguồn chỉ được log, không làm hỏng luồng.
+        Per-stock money flow; FireAnt adds a ``daily`` series when enabled. Fail-open.
         """
+        result = self._first_stock_money_flow(stock_code)
+        if "daily" in result:
+            return result
+        fireant = self._get_fetcher_by_name(_FIREANT_FETCHER_NAME, capability="money_flow")
+        if fireant is None:
+            return result
+        started_at = time.monotonic()
+        try:
+            daily = self._call_fetcher_method(fireant, "get_stock_money_flow_daily", stock_code)
+        except Exception as e:
+            logger.warning(
+                "[StockMoneyFlow] action=daily_failed code=%s provider=%s elapsed=%.2fs error=%s",
+                stock_code,
+                fireant.name,
+                time.monotonic() - started_at,
+                e,
+            )
+            return result
+        if daily and result:
+            result = dict(result)
+            result["daily"] = daily
+        return result
+
+    def _first_stock_money_flow(self, stock_code: str) -> Dict[str, Any]:
+        """Số theo kỳ từ nguồn đầu tiên có dữ liệu. / Period flows from the first provider."""
         for fetcher in self._get_fetchers_snapshot():
             started_at = time.monotonic()
             try:
@@ -1963,10 +2052,12 @@ class DataFetcherManager:
         events_ms: int,
         quote: Any,
         today: Optional[date] = None,
+        provider: str = "fiintrade_events",
     ) -> Dict[str, Dict[str, Any]]:
-        """Dựng khối ``earnings`` và ``institution`` từ sự kiện FiinTrade.
+        """Dựng khối ``earnings`` và ``institution`` từ sự kiện (FiinTrade hoặc FireAnt).
 
-        Build the ``earnings`` / ``institution`` blocks from FiinTrade events.
+        ``provider`` là nhãn ghi vào ``source_chain`` (``fiintrade_events`` / ``fireant_events``).
+        Build the ``earnings`` / ``institution`` blocks from corporate events.
         """
         errors = [events_err] if events_err else []
         # Mã không tra được trên FiinTrade trả danh sách rỗng: rỗng hoàn toàn nghĩa là
@@ -1975,10 +2066,10 @@ class DataFetcherManager:
         # An all-empty payload means "not covered", never "no events".
         if isinstance(events, dict) and not any(events.get(key) for key in events):
             events = None
-            errors = errors or ["no FiinTrade events for this symbol"]
+            errors = errors or [f"no {provider.split('_')[0]} events for this symbol"]
         if not isinstance(events, dict):
             status = "failed" if events_err else "not_supported"
-            chain = [{"provider": "fiintrade_events", "result": status, "duration_ms": events_ms}]
+            chain = [{"provider": provider, "result": status, "duration_ms": events_ms}]
             return {
                 block: self._build_fundamental_block(status, {}, chain, errors)
                 for block in _VN_FIINTRADE_FUNDAMENTAL_BLOCKS
@@ -2062,7 +2153,7 @@ class DataFetcherManager:
             if value is not None:
                 institution_payload[field] = value
 
-        chain = [{"provider": "fiintrade_events", "result": "ok", "duration_ms": events_ms}]
+        chain = [{"provider": provider, "result": "ok", "duration_ms": events_ms}]
         # Sự kiện một mình chưa đủ (thiếu financial_report) nên earnings là "partial";
         # _merge_financial_report nâng lên "ok" khi có BCTC.
         # Events alone lack financial_report, so earnings is "partial" until merged.
@@ -2132,38 +2223,88 @@ class DataFetcherManager:
             growth["yoy_note"] = _YOY_SCOPE_CHANGE_NOTE
         return report, growth
 
+    @staticmethod
+    def _backfill_bank_car(financials: Dict[str, Any], fallback: Dict[str, Any]) -> bool:
+        """Điền CAR (Vietcap IQ luôn để 0) từ FireAnt; không ghi đè số khác.
+
+        Kỳ khớp thì điền đúng kỳ. Kỳ mới nhất vẫn thiếu (FireAnt chủ yếu có CAR theo năm)
+        thì lấy CAR của kỳ gần nhất có số và ghi ``car_period`` để không gán nhầm kỳ.
+        Backfill the bank CAR from FireAnt. The latest period, if still missing, takes
+        the most recent available CAR and records its ``car_period``.
+        """
+        filled = False
+        car_by_period: Dict[str, float] = {}
+        newest: Optional[Tuple[Tuple[int, int], str, float]] = None
+        for bucket in ("quarters", "years"):
+            for period in fallback.get(bucket) or []:
+                if not isinstance(period, dict):
+                    continue
+                car = (period.get("bank_ratios") or {}).get("car")
+                if not car:
+                    continue
+                car_by_period[str(period.get("period"))] = car
+                order = (int(period.get("year") or 0), int(period.get("quarter") or 5))
+                if newest is None or order > newest[0]:
+                    newest = (order, str(period.get("period")), car)
+        for bucket in ("quarters", "years"):
+            for period in financials.get(bucket) or []:
+                if not isinstance(period, dict):
+                    continue
+                car = car_by_period.get(str(period.get("period")))
+                ratios = period.get("bank_ratios")
+                if car and isinstance(ratios, dict) and not ratios.get("car"):
+                    ratios["car"] = car
+                    filled = True
+        latest_bucket = "quarters" if financials.get("quarters") else "years"
+        latest_list = financials.get(latest_bucket) or []
+        latest = latest_list[0] if latest_list and isinstance(latest_list[0], dict) else None
+        if latest is not None and newest is not None:
+            ratios = latest.get("bank_ratios")
+            if isinstance(ratios, dict) and not ratios.get("car"):
+                ratios["car"] = newest[2]
+                ratios["car_period"] = newest[1]
+                filled = True
+        return filled
+
     def _merge_financial_report(
         self,
         result_ctx: Dict[str, Any],
         financials: Optional[Dict[str, Any]],
         financials_err: Optional[str],
         financials_ms: int,
+        provider: str = "vci_financials",
+        prior_attempts: Optional[List[Dict[str, Any]]] = None,
+        prior_errors: Optional[List[str]] = None,
     ) -> None:
         """Gắn BCTC vào khối ``earnings`` và dựng khối ``growth`` (fail-open).
 
-        ``earnings`` "ok" khi có cả BCTC và cổ tức (FiinTrade), "partial" khi chỉ có một.
+        ``earnings`` "ok" khi có cả BCTC và cổ tức, "partial" khi chỉ có một.
+        ``provider`` là nguồn đã trả BCTC (``vci_financials`` / ``fireant_financials``);
+        ``prior_attempts`` / ``prior_errors`` là các lần thử nguồn trước đó (dự phòng).
         Attach statements to ``earnings`` and build ``growth``; fail-open.
         """
         report, growth = self._build_vn_financial_payloads(financials)
         status = "ok" if report else ("failed" if financials_err else "not_supported")
-        chain_item = {"provider": "vci_financials", "result": status, "duration_ms": financials_ms}
+        chain_item = {"provider": provider, "result": status, "duration_ms": financials_ms}
         errors = [financials_err] if financials_err else (
             [] if report else ["no financial statements for this symbol"]
         )
+        chain_items = list(prior_attempts or []) + [chain_item]
+        errors = list(prior_errors or []) + errors
 
         if growth is not None:
             result_ctx["growth"] = self._build_fundamental_block(
-                self._infer_block_status(growth, "partial"), growth, [chain_item], errors
+                self._infer_block_status(growth, "partial"), growth, chain_items, errors
             )
         else:
-            result_ctx["growth"] = self._build_fundamental_block(status, {}, [chain_item], errors)
+            result_ctx["growth"] = self._build_fundamental_block(status, {}, chain_items, errors)
 
         # Khối earnings của FiinTrade (nếu đã dựng) / FiinTrade earnings block, if any
         earnings = result_ctx.get("earnings")
         if not isinstance(earnings, dict):
             earnings = self._build_fundamental_block("not_supported", {}, [], [])
         data = dict(earnings.get("data") or {})
-        chain = list(earnings.get("source_chain") or []) + [chain_item]
+        chain = list(earnings.get("source_chain") or []) + chain_items
         merged_errors = list(earnings.get("errors") or []) + errors
         if report:
             data["financial_report"] = report
@@ -2257,22 +2398,68 @@ class DataFetcherManager:
             extra_value = getattr(quote_payload, extra_field, None) if quote_payload else None
             if extra_value is not None:
                 valuation_payload[extra_field] = extra_value
+        valuation_chain: List[Dict[str, Any]] = [
+            {"provider": "realtime_quote", "result": "ok" if quote_payload is not None else "failed", "duration_ms": valuation_ms}
+        ]
+        valuation_errors: List[str] = [valuation_err] if valuation_err else []
+
+        # FireAnt (tuỳ chọn) bù P/E, P/B, vốn hoá... khi snapshot không có (vd. thiếu
+        # FiinTrade: SSI không có định giá). Chỉ điền trường còn trống, không ghi đè.
+        # Optional FireAnt fills missing valuation fields; never overrides present ones.
+        fireant = self._get_fetcher_by_name(_FIREANT_FETCHER_NAME, capability="fundamental")
+        fireant_valuation = None
+        if fireant is not None and any(
+            valuation_payload.get(key) is None for key in ("pe_ratio", "pb_ratio", "total_mv")
+        ):
+            remaining = max(0.0, stage_timeout - (time.time() - start_ts))
+            fa_timeout = min(fetch_timeout, remaining)
+            if fa_timeout > 0:
+                fireant_valuation, fa_err, fa_ms = self._run_with_retry(
+                    lambda: self._call_fetcher_method(fireant, "get_valuation", stock_code),
+                    fa_timeout,
+                    "fundamental_valuation_fireant",
+                )
+            else:
+                fireant_valuation, fa_err, fa_ms = None, "fundamental stage timeout", 0
+            if isinstance(fireant_valuation, dict):
+                for key, value in fireant_valuation.items():
+                    if value is not None and valuation_payload.get(key) is None:
+                        valuation_payload[key] = value
+            valuation_chain.append({
+                "provider": "fireant_valuation",
+                "result": "ok" if fireant_valuation else ("failed" if fa_err else "not_supported"),
+                "duration_ms": fa_ms,
+            })
+            if fa_err:
+                valuation_errors.append(fa_err)
+
         valuation_status = self._infer_block_status(
             valuation_payload,
-            "partial" if quote_payload is not None else "not_supported",
+            "partial" if (quote_payload is not None or fireant_valuation) else "not_supported",
         )
-        if valuation_status == "partial" and valuation_err and not self._has_meaningful_payload(valuation_payload):
+        if valuation_status == "partial" and valuation_errors and not self._has_meaningful_payload(valuation_payload):
             valuation_status = "failed"
+        if len(valuation_chain) == 1:
+            # Không thử FireAnt: giữ đúng ngữ nghĩa cũ / No FireAnt attempt: legacy semantics
+            valuation_chain[0]["result"] = valuation_status
+        else:
+            valuation_chain[0]["result"] = (
+                "partial" if quote_payload is not None else ("failed" if valuation_err else "not_supported")
+            )
 
         result_ctx: Dict[str, Any] = {
             "market": market,
             "valuation": self._build_fundamental_block(
                 valuation_status,
                 valuation_payload,
-                [{"provider": "realtime_quote", "result": valuation_status, "duration_ms": valuation_ms}],
-                [valuation_err] if valuation_err else [],
+                valuation_chain,
+                valuation_errors,
             ),
         }
+
+        # Sự kiện: FiinTrade trước, FireAnt dự phòng khi FiinTrade không có / lỗi / rỗng.
+        # Events: FiinTrade first, FireAnt as fallback.
+        event_blocks: Optional[Dict[str, Dict[str, Any]]] = None
         if fiintrade is not None:
             remaining = max(0.0, stage_timeout - (time.time() - start_ts))
             events_timeout = min(fetch_timeout, remaining)
@@ -2284,12 +2471,43 @@ class DataFetcherManager:
                 )
             else:
                 events_payload, events_err, events_ms = None, "fundamental stage timeout", 0
-            result_ctx.update(
-                self._build_vn_event_blocks(events_payload, events_err, events_ms, quote_payload)
+            event_blocks = self._build_vn_event_blocks(events_payload, events_err, events_ms, quote_payload)
+        if fireant is not None and (
+            event_blocks is None or event_blocks["earnings"].get("status") in ("failed", "not_supported")
+        ):
+            remaining = max(0.0, stage_timeout - (time.time() - start_ts))
+            fa_events_timeout = min(fetch_timeout, remaining)
+            if fa_events_timeout > 0:
+                fa_events, fa_events_err, fa_events_ms = self._run_with_retry(
+                    lambda: self._call_fetcher_method(fireant, "get_corporate_events", stock_code),
+                    fa_events_timeout,
+                    "fundamental_events_fireant",
+                )
+            else:
+                fa_events, fa_events_err, fa_events_ms = None, "fundamental stage timeout", 0
+            # Quote dùng để tính lợi suất cổ tức: snapshot nếu có, không thì giá từ FireAnt.
+            yield_quote = quote_payload
+            if yield_quote is None and isinstance(fireant_valuation, dict):
+                shares = fireant_valuation.get("shares_outstanding")
+                total_mv = fireant_valuation.get("total_mv")
+                if shares and total_mv:
+                    yield_quote = SimpleNamespace(price=total_mv / shares)
+            fa_blocks = self._build_vn_event_blocks(
+                fa_events, fa_events_err, fa_events_ms, yield_quote, provider="fireant_events"
             )
+            if event_blocks is not None:
+                # Giữ dấu vết lần thử FiinTrade trước đó / Keep the FiinTrade attempt in the chain
+                for block_name, block in fa_blocks.items():
+                    previous = event_blocks.get(block_name) or {}
+                    block["source_chain"] = list(previous.get("source_chain") or []) + list(block.get("source_chain") or [])
+                    block["errors"] = list(previous.get("errors") or []) + list(block.get("errors") or [])
+            event_blocks = fa_blocks
+        if event_blocks is not None:
+            result_ctx.update(event_blocks)
 
-        # BCTC Vietcap IQ -> earnings.financial_report + growth (cache 6 giờ ở fetcher).
-        # Vietcap IQ statements -> earnings.financial_report + growth (cached 6h).
+        # BCTC: Vietcap IQ trước (cache 6 giờ ở fetcher), FireAnt dự phòng khi IQ tắt / lỗi /
+        # không có số. Ngân hàng: IQ không có CAR thì lấy CAR từ FireAnt.
+        # Statements: Vietcap IQ first, FireAnt as fallback; bank CAR backfilled from FireAnt.
         from .vci_fetcher import is_vci_financials_enabled
 
         vci = (
@@ -2297,6 +2515,11 @@ class DataFetcherManager:
             if is_vci_financials_enabled()
             else None
         )
+        financials, financials_err, financials_ms = None, None, 0
+        financials_provider = "vci_financials"
+        car_backfilled: Optional[Dict[str, Any]] = None
+        prior_attempts: List[Dict[str, Any]] = []
+        prior_errors: List[str] = []
         if vci is not None:
             remaining = max(0.0, stage_timeout - (time.time() - start_ts))
             financials_timeout = min(fetch_timeout, remaining)
@@ -2308,7 +2531,60 @@ class DataFetcherManager:
                 )
             else:
                 financials, financials_err, financials_ms = None, "fundamental stage timeout", 0
-            self._merge_financial_report(result_ctx, financials, financials_err, financials_ms)
+
+        if fireant is not None:
+            needs_fallback = not isinstance(financials, dict)
+            # Chỉ xét kỳ mới nhất (kỳ đưa vào báo cáo): Vietcap IQ có CAR theo năm nhưng
+            # các quý để 0. / Only the latest (reported) period matters: IQ has yearly CAR
+            # but leaves quarters at 0.
+            latest_periods = (financials.get("quarters") or financials.get("years") or [None])[:1] if isinstance(financials, dict) else [None]
+            needs_car = (
+                isinstance(financials, dict)
+                and financials.get("template") == "bank"
+                and isinstance(latest_periods[0], dict)
+                and not (latest_periods[0].get("bank_ratios") or {}).get("car")
+            )
+            remaining = max(0.0, stage_timeout - (time.time() - start_ts))
+            fa_fin_timeout = min(fetch_timeout, remaining)
+            if (needs_fallback or needs_car) and fa_fin_timeout > 0:
+                fa_financials, fa_fin_err, fa_fin_ms = self._run_with_retry(
+                    lambda: self._call_fetcher_method(fireant, "get_financial_report", stock_code),
+                    fa_fin_timeout,
+                    "fundamental_financials_fireant",
+                )
+                if needs_fallback:
+                    if vci is not None:
+                        prior_attempts.append({
+                            "provider": "vci_financials",
+                            "result": "failed" if financials_err else "not_supported",
+                            "duration_ms": financials_ms,
+                        })
+                        if financials_err:
+                            prior_errors.append(financials_err)
+                    financials, financials_err, financials_ms = fa_financials, fa_fin_err, fa_fin_ms
+                    financials_provider = "fireant_financials"
+                elif isinstance(fa_financials, dict):
+                    # Sao chép trước khi sửa: payload VCI nằm trong cache của fetcher.
+                    # Copy first: the VCI payload lives in the fetcher cache.
+                    financials = copy.deepcopy(financials)
+                    if self._backfill_bank_car(financials, fa_financials):
+                        car_backfilled = {"provider": "fireant_financials", "result": "ok", "field": "car", "duration_ms": fa_fin_ms}
+
+        if vci is not None or financials_provider == "fireant_financials":
+            self._merge_financial_report(
+                result_ctx,
+                financials,
+                financials_err,
+                financials_ms,
+                provider=financials_provider,
+                prior_attempts=prior_attempts,
+                prior_errors=prior_errors,
+            )
+            if car_backfilled:
+                for block_name in ("growth", "earnings"):
+                    block = result_ctx.get(block_name)
+                    if isinstance(block, dict):
+                        block["source_chain"] = list(block.get("source_chain") or []) + [dict(car_backfilled)]
 
         for block in _VN_UNSUPPORTED_FUNDAMENTAL_BLOCKS:
             if block not in result_ctx:

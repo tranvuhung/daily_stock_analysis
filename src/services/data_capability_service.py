@@ -2,7 +2,9 @@
 """Dịch vụ tổng quan năng lực nguồn dữ liệu và chất lượng dataset (chỉ đọc).
 
 Hệ thống chỉ còn phục vụ thị trường Việt Nam (``vn``), nên ma trận nguồn chỉ gồm
-VCI, SSI, vnstock (tuỳ chọn) và Yahoo Finance (dự phòng nến ngày HOSE).
+FiinTrade (tuỳ chọn), VCI, SSI, vnstock (tuỳ chọn), FireAnt (tuỳ chọn) và Yahoo Finance
+(dự phòng nến ngày HOSE). Nguồn bị tắt bằng cờ ``*_ENABLED`` hiện ``unconfigured`` kèm
+cảnh báo ``disabled_by_flag``.
 
 Read-only data capability and dataset quality overview service. Only the Vietnam
 market (``vn``) is supported, so the provider matrix is limited to VCI, SSI,
@@ -12,7 +14,6 @@ optional vnstock and Yahoo Finance (HOSE daily fallback).
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
@@ -113,6 +114,19 @@ _PROVIDER_DEFINITIONS: Sequence[_ProviderDefinition] = (
             # Only instantiated when VNSTOCK_ENABLED=true and vnstock is installed; no
             # realtime capability is declared, to avoid a pseudo-fallback.
             "kline.daily": (_VN,),
+        },
+    ),
+    _ProviderDefinition(
+        name="fireant",
+        label="FireAnt (optional)",
+        fetcher_name="FireAntFetcher",
+        dataset_markets={
+            # Chỉ khởi tạo khi FIREANT_ENABLED=true; nến ngày dự phòng (P3) cho cổ phiếu,
+            # ETF và chỉ số (trừ VN100), không ghi DB. Không có giá trong phiên.
+            # Opt-in (FIREANT_ENABLED=true); daily fallback (P3), never persisted; no
+            # intraday quote.
+            "kline.daily": (_VN,),
+            "index.daily": (_VN,),
         },
     ),
     _ProviderDefinition(
@@ -237,10 +251,17 @@ class DataCapabilityService:
             market_enabled = any(
                 is_market_enabled(market) for market in definition.markets
             ) if definition.markets else True
-            enabled = bool(definition.builtin or configured) and market_enabled
+            disabled_by_flag = definition.builtin and self._is_disabled_by_flag(definition)
+            enabled = bool(definition.builtin or configured) and market_enabled and not disabled_by_flag
             warnings: List[str] = []
 
-            if not market_enabled:
+            if disabled_by_flag:
+                # Nguồn có sẵn bị tắt chủ động (VCI_ENABLED / SSI_ENABLED / YFINANCE_ENABLED):
+                # dùng lại unconfigured thay vì thêm enum mới (hợp đồng ngoài).
+                # Built-in source switched off by its flag; reuse unconfigured.
+                status = "unconfigured"
+                warnings.append("disabled_by_flag")
+            elif not market_enabled:
                 # Dùng lại trạng thái unconfigured thay vì thêm enum mới (hợp đồng ngoài).
                 # Reuse unconfigured instead of a new enum value (external contract).
                 status = "unconfigured"
@@ -308,6 +329,12 @@ class DataCapabilityService:
         return None
 
     @staticmethod
+    def _is_disabled_by_flag(definition: _ProviderDefinition) -> bool:
+        from data_provider.base import DataFetcherManager
+
+        return DataFetcherManager._is_disabled_by_flag(definition.fetcher_name or "")
+
+    @staticmethod
     def _is_provider_configured(definition: _ProviderDefinition) -> bool:
         if definition.builtin:
             return True
@@ -320,7 +347,13 @@ class DataCapabilityService:
         if definition.name == "vnstock":
             # Khớp điều kiện khởi tạo trong DataFetcherManager._init_default_fetchers
             # Mirrors the opt-in check in DataFetcherManager._init_default_fetchers
-            return str(os.getenv("VNSTOCK_ENABLED", "false")).strip().lower() == "true"
+            from data_provider.source_flags import is_source_enabled
+
+            return is_source_enabled("VNSTOCK_ENABLED")
+        if definition.name == "fireant":
+            from data_provider.fireant_fetcher import is_fireant_enabled
+
+            return is_fireant_enabled()
         return False
 
     @staticmethod

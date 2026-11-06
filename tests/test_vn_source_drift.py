@@ -311,3 +311,59 @@ class YfinanceVnDriftTestCase(unittest.TestCase):
             f"{row['date']} 收盘价差异过大: VCI={vci_close} Yahoo={yahoo_close}，"
             "已超出复权基准差异的合理范围，疑似单位漂移",
         )
+
+
+class FireAntDriftTestCase(unittest.TestCase):
+    """FireAnt (tuỳ chọn): token khách còn lấy được và giá đã điều chỉnh trùng VCI.
+
+    Tỷ lệ trùng close là điều kiện để gỡ FireAnt khỏi danh sách không ghi ``stock_daily``
+    (bước 5 của kế hoạch). Đo 2026-11-05: 274/274 phiên trùng cho cả 5 mã dưới đây.
+    FireAnt drift check: guest token discovery plus adjusted-close parity with VCI.
+    """
+
+    # Cổ phiếu qua đợt thưởng (TCB 50%), HNX, ETF và chỉ số UPCoM.
+    _SYMBOLS = ("TCB", "PVS", "E1VFVN30", "HNXIndex", "UPCOMINDEX")
+    # UPCoM-Index của FireAnt lệch VCI trong 05/05–11/08/2025 (49 phiên) và trùng từ
+    # 12/08/2025: chỉ so từ mốc này (cùng mốc chuỗi UPCoM-Index của FiinTrade đổi cách tính).
+    # FireAnt's UPCoM-Index differs from VCI before 2025-08-12; compare from that date.
+    _COMPARE_FROM = {"UPCOMINDEX": "2025-08-12"}
+
+    def setUp(self):
+        from data_provider.fireant_fetcher import reset_fireant_caches
+
+        reset_fireant_caches()
+        vci_fetcher.reset_symbols_cache()
+
+    def test_guest_token_still_discoverable(self):
+        from data_provider.fireant_fetcher import FireAntFetcher, FireAntTokenError
+
+        try:
+            token = FireAntFetcher(token="")._get_token()
+        except FireAntTokenError as exc:
+            _skip_on_transport_error(exc)
+            self.fail(f"Không lấy được token khách FireAnt: {exc}")
+        self.assertTrue(token.startswith("eyJ"))
+
+    def test_adjusted_close_matches_vci(self):
+        from data_provider.fireant_fetcher import FireAntFetcher
+
+        fireant = FireAntFetcher(token="")
+        vci = VciFetcher()
+        for symbol in self._SYMBOLS:
+            with self.subTest(symbol=symbol), _vn_only_markets():
+                try:
+                    fa_df = fireant.get_daily_data(symbol, days=250)
+                    vci_df = vci.get_daily_data(symbol, days=250)
+                except DataFetchError as exc:
+                    _skip_on_transport_error(exc)
+                    return
+                merged = fa_df.merge(vci_df, on="date", suffixes=("_fa", "_vci"))
+                if symbol in self._COMPARE_FROM:
+                    merged = merged[merged["date"] >= self._COMPARE_FROM[symbol]]
+                if merged.empty:
+                    pytest.skip(f"{symbol}: hai nguồn không có phiên chung")
+                diff = (merged["close_fa"] - merged["close_vci"]).abs() / merged["close_vci"]
+                ratio = float((diff < 0.0015).mean())
+                self.assertGreaterEqual(
+                    ratio, 0.99, f"{symbol}: chỉ {ratio:.1%} phiên trùng close với VCI, cơ sở điều chỉnh đã lệch"
+                )

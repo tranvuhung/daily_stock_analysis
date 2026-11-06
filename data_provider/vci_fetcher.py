@@ -111,10 +111,14 @@ _financials_lock = RLock()
 def is_vci_financials_enabled() -> bool:
     """BCTC Vietcap IQ mặc định bật; đặt ``VCI_FINANCIALS_ENABLED=false`` để tắt hẳn.
 
+    Tắt theo khi ``VCI_ENABLED=false`` vì BCTC dùng chung ``VciFetcher``.
+
     Vietcap IQ financial statements are on by default; ``VCI_FINANCIALS_ENABLED=false``
-    turns them off (rollback switch).
+    turns them off (rollback switch). ``VCI_ENABLED=false`` turns them off too.
     """
-    return os.getenv("VCI_FINANCIALS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+    from .source_flags import is_source_enabled
+
+    return is_source_enabled("VCI_ENABLED") and is_source_enabled("VCI_FINANCIALS_ENABLED")
 
 
 # Các chỉ số chính dùng cho điểm lại thị trường Việt Nam: (mã VCI, tên hiển thị).

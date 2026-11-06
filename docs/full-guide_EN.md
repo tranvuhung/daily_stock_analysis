@@ -994,9 +994,10 @@ Vietnam market data needs no API key. Default chain (by priority):
 | VCI (Vietcap) | Daily bars, index bars, market-review indices | Public API, one symbol per request |
 | SSI iBoard | Realtime snapshot (whole exchange per request), daily fallback, market breadth | Public API |
 | vnstock | Optional supplement | `VNSTOCK_ENABLED=true` plus `pip install -r requirements-vn-optional.txt`; personal-use licence and telemetry |
+| FireAnt | Optional fallback: daily bars (P3, not persisted), per-session foreign/proprietary/order-book flows (`daily` key of `get_stock_money_flow`), valuation / dividends / insider trades when FiinTrade is absent, financial statements when Vietcap IQ is off or fails | Off by default; `FIREANT_ENABLED=true` enables it. Uses the guest token embedded in FireAnt's web bundle (not an issued API key), GET only; may be revoked or blocked at any time |
 | YFinance | Third fallback for HOSE daily bars only | No HNX / UPCoM / index coverage; bars are not persisted |
 
-Tunables (`VCI_PRIORITY`, `SSI_PRIORITY`, `REALTIME_SOURCE_PRIORITY=ssi`, `FIINTRADE_*`, `VNSTOCK_*`, optional `TVSI_MQTT_*` realtime feed) are documented in `.env.example`. The removed providers (AkShare, Efinance, Tushare, Pytdx, Baostock, Tencent, TickFlow, Longbridge, Futu, Finnhub, Alpha Vantage) and their environment variables are ignored. See [Data-source stability](data-source-stability.md) (Vietnamese).
+Tunables (`VCI_PRIORITY`, `SSI_PRIORITY`, `REALTIME_SOURCE_PRIORITY=ssi`, `FIINTRADE_*`, `VNSTOCK_*`, `FIREANT_*`, optional `TVSI_MQTT_*` realtime feed) are documented in `.env.example`. Every source can be switched off with its flag (`VCI_ENABLED`, `SSI_ENABLED`, `YFINANCE_ENABLED`, `FIINTRADE_ENABLED`; defaults `true`) or on (`VNSTOCK_ENABLED`, `FIREANT_ENABLED`; defaults `false`); flags are read at startup. The removed providers (AkShare, Efinance, Tushare, Pytdx, Baostock, Tencent, TickFlow, Longbridge, Futu, Finnhub, Alpha Vantage) and their environment variables are ignored. See [Data-source stability](data-source-stability.md) (Vietnamese).
 
 ---
 

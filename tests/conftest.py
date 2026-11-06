@@ -28,6 +28,9 @@ os.environ["FIINTRADE_ENABLED"] = "false"
 # BCTC Vietcap IQ mặc định bật: tắt để DataFetcherManager() không gọi mạng thật khi lấy
 # fundamentals. / Vietcap IQ statements are on by default; force off for offline tests.
 os.environ["VCI_FINANCIALS_ENABLED"] = "false"
+# FireAnt mặc định tắt; ép tắt phòng khi .env của máy dev đặt FIREANT_ENABLED=true.
+# FireAnt is opt-in; force it off in case the dev .env enables it.
+os.environ["FIREANT_ENABLED"] = "false"
 
 T = TypeVar("T")
 

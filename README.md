@@ -109,11 +109,13 @@ For more search sources and degradation rules, see [search service configuration
 
 **Market data source configuration (optional)**
 
-> The Vietnam sources (VCI, SSI) are public and need no key. The only optional data-source switch is:
+> The Vietnam sources (VCI, SSI) are public and need no key. Optional data-source switches:
 
 | Secret            | Market  | Description                                                                                                                                                                             |
 | ----------------- | :-----: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `VNSTOCK_ENABLED` | Vietnam | Enables the optional `vnstock` source. It also requires `requirements-vn-optional.txt`; note that vnstock is licensed "Custom (Personal Use)" and pulls in the `vnai` telemetry package |
+| `FIREANT_ENABLED` | Vietnam | Enables the optional FireAnt fallback (uses FireAnt's web guest token, not an issued API key) |
+| `VCI_ENABLED` / `SSI_ENABLED` / `YFINANCE_ENABLED` | Vietnam | Set to `false` to switch off a built-in source (default `true`) |
 
 > See [data source stability](docs/data-source-stability.md) for details.
 

@@ -124,6 +124,8 @@ More search providers and fallback behavior are in [Search Configuration](./full
 |-------------|:------:|-------------|
 | `FIINTRADE_ORIGIN` | Vietnam | Activates FiinTrade (on by default) ahead of VCI for daily bars, realtime quotes, valuation, corporate events and market-review indices/breadth/fund flows/market drivers; must be an origin whitelisted by FiinTrade. Set `FIINTRADE_ENABLED=false` to turn it off |
 | `VNSTOCK_ENABLED` | Vietnam | Enables the optional `vnstock` source (requires `requirements-vn-optional.txt`; vnstock is licensed for personal use and ships telemetry) |
+| `FIREANT_ENABLED` | Vietnam | Enables the optional FireAnt fallback (daily bars, per-session money flow, valuation/events/financial statements); uses FireAnt's web guest token, not an issued API key |
+| `VCI_ENABLED` / `SSI_ENABLED` / `YFINANCE_ENABLED` | Vietnam | Set to `false` to switch off a built-in source (default `true`) |
 
 > See [Data-source stability](data-source-stability.md).
 

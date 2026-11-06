@@ -16,9 +16,14 @@ Các nguồn dữ liệu (số ưu tiên càng nhỏ càng được chọn trư�
 1. VciFetcher (Priority 0)  - Vietcap, dữ liệu công khai: nến ngày + bảng mã đầy đủ
 2. SsiFetcher (Priority 1)  - SSI iBoard, snapshot realtime toàn thị trường + nến ngày dự phòng
 3. VnstockFetcher (Priority 2) - tuỳ chọn, cần ``VNSTOCK_ENABLED=true`` và đã cài vnstock
-4. YfinanceFetcher - dự phòng cấp 3 cho nến ngày (chỉ HOSE, không ghi vào DB)
+4. FireAntFetcher (Priority 3) - tuỳ chọn, cần ``FIREANT_ENABLED=true``: nến ngày dự phòng,
+   dòng tiền theo phiên, dự phòng phần cơ bản (không ghi DB)
+5. YfinanceFetcher (Priority 4) - dự phòng cuối cho nến ngày (chỉ HOSE, không ghi vào DB)
 
-Vietnam-only data source package (VCI, SSI, optional vnstock, Yahoo fallback).
+Mỗi nguồn có cờ bật/tắt riêng (``VCI_ENABLED``, ``SSI_ENABLED``, ``YFINANCE_ENABLED``...),
+xem ``source_flags.py``.
+
+Vietnam-only data source package (VCI, SSI, optional vnstock/FireAnt, Yahoo fallback).
 """
 
 from .base import (

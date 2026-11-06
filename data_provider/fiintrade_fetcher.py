@@ -308,8 +308,9 @@ def is_fiintrade_enabled() -> bool:
     On by default; active only when an origin is configured and the flag is not false.
     """
 
-    flag = str(os.getenv("FIINTRADE_ENABLED", "true")).strip().lower() == "true"
-    return flag and bool(str(os.getenv("FIINTRADE_ORIGIN", "")).strip())
+    from .source_flags import is_source_enabled
+
+    return is_source_enabled("FIINTRADE_ENABLED") and bool(str(os.getenv("FIINTRADE_ORIGIN", "")).strip())
 
 
 class FiinTradeFetcher(BaseFetcher):

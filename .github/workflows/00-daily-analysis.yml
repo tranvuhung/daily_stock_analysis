@@ -272,6 +272,11 @@ jobs:
           # Data sources (Vietnam: VCI + SSI by default, Yahoo as HOSE daily fallback; no API key required)
           # ==========================================
           VNSTOCK_ENABLED: ${{ vars.VNSTOCK_ENABLED || secrets.VNSTOCK_ENABLED }}
+          # Cờ bật/tắt từng nguồn; để trống = mặc định (VCI/SSI/Yahoo bật, FireAnt tắt)
+          VCI_ENABLED: ${{ vars.VCI_ENABLED || secrets.VCI_ENABLED }}
+          SSI_ENABLED: ${{ vars.SSI_ENABLED || secrets.SSI_ENABLED }}
+          YFINANCE_ENABLED: ${{ vars.YFINANCE_ENABLED || secrets.YFINANCE_ENABLED }}
+          FIREANT_ENABLED: ${{ vars.FIREANT_ENABLED || secrets.FIREANT_ENABLED }}
           
           # ==========================================
           # Search services
@@ -417,8 +422,11 @@ jobs:
           echo "  Anthropic Key:  $([ -n "$ANTHROPIC_API_KEY" ] && echo '✅ configured' || echo '⚪ not configured')"
           echo ""
           echo "[Nguồn dữ liệu]"
-          echo "  VCI / SSI: ✅ mặc định (API công khai, không cần key)"
+          echo "  VCI:       $(case "${VCI_ENABLED,,}" in (0|false|no|off) echo '❌ tắt bằng VCI_ENABLED';; (*) echo '✅ bật (API công khai, không cần key)';; esac)"
+          echo "  SSI:       $(case "${SSI_ENABLED,,}" in (0|false|no|off) echo '❌ tắt bằng SSI_ENABLED';; (*) echo '✅ bật (API công khai, không cần key)';; esac)"
+          echo "  Yahoo:     $(case "${YFINANCE_ENABLED,,}" in (0|false|no|off) echo '❌ tắt bằng YFINANCE_ENABLED';; (*) echo '✅ bật (dự phòng cuối, HOSE)';; esac)"
           echo "  vnstock:   $([ "${VNSTOCK_ENABLED,,}" = "true" ] && echo '✅ đã bật' || echo '⚪ tắt (tuỳ chọn)')"
+          echo "  FireAnt:   $(case "${FIREANT_ENABLED,,}" in (1|true|yes|on) echo '✅ đã bật';; (*) echo '⚪ tắt (tuỳ chọn)';; esac)"
           echo ""
           echo "[Công cụ tìm kiếm]"
           echo "  Tavily API Keys: $([ -n "$TAVILY_API_KEYS" ] && echo '✅ configured' || echo '⚪ not configured')"

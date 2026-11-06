@@ -1844,8 +1844,11 @@ class NotificationService(
                 ("cost_to_income", "CIR"), ("npl_coverage", labels.get("npl_coverage_label", "NPL coverage")),
                 ("car", "CAR"),
             )
+            # CAR có thể lấy từ kỳ khác (``car_period``, FireAnt chủ yếu có CAR theo năm).
+            # CAR may come from another period (``car_period``).
             metrics = [
                 f"{name} {self._format_percent(bank_ratios[key])}"
+                + (f" ({bank_ratios['car_period']})" if key == "car" and bank_ratios.get("car_period") else "")
                 for key, name in metric_labels
                 if bank_ratios.get(key) is not None
             ]

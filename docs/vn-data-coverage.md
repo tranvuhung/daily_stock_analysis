@@ -10,6 +10,7 @@ Bảng đối chiếu dùng khung 13 API của kế hoạch Data Service nội b
 
 - **FiinTrade** là nguồn thay thế tạm thời cho giá, định giá, sự kiện và dữ liệu thị trường, và đứng trước VCI/SSI.
 - **Vietcap IQ (VCI)** cung cấp báo cáo tài chính (API 8).
+- **FireAnt** (tuỳ chọn, mặc định tắt, `FIREANT_ENABLED=true`) là nguồn dự phòng: nến ngày, dòng tiền theo phiên, định giá, sự kiện và BCTC (mục 1.6).
 
 Cách bật/tắt từng nguồn, thứ tự fallback và cách xử lý lỗi xem [Độ ổn định nguồn dữ liệu](data-source-stability.md). Mã, sàn và chỉ số xem [Phạm vi thị trường](market-support.md).
 
@@ -17,7 +18,7 @@ Cách bật/tắt từng nguồn, thứ tự fallback và cách xử lý lỗi x
 
 ## 1. Các API đang gọi
 
-Mục 1.1 → 1.4 là FiinTrade, mục 1.5 là Vietcap IQ (báo cáo tài chính).
+Mục 1.1 → 1.4 là FiinTrade, mục 1.5 là Vietcap IQ (báo cáo tài chính), mục 1.6 là FireAnt.
 
 Toàn bộ request FiinTrade nằm trong `data_provider/fiintrade_fetcher.py` và đi qua một hàm `_get_json`. Không module nào khác gọi thẳng FiinTrade.
 
@@ -102,7 +103,28 @@ Kết quả đi vào `fundamental_context`:
 
 Endpoint `…/financial-statement/metrics` (tên tiếng Việt / tiếng Anh của từng mã khoản mục) chỉ dùng khi khảo sát để chọn mã, repo không gọi lúc chạy.
 
-### 1.6. Các nguồn khác vẫn được gọi
+### 1.6. Các API FireAnt (tuỳ chọn, mặc định tắt)
+
+Request nằm trong `data_provider/fireant_fetcher.py` và đi qua một hàm `_get_json` (chỉ GET). Chi tiết token, đơn vị và lỗi dữ liệu đã biết xem [Độ ổn định nguồn dữ liệu](data-source-stability.md#fireant-tuỳ-chọn-mặc-định-tắt).
+
+Điều kiện gọi:
+
+- **Bật/tắt:** chỉ gọi khi `FIREANT_ENABLED=true`. Đổi máy chủ bằng `FIREANT_BASE_URL` / `FIREANT_WEB_URL`.
+- **Xác thực:** token khách nhúng trong bundle JS của web FireAnt, tự lấy và làm mới; ghi đè bằng `FIREANT_TOKEN`. Không phải API key được cấp.
+- **Mã gửi đi:** ticker (FPT, TCB, ACV, E1VFVN30); chỉ số `VNINDEX`, `VN30`, `HNXIndex`, `HNX30`, `UPINDEX` (không có VN100).
+
+| # | Endpoint | Hàm trong repo | Mục đích | Khi nào gọi |
+|---|---|---|---|---|
+| 15 | `GET /symbols/{s}/historical-quotes` | `_fetch_raw_data`, `get_stock_money_flow_daily` | Nến ngày (giá chưa điều chỉnh + `adjRatio`, GT thật); khối ngoại, tự doanh, cung cầu, room theo phiên | Nến ngày khi FiinTrade/VCI/SSI/vnstock lỗi; dòng tiền mỗi lần agent hỏi (cache 5 phút) |
+| 16 | `GET /symbols/{s}/fundamental` | `get_valuation` | P/E, EPS, vốn hoá, beta, số CP, CP tự do chuyển nhượng, sở hữu nước ngoài | Snapshot thiếu P/E, P/B hoặc vốn hoá |
+| 17 | `GET /symbols/{s}/financial-indicators` | `get_valuation` | P/B, ROE | Cùng lúc với #16 |
+| 18 | `GET /symbols/{s}/financial-data?type=Q|Y&count=` | `get_financial_report` | BCTC quý/năm (~200–450 chỉ tiêu); CAR ngân hàng | Vietcap IQ tắt/lỗi/không có số, hoặc ngân hàng thiếu CAR ở kỳ mới nhất |
+| 19 | `GET /events/search?symbol=&type=0` | `get_corporate_events` | Cổ tức tiền, cổ tức cổ phiếu, phát hành thêm (cả sự kiện tương lai đã công bố) | Không có FiinTrade, hoặc FiinTrade lỗi/rỗng |
+| 20 | `GET /symbols/{s}/holder-transactions` | `get_corporate_events` | Giao dịch nội bộ / cổ đông lớn | Cùng lúc với #19 (không gọi cho ETF) |
+
+Cache: BCTC, sự kiện, định giá 6 giờ/mã; lỗi cache 5 phút.
+
+### 1.7. Các nguồn khác vẫn được gọi
 
 | Nguồn | Vai trò |
 |---|---|
@@ -119,14 +141,14 @@ Ký hiệu: 🟢 đủ dùng · 🟡 một phần · 🔴 chưa có.
 |---|---|---|---|
 | 1. Danh mục mã | 🟡 | Mã, tên tiếng Việt / tên ngắn, sàn, loại (DN/OTHER), `icbCode` (đã quy về ICB cấp 2) | `name_en`, số CP niêm yết / lưu hành, `free_float_ratio`, `foreign_room_max`, `listing_date`, `status`, mã đã huỷ niêm yết, ICB đủ L1–L4. Danh mục Web vẫn lấy từ VCI |
 | 2. Lịch giao dịch | 🔴 | Chỉ biết nghỉ thứ 7 và CN | Ngày lễ và Tết (hiện bị coi là ngày giao dịch), giờ các phiên, nghỉ đột xuất |
-| 3. Nến ngày | 🟢 | Ngày, OHLC, volume; giá đã điều chỉnh, close trùng VCI 100%; đủ 3 sàn, ETF và chỉ số | `amount` thật (đang ước lượng (H+L)/2 × V), giá tham chiếu, trần/sàn, giá bình quân, thoả thuận, giá chưa điều chỉnh |
+| 3. Nến ngày | 🟢 | Ngày, OHLC, volume; giá đã điều chỉnh, close trùng VCI 100%; đủ 3 sàn, ETF và chỉ số. FireAnt (khi bật) có sẵn GT thật, tham chiếu, giá bình quân, thoả thuận, giá chưa điều chỉnh + `adjRatio`, lịch sử từ 2006 | Nến FiinTrade vẫn ước lượng `amount`; các trường thêm của FireAnt chưa đưa vào `stock_daily` (FireAnt chưa được ghi DB); trần/sàn |
 | 4. Giá trong phiên | 🟢 | Giá, tham chiếu/trần/sàn, OHLC, KL/GT, 10 bước giá, khối ngoại, room, thoả thuận, trạng thái phiên | Giá trong phiên của chỉ số (đang lấy từ VCI), stream (đang dùng MQTT), số thứ tự tick, giá bình quân (luôn bằng 0), nhiều mã/request (hiện 1 mã, ~0,35s) |
 | 5. Chỉ số | 🟢 | 4 chỉ số chính đủ trường, kèm thoả thuận và khối ngoại ròng; diễn biến VN-Index theo phút | Xem lại phiên cũ theo ngày |
 | 6. Độ rộng | 🟢 | Số mã tăng/giảm/đứng, trần/sàn, GT khớp, thoả thuận, khối ngoại ròng, tách theo sàn | Xem lại phiên cũ theo ngày, tổng khối lượng |
-| 7. Định giá | 🟡 | P/E, P/B, EPS TTM, vốn hoá, ROE, beta, tỷ lệ vòng quay (FiinTrade); ROA TTM (Vietcap IQ) | Vốn hoá free-float, % thay đổi 60 phiên, đỉnh/đáy 52 tuần. P/S, EV/EBITDA, P/CF có trong `statistics-financial` nhưng tính theo giá cuối quý nên chưa dùng; BVPS tự tính được từ VCSH / số CP nhưng chưa làm |
-| 8. BCTC | 🟢 | Vietcap IQ: KQKD, cân đối, lưu chuyển tiền tệ theo quý (từ 2018) và năm, ngày công bố; tăng trưởng so cùng kỳ, biên gộp / biên ròng, nợ/VCSH; mẫu riêng cho ngân hàng (NIM, NPL, CASA, LDR, CIR), chứng khoán, bảo hiểm | Cờ đã kiểm toán, ý kiến kiểm toán, link PDF gốc; thuyết minh BCTC (`section=NOTE` chưa dùng); CAR của ngân hàng (nguồn luôn để 0); mẫu chứng khoán / bảo hiểm mới thử SSI, BVH |
-| 9. Sự kiện quyền | 🟢 | Cổ tức tiền mặt TTM và lợi suất, phát hành/thưởng/ESOP, giao dịch nội bộ, ngày công bố KQKD | Ngày thanh toán, cổ tức trước/sau thuế, ngày công bố đúng nghĩa, sự kiện tương lai, tỷ lệ chia CP để tính hệ số điều chỉnh |
-| 10. Dòng tiền | 🟡 | Khối ngoại trong phiên; khối ngoại và tự doanh theo kỳ cho HOSE và cho từng mã; giao dịch nội bộ | Chuỗi theo ngày cho từng mã (ròng 5/10 phiên đúng nghĩa), dòng tiền lệnh lớn, dòng tiền theo kỳ cho HNX/UPCoM |
+| 7. Định giá | 🟡 | P/E, P/B, EPS TTM, vốn hoá, ROE, beta, tỷ lệ vòng quay (FiinTrade); ROA TTM (Vietcap IQ); FireAnt (khi bật) bù P/E, vốn hoá, vốn hoá free-float (`circ_mv`), đỉnh/đáy 52 tuần | % thay đổi 60 phiên. P/S, EV/EBITDA, P/CF có trong `statistics-financial` nhưng tính theo giá cuối quý nên chưa dùng; BVPS tự tính được từ VCSH / số CP nhưng chưa làm |
+| 8. BCTC | 🟢 | Vietcap IQ: KQKD, cân đối, lưu chuyển tiền tệ theo quý (từ 2018) và năm, ngày công bố; tăng trưởng so cùng kỳ, biên gộp / biên ròng, nợ/VCSH; mẫu riêng cho ngân hàng (NIM, NPL, CASA, LDR, CIR, CAR theo năm), chứng khoán, bảo hiểm. FireAnt (khi bật) là nguồn dự phòng cùng schema và bù CAR cho quý mới nhất | Cờ đã kiểm toán, ý kiến kiểm toán, link PDF gốc; thuyết minh BCTC (`section=NOTE` chưa dùng); CAR theo quý (Vietcap IQ để 0, FireAnt cũng hầu như chỉ có theo năm); mẫu chứng khoán / bảo hiểm mới thử SSI, BVH |
+| 9. Sự kiện quyền | 🟢 | Cổ tức tiền mặt TTM và lợi suất, phát hành/thưởng/ESOP, giao dịch nội bộ, ngày công bố KQKD. FireAnt (khi bật, dự phòng): ngày thanh toán, sự kiện tương lai đã công bố, tỷ lệ chia CP | Cổ tức trước/sau thuế, ngày công bố đúng nghĩa; FireAnt không có ESOP và ngày công bố KQKD |
+| 10. Dòng tiền | 🟡 | Khối ngoại trong phiên; khối ngoại và tự doanh theo kỳ cho HOSE và cho từng mã; giao dịch nội bộ. FireAnt (khi bật): chuỗi theo phiên cho từng mã (khối ngoại, tự doanh khớp lệnh/thoả thuận, cung cầu, room) và ròng 5/10/20 phiên trong khoá `daily` | Dòng tiền lệnh lớn; dòng tiền theo kỳ cho HNX/UPCoM cấp sàn; tự doanh mã UPCoM của FireAnt chưa đáng tin |
 | 11. Ngành ICB | 🔴 | `icbCode` từng mã, tên ngành của mã đột biến KL | Xếp hạng ngành, mã dẫn dắt từng ngành, dòng tiền theo ngành; `has_sector_rankings` của VN vẫn là `False` (`src/core/market_profile.py`) |
 | 12. Chip / top biến động | 🟡 / 🔴 | Mã kéo/đè VN-Index, mã đột biến KL (chỉ dùng trong điểm lại thị trường) | Chưa có danh sách mã nổi bật dùng chung ngoài điểm lại thị trường; top theo trần/sàn/khối ngoại; mã dẫn dắt HNX/UPCoM/VN30; phân bổ giá vốn (chip) |
 | 13. Tin tức / CBTT | 🔴 | — | Toàn bộ; tin tức vẫn phụ thuộc search API bên ngoài |
@@ -145,11 +167,11 @@ Ký hiệu: 🟢 đủ dùng · 🟡 một phần · 🔴 chưa có.
 
 ## 4. Còn thiếu (theo mức ưu tiên)
 
-1. **Lịch nghỉ lễ (API 2):** đang gây lỗi thật. Pipeline chờ nến vào ngày Tết, và ngày GDKHQ suy ra chưa trừ ngày lễ. Cả FiinTrade lẫn Vietcap IQ đều không có nguồn cho phần này.
-2. **Trường của sở trong lịch sử nến (API 3):** giá trị giao dịch thật, tham chiếu, trần/sàn, thoả thuận, giá chưa điều chỉnh.
+1. **Lịch nghỉ lễ (API 2):** đang gây lỗi thật. Pipeline chờ nến vào ngày Tết, và ngày GDKHQ suy ra chưa trừ ngày lễ. FiinTrade, Vietcap IQ và FireAnt đều không có nguồn cho phần này.
+2. **Trường của sở trong lịch sử nến (API 3):** giá trị giao dịch thật, tham chiếu, trần/sàn, thoả thuận, giá chưa điều chỉnh. FireAnt có các trường này (trừ trần/sàn) nhưng chưa được đưa vào `stock_daily`.
 3. **Xem lại phiên cũ theo ngày** cho chỉ số và độ rộng (API 5, 6).
-4. **Dòng tiền từng mã theo ngày (API 10)** và định nghĩa thế nào là "lệnh lớn".
-5. **Thông tin tĩnh của mã (API 1):** số CP lưu hành, free-float, room tối đa, trạng thái niêm yết. Thiếu phần này thì vốn hoá free-float và tỷ lệ vòng quay chưa tính đúng.
+4. **Dòng tiền từng mã theo ngày (API 10):** đã có khi bật FireAnt (khoá `daily`); còn thiếu khi FireAnt tắt, và chưa có định nghĩa "lệnh lớn".
+5. **Thông tin tĩnh của mã (API 1):** số CP lưu hành, free-float, room tối đa, trạng thái niêm yết. FireAnt có số CP và CP tự do chuyển nhượng (đã dùng cho `circ_mv` khi bật), chưa có room tối đa; tỷ lệ vòng quay vẫn tính trên tổng số CP.
 6. **Phần còn lại của BCTC (API 8):** cờ kiểm toán, ý kiến kiểm toán, link PDF gốc, thuyết minh.
 7. **Nhóm mở rộng:** xếp hạng ngành (API 11), chip (API 12), tin CBTT (API 13).
 
@@ -173,3 +195,4 @@ Ký hiệu: 🟢 đủ dùng · 🟡 một phần · 🔴 chưa có.
   - Kiểm thử trên 30 mã (2026-11-05): gắn cờ FPT (Q1–Q3/2026, đúng); PLX Q1/2026 và VJC Q2/2026 (tài sản tăng mạnh, chưa xác minh là đổi phạm vi hợp nhất); HSG chỉ ở năm 2023. Các mã chu kỳ (HPG, GAS, PNJ, SSI…) không bị gắn cờ ở quý gần đây.
   - Giới hạn: không nhận ra trường hợp mua công ty con làm doanh thu và lợi nhuận cùng tăng mạnh (không phân kỳ); vẫn có thể gắn nhầm khi tài sản biến động mạnh vì lý do khác.
 - **ROE/ROA TTM của Vietcap IQ** trùng với `rtq12` / `rtq14` của FiinGroup tới 4 chữ số, nên hai nguồn không độc lập để đối chiếu chéo.
+- **FireAnt là API không chính thức dùng token khách của web**, không phải API key được cấp; FireAnt có thể đổi/thu hồi token hoặc chặn bất kỳ lúc nào. Nguồn mặc định tắt; khi lỗi các khối rơi về nguồn khác và phân tích vẫn chạy. Chưa thử ngưỡng giới hạn tốc độ (mới đo khoảng 10 request liên tiếp).

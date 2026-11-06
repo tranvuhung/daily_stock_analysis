@@ -6,16 +6,18 @@ Hệ thống chỉ hỗ trợ thị trường Việt Nam (xem [Phạm vi thị t
 
 ## Trả lời người dùng trong một câu
 
-"Lỗi nguồn dữ liệu" thường là do API công khai bị giới hạn tần suất, thay đổi tạm thời phía upstream hoặc mạng chập chờn, không phải hệ thống chỉ có một nguồn. Chuỗi mặc định VCI → SSI → (vnstock tuỳ chọn) → Yahoo tự chuyển sang nguồn kế tiếp; cả ba nguồn mặc định đều là API công khai, **không cần API key**.
+"Lỗi nguồn dữ liệu" thường là do API công khai bị giới hạn tần suất, thay đổi tạm thời phía upstream hoặc mạng chập chờn, không phải hệ thống chỉ có một nguồn. Chuỗi mặc định VCI → SSI → (vnstock tuỳ chọn) → (FireAnt tuỳ chọn) → Yahoo tự chuyển sang nguồn kế tiếp; cả ba nguồn mặc định đều là API công khai, **không cần API key**. Mỗi nguồn bật/tắt được bằng cờ `*_ENABLED` (xem [Cờ bật/tắt nguồn](#cờ-bậttắt-nguồn)).
 
 ## Ma trận nguồn dữ liệu
 
 | Tình huống | Nguồn | Cách dùng mặc định | Xử lý khi lỗi |
 | --- | --- | --- | --- |
-| Nến ngày cổ phiếu / kỹ thuật | FiinTrade (tuỳ chọn), VCI (Vietcap), SSI iBoard, vnstock (tuỳ chọn), Yahoo (chỉ HOSE) | `DataFetcherManager` thử theo priority: FiinTrade(P-1, nếu bật) → VCI(P0) → SSI(P1) → vnstock(P2, nếu bật) → Yahoo(P4) | Lỗi thì sang nguồn kế; lỗi liên tiếp sẽ ngắt mạch nguồn đó một thời gian ngắn; tất cả đều lỗi thì ném ngoại lệ tổng hợp |
+| Nến ngày cổ phiếu / kỹ thuật | FiinTrade (tuỳ chọn), VCI (Vietcap), SSI iBoard, vnstock (tuỳ chọn), FireAnt (tuỳ chọn), Yahoo (chỉ HOSE) | `DataFetcherManager` thử theo priority: FiinTrade(P-1, nếu bật) → VCI(P0) → SSI(P1) → vnstock(P2, nếu bật) → FireAnt(P3, nếu bật) → Yahoo(P4) | Lỗi thì sang nguồn kế; lỗi liên tiếp sẽ ngắt mạch nguồn đó một thời gian ngắn; tất cả đều lỗi thì ném ngoại lệ tổng hợp |
 | Giá realtime | FiinTrade PriceDepth (tuỳ chọn, đứng đầu khi bật), SSI iBoard (VCI là lựa chọn thứ hai qua `REALTIME_SOURCE_PRIORITY`), TVSI MQTT (tuỳ chọn) | Snapshot toàn thị trường (HOSE/HNX/UPCoM mỗi sàn một request), tra từng mã trúng cache trong tiến trình | Snapshot lỗi thì trả `None` và hạ cấp về giá đóng cửa lịch sử; một sàn lỗi không ảnh hưởng hai sàn còn lại |
 | Nến ngày chỉ số | FiinTrade (khi có origin), VCI (Vietcap) | `VNINDEX` / `VN30` / `VN100` / `HNXIndex` / `HNX30` / `UPCOMINDEX` (VCI gọi là `HNXUpcomIndex`, SSI là `HNXUPCOMINDEX`, FiinTrade là `UpcomIndex`), dùng cùng API nến ngày với cổ phiếu | FiinTrade lỗi thì sang VCI, rồi SSI. **Yahoo không tham gia** vì không có lịch sử chỉ số Việt Nam |
-| Báo cáo tài chính (fundamentals) | VCI — Vietcap IQ (`iq.vietcap.com.vn`, mặc định bật) | `VciFetcher.get_financial_report`: 3 báo cáo `financial-statement` + `statistics-financial`, cache 6 giờ/mã; điền `earnings.financial_report` và khối `growth` | Lỗi / mã không có BCTC (ETF, chỉ số) thì khối `growth` là `failed` / `not_supported`, `earnings` giữ phần cổ tức của FiinTrade; phân tích vẫn chạy. Tắt bằng `VCI_FINANCIALS_ENABLED=false` |
+| Báo cáo tài chính (fundamentals) | VCI — Vietcap IQ (`iq.vietcap.com.vn`, mặc định bật), FireAnt (tuỳ chọn) | `VciFetcher.get_financial_report`: 3 báo cáo `financial-statement` + `statistics-financial`, cache 6 giờ/mã; điền `earnings.financial_report` và khối `growth` | IQ tắt / lỗi / không có số thì dùng BCTC FireAnt nếu bật; không có nguồn nào thì khối `growth` là `failed` / `not_supported`, `earnings` giữ phần cổ tức; phân tích vẫn chạy. Tắt bằng `VCI_FINANCIALS_ENABLED=false` |
+| Định giá, cổ tức, sự kiện, giao dịch nội bộ | FiinTrade (khi có origin), FireAnt (tuỳ chọn) | FiinTrade PriceDepth / GetStockEvents | Thiếu FiinTrade hoặc FiinTrade lỗi/rỗng thì FireAnt bù (chỉ điền trường còn trống); không có cả hai thì `earnings`/`institution` là `not_supported` |
+| Dòng tiền từng mã | FiinTrade (số theo kỳ), FireAnt (chuỗi theo phiên, tuỳ chọn) | `get_stock_money_flow`: số theo kỳ từ nguồn đầu tiên có dữ liệu; FireAnt thêm khoá `daily` | FireAnt lỗi thì chỉ mất `daily`; không có FiinTrade thì FireAnt tự tính kỳ 1/5/20 phiên (`period_source: fireant_daily`) |
 | Điểm lại thị trường | FiinTrade (chỉ số, độ rộng, dòng tiền khối ngoại/tự doanh; khi có origin), VCI (chỉ số), SSI (độ rộng thị trường) | `MARKET_REVIEW_REGION=vn` | FiinTrade lỗi thì chuyển sang VCI/SSI; một chỉ số lỗi chỉ bỏ qua chỉ số đó; độ rộng lỗi thì báo cáo thiếu khối độ rộng; dòng tiền lỗi thì bỏ mục Fund Flows; mã dẫn dắt / đột biến KL / diễn biến trong phiên lỗi thì bỏ phần tương ứng của mục Market Drivers |
 
 ## Chuỗi hạ cấp
@@ -33,8 +35,12 @@ flowchart LR
     S1 -->|Thành công| OK
     S1 -->|Lỗi| VS{VNSTOCK_ENABLED?}
     VS -->|Có và đã cài| VN2[VnstockFetcher]
-    VS -->|Không| Y[YfinanceFetcher<br/>chỉ cổ phiếu HOSE]
-    VN2 -->|Lỗi| Y
+    VS -->|Không| FA{FIREANT_ENABLED?}
+    VN2 -->|Lỗi| FA
+    FA -->|Có| F2[FireAntFetcher<br/>cổ phiếu, ETF, chỉ số trừ VN100]
+    F2 -->|Thành công| OKNB
+    F2 -->|Lỗi/rỗng| Y
+    FA -->|Không| Y[YfinanceFetcher<br/>chỉ cổ phiếu HOSE]
     Y -->|Thành công| OKNB[Trả về nhưng không ghi stock_daily]
     Y -->|Lỗi/không phải HOSE/chỉ số| FAIL[Ném ngoại lệ tổng hợp]
     K -->|Realtime| S2[SsiFetcher snapshot toàn thị trường]
@@ -141,6 +147,49 @@ Vì vậy `data_capability_service` chỉ khai báo `kline.daily` cho Yahoo, kh�
 
 ⚠️ **Không có lịch giao dịch**: `exchange-calendars` không có HOSE/HNX/UPCoM; kiểm tra ngày giao dịch chỉ loại thứ Bảy / Chủ nhật (fail-open), nên dịp nghỉ lễ dài vẫn gửi request.
 
+### FireAnt (tuỳ chọn, mặc định tắt)
+
+`restv2.fireant.vn` là API nội bộ của web FireAnt. Mọi request cần `Authorization: Bearer <token khách>`; token nhúng cứng trong bundle `/_next/static/chunks/pages/_app-<hash>.js` của web (JWT `client_id=fireant.tradestation`, không gắn tài khoản, hết hạn 17/11/2029). **Đây không phải API key được cấp**, nên nguồn mặc định tắt và chỉ chạy khi đặt `FIREANT_ENABLED=true`; người triển khai tự đánh giá điều khoản sử dụng. Toàn bộ code nằm trong `data_provider/fireant_fetcher.py`.
+
+Lấy token: tải `FIREANT_WEB_URL/ma-chung-khoan/FPT` → tìm bundle `_app` → regex JWT → chọn token còn hạn, có `client_id`, ưu tiên quyền `symbols-read`. Token chỉ giữ trong bộ nhớ tới trước hạn 1 ngày, không ghi log, không ghi đĩa. `401` thì lấy lại token đúng một lần rồi thử lại; vẫn `401` hoặc không tìm thấy token thì nguồn báo không khả dụng 5 phút và manager chuyển nguồn. `FIREANT_TOKEN` ghi đè token khi cần. Token có cả quyền ghi (`orders-write`, `posts-write`) nên `_get_json` là điểm gọi mạng duy nhất và chỉ gửi GET.
+
+| Endpoint | Dùng cho |
+| --- | --- |
+| `/symbols/{s}/historical-quotes?startDate&endDate&offset&limit` | Nến ngày dự phòng; dòng tiền theo phiên (khối ngoại, tự doanh, cung cầu, room) |
+| `/symbols/{s}/fundamental` | Định giá: P/E, EPS, vốn hoá, beta, số CP, CP tự do chuyển nhượng (`circ_mv`), sở hữu nước ngoài |
+| `/symbols/{s}/financial-indicators` | P/B, ROE |
+| `/symbols/{s}/financial-data?type=Q|Y&count=` | BCTC dự phòng; CAR ngân hàng |
+| `/events/search?symbol&orderBy=1&type=0&startDate&endDate` | Cổ tức tiền (`type` 1), cổ tức cổ phiếu (2), phát hành thêm (3) |
+| `/symbols/{s}/holder-transactions` | Giao dịch nội bộ / cổ đông lớn (`type` 0 = mua, 1 = bán); bỏ qua với ETF |
+
+Đo thực tế (2026-11-05):
+
+- **Giá**: API trả giá chưa điều chỉnh kèm `adjRatio` và `unit` (1000 với cổ phiếu/ETF, 1 với chỉ số). Giá đã điều chỉnh = giá × `unit` / `adjRatio`; đối chiếu VCI 274 phiên trùng 100% (TCB qua đợt thưởng 50%, PVS, E1VFVN30, HNXIndex, UPCoM-Index từ 12/08/2025), kể cả qua ngày GDKHQ cổ tức tiền.
+- **Khối lượng / giá trị**: cổ phiếu dùng `dealVolume` và `totalValue − putthroughValue` (khớp lệnh, giống VCI); chỉ số dùng tổng `totalVolume` / `totalValue`.
+- **UPCoM-Index** (`UPINDEX`): lệch VCI trong 05/05–11/08/2025 (49 phiên), trùng từ 12/08/2025.
+- **Không ghi `stock_daily`**: dù close trùng VCI, FireAnt vẫn nằm trong `_NON_PERSISTABLE_DAILY_SOURCES` cho tới khi kiểm thử drift (`tests/test_vn_source_drift.py::FireAntDriftTestCase`) chạy định kỳ ổn định.
+- **Lỗi dữ liệu đã biết, đã né**: sau đợt thưởng, `financial-indicators` chia EPS/BVPS trước thưởng cho giá sau thưởng (TCB P/E 5,42 thay vì 8,13) nên P/B từ nguồn này bị bỏ khi P/E cùng nguồn lệch > 20%; `profile` chậm cập nhật số CP nên không dùng; ETF không có NAV và số chứng chỉ quỹ cố định; tự doanh của mã UPCoM có nhiều phiên bằng 0 nên đánh dấu `prop_coverage: "uncertain"` và không cộng dồn; EPS quý của `financial-data` là EPS 4 quý nên bỏ ở kỳ quý.
+- **CAR ngân hàng**: Vietcap IQ có CAR theo năm nhưng để 0 ở các quý. Khi kỳ mới nhất (quý) thiếu CAR, lấy CAR của kỳ gần nhất có số từ FireAnt và ghi `bank_ratios.car_period` (prompt và báo cáo hiện "CAR 14.61% (2025)").
+
+## Cờ bật/tắt nguồn
+
+Mỗi nguồn có một cờ trong `.env`, đọc qua `data_provider/source_flags.py` lúc khởi tạo `DataFetcherManager` (đổi cờ phải khởi động lại). Nhận `true/false/1/0/yes/no/on/off`; để trống hoặc giá trị lạ thì dùng mặc định (giá trị lạ có cảnh báo một lần).
+
+| Cờ | Mặc định | Khi `false` |
+| --- | --- | --- |
+| `FIINTRADE_ENABLED` | `true` (vẫn cần `FIINTRADE_ORIGIN`) | Không khởi tạo FiinTrade |
+| `VCI_ENABLED` | `true` | Mất nến ngày, chỉ số, giá realtime chỉ số của VCI; BCTC Vietcap IQ tắt theo |
+| `VCI_FINANCIALS_ENABLED` | `true` | Chỉ tắt BCTC Vietcap IQ |
+| `SSI_ENABLED` | `true` | Mất snapshot realtime toàn sàn, độ rộng SSI, nến ngày dự phòng SSI |
+| `VNSTOCK_ENABLED` | `false` | (mặc định tắt) |
+| `FIREANT_ENABLED` | `false` | (mặc định tắt) |
+| `YFINANCE_ENABLED` | `true` | Mất nguồn dự phòng cuối cho nến ngày HOSE |
+
+- Nguồn bị tắt không được khởi tạo, bị loại khỏi chuỗi giá realtime và hiện `unconfigured` kèm cảnh báo `disabled_by_flag` trong `GET /api/v1/data/overview`.
+- Tắt hết nguồn nến ngày thì log lỗi một lần lúc khởi động; Web/API vẫn lên, còn `get_daily_data` báo lỗi tổng hợp.
+- `scripts/generate_vn_index.py` gọi VCI trực tiếp nên không theo cờ.
+- Workflow `00-daily-analysis.yml` nhận các cờ này từ `vars`/`secrets` và in trạng thái từng nguồn.
+
 ## Hợp đồng chỉ đọc về năng lực dữ liệu
 
 Web/API cung cấp `GET /api/v1/data/overview` (bí danh `GET /api/v1/data/capabilities`) để trình bày năng lực nguồn, chất lượng tập dữ liệu và thứ tự ưu tiên theo một cấu trúc chỉ đọc. Endpoint chỉ đọc cấu hình và snapshot fetcher của `DataFetcherManager`, không gọi API thị trường và không trả về khoá bí mật.
@@ -153,7 +202,7 @@ Web/API cung cấp `GET /api/v1/data/overview` (bí danh `GET /api/v1/data/capab
 
 ## Cấu hình khuyến nghị
 
-Không cần cấu hình gì để chạy: VCI + SSI là mặc định. Các tuỳ chọn trong `.env.example`:
+Không cần cấu hình gì để chạy: VCI + SSI là mặc định. Các tuỳ chọn trong `.env.example` (bảng cờ đầy đủ ở [Cờ bật/tắt nguồn](#cờ-bậttắt-nguồn)):
 
 ```env
 # Thứ tự priority (số nhỏ hơn được thử trước)
@@ -169,6 +218,12 @@ Không cần cấu hình gì để chạy: VCI + SSI là mặc định. Các tu�
 # vnstock tuỳ chọn: chỉ bật khi chấp nhận giấy phép Personal Use và telemetry của vnstock
 # pip install -r requirements-vn-optional.txt
 # VNSTOCK_ENABLED=false
+# Tắt chủ động nguồn có sẵn khi cần (mặc định true)
+# VCI_ENABLED=true
+# SSI_ENABLED=true
+# YFINANCE_ENABLED=true
+# FireAnt tuỳ chọn (token khách của web, không phải API key được cấp)
+# FIREANT_ENABLED=false
 ```
 
 ## Gợi ý thông điệp cho người dùng
