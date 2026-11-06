@@ -93,11 +93,11 @@ const NAV_ITEMS: NavItem[] = [
 // Tạm ẩn các menu chưa dùng; xoá key khỏi danh sách để hiện lại (route vẫn giữ nguyên).
 // Temporarily hidden nav items; remove a key to show it again (routes are kept).
 const HIDDEN_NAV_KEYS = new Set([
-  "portfolio",
+  // "portfolio",
   "decision-signals",
   "backtest",
-  "home",
-  "chat",
+  // "home",
+  // "chat",
   "usage",
 ]);
 
@@ -157,9 +157,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               <Icon
                 className={cn(
                   itemIconClass,
-                  isActive
-                    ? "text-[var(--nav-icon-active)]"
-                    : "text-current",
+                  isActive ? "text-[var(--nav-icon-active)]" : "text-current",
                 )}
               />
               {!collapsed ? (
@@ -225,15 +223,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     // Horizontal bar: brand + nav links (desktop) + theme/language/logout actions.
     return (
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[1rem] bg-primary-gradient text-[hsl(var(--primary-foreground))] shadow-[0_12px_28px_var(--nav-brand-shadow)]">
-            <BarChart3 className="h-[19px] w-[19px]" />
-          </div>
-          <p className="text-[0.95rem] font-semibold leading-none text-foreground">
-            DSA
-          </p>
-        </div>
-
         <nav
           className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:flex"
           aria-label={t("layout.mainNav")}
