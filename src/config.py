@@ -1168,6 +1168,15 @@ class Config:
     tvsi_mqtt_password: str = ""
     tvsi_mqtt_topic_template: str = "topic/{symbol}"
 
+    # Tích hợp API Core Back-office TVSI (chỉ đọc, service account); thiếu base_url /
+    # client_id / client_secret thì tắt. / TVSI core back-office API (read-only); off unless configured.
+    backoffice_base_url: str = ""
+    backoffice_client_id: str = ""
+    backoffice_client_secret: str = ""
+    backoffice_timeout_seconds: float = 10.0
+    backoffice_slow_timeout_seconds: float = 30.0
+    backoffice_max_retries: int = 2
+
     # === Fundamentals aggregation switch and degradation protection ===
     # Global master switch; when off, returns not_supported and leaves the main flow unchanged
     enable_fundamental_pipeline: bool = True
@@ -2077,6 +2086,21 @@ class Config:
             tvsi_mqtt_username=os.getenv('TVSI_MQTT_USERNAME') or '',
             tvsi_mqtt_password=os.getenv('TVSI_MQTT_PASSWORD') or '',
             tvsi_mqtt_topic_template=(os.getenv('TVSI_MQTT_TOPIC_TEMPLATE') or 'topic/{symbol}').strip(),
+            backoffice_base_url=(os.getenv('BACKOFFICE_BASE_URL') or '').strip().rstrip('/'),
+            backoffice_client_id=(os.getenv('BACKOFFICE_CLIENT_ID') or '').strip(),
+            backoffice_client_secret=os.getenv('BACKOFFICE_CLIENT_SECRET') or '',
+            backoffice_timeout_seconds=parse_env_float(
+                os.getenv('BACKOFFICE_TIMEOUT_SECONDS'), 10.0,
+                field_name='BACKOFFICE_TIMEOUT_SECONDS', minimum=1.0, maximum=120.0,
+            ),
+            backoffice_slow_timeout_seconds=parse_env_float(
+                os.getenv('BACKOFFICE_SLOW_TIMEOUT_SECONDS'), 30.0,
+                field_name='BACKOFFICE_SLOW_TIMEOUT_SECONDS', minimum=1.0, maximum=300.0,
+            ),
+            backoffice_max_retries=parse_env_int(
+                os.getenv('BACKOFFICE_MAX_RETRIES'), 2,
+                field_name='BACKOFFICE_MAX_RETRIES', minimum=0, maximum=5,
+            ),
             enable_fundamental_pipeline=os.getenv('ENABLE_FUNDAMENTAL_PIPELINE', 'true').lower() == 'true',
             fundamental_stage_timeout_seconds=parse_env_float(
                 os.getenv('FUNDAMENTAL_STAGE_TIMEOUT_SECONDS'),

@@ -30,6 +30,7 @@ This is the entry point for project documentation. The README covers the project
 | [Market scope](market-support.md) (Vietnamese-only) | Vietnam market: code formats, exchanges, indices, data sources, removed features |
 | [Data-source stability](data-source-stability.md) (Vietnamese-only) | VCI → SSI → optional vnstock → Yahoo chain, fallback, and recommended configuration |
 | [VN data coverage](vn-data-coverage.md) (Vietnamese-only) | FiinTrade endpoints in use, which data is covered and which is still missing |
+| [TVSI core back-office integration](backoffice-integration.md) (Vietnamese-only) | Read-only client for the TVSI back-office API: configuration, error codes, normalized sub-accounts / positions / balance / watchlists |
 | [Changelog](CHANGELOG.md) | Release notes, capability changes, and migration notes |
 
 ## Configuration

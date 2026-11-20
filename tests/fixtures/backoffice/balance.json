@@ -1,0 +1,1 @@
+{"success":true,"errorCode":"000","message":"Thành công","data":{"accountNo":"0000011","cashBalance":50000000.00,"availableCash":-100001.00,"pendingReceiveCashDetail":3000000.00,"blockedCash":0.00,"dividendReceivable":0.00,"buyingPower":0,"feePayable":205229.00,"totalAsset":284000000.00,"netAssetValue":284000000.0000,"asOf":"2026-11-18T14:48:28.6693091+07:00"}}
