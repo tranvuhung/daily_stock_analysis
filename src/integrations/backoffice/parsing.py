@@ -27,6 +27,12 @@ MAX_DATE_RANGE_DAYS = 365
 
 _USER_ID_RE = re.compile(r"^\d{6}$")
 _ACCOUNT_NO_RE = re.compile(r"^\d{7}$")
+# Quy tắc tài khoản TVSI: AccountNo = UserId (6 số) + 1 hậu tố.
+# Chỉ có 2 hậu tố: 1 = tài khoản thường (tiền mặt), 6 = tài khoản margin.
+# TVSI account rule: AccountNo = UserId + one suffix digit, only 1 (cash) or 6 (margin).
+ACCOUNT_SUFFIX_NORMAL = "1"
+ACCOUNT_SUFFIX_MARGIN = "6"
+ACCOUNT_SUFFIXES = frozenset({ACCOUNT_SUFFIX_NORMAL, ACCOUNT_SUFFIX_MARGIN})
 _FRACTION_RE = re.compile(r"(\.\d{6})\d+")
 
 
@@ -130,10 +136,12 @@ def validate_user_id(user_id: str) -> str:
 
 
 def validate_account_no(user_id: str, account_no: str) -> str:
-    """AccountNo = UserId + 1 chữ số hậu tố (1 = thường, 6 = margin)."""
+    """AccountNo = UserId + 1 chữ số hậu tố, chỉ là 1 (thường) hoặc 6 (margin)."""
     text = (account_no or "").strip()
     if not _ACCOUNT_NO_RE.match(text) or not text.startswith(user_id):
         raise BackofficeValidationError("AccountNo phải gồm 7 chữ số và bắt đầu bằng UserId")
+    if text[-1] not in ACCOUNT_SUFFIXES:
+        raise BackofficeValidationError("AccountNo chỉ kết thúc bằng 1 (thường) hoặc 6 (margin)")
     return text
 
 

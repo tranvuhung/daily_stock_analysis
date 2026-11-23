@@ -276,6 +276,7 @@ def test_list_watchlists_normalizes_symbols(session, sleeps):
     ("00001", "0000011"),      # UserId thiếu chữ số
     ("000001", "0000026"),     # AccountNo không thuộc UserId
     ("000001", "00000111"),    # AccountNo quá dài
+    ("000001", "0000019"),     # hậu tố chỉ được là 1 hoặc 6
     ("abc468", "abc4681"),
 ])
 def test_invalid_identity_rejected_before_http(session, sleeps, user_id, account_no):

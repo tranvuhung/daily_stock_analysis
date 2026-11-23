@@ -2,7 +2,21 @@
 
 DSA đọc dữ liệu tài khoản khách (tiểu khoản, vị thế, tiền, watchlist) từ API Core Back-office của TVSI. Tích hợp **chỉ đọc** và **mặc định tắt**.
 
-Trạng thái: Bước 1 của kế hoạch tích hợp P0. Đã có module client và chuẩn hoá dữ liệu, chưa nối vào tính năng nào (watchlist, danh mục, cảnh báo).
+Trạng thái: Bước 1–2 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu và lớp xác minh tiểu khoản; chưa nối vào tính năng nào (watchlist, danh mục, cảnh báo).
+
+## Quy tắc tài khoản TVSI
+
+| Khái niệm | Định dạng | Ví dụ |
+|---|---|---|
+| Tài khoản khách = `UserId` | Đúng **6 chữ số** | `000001` |
+| Tiểu khoản = `AccountNo` | Đúng **7 chữ số** = `UserId` + **1 chữ số hậu tố** | `0000011`, `0000016` |
+
+Hậu tố chỉ có hai giá trị:
+
+- `1`: tài khoản thường (tài khoản tiền mặt)
+- `6`: tài khoản margin
+
+Vì vậy `AccountNo` **chỉ kết thúc bằng 1 hoặc 6**. Mọi giá trị khác (hậu tố 0, 9...) đều không phải tiểu khoản, và DSA từ chối ngay (`BackofficeValidationError`) mà không gọi BE. Một khách có thể không có tiểu khoản margin; khi đó `AccountNo` kết thúc bằng 6 bị từ chối ở bước đối chiếu `GetAccountList` (xem mục Ngữ cảnh khách).
 
 ## Bật tích hợp
 
@@ -29,7 +43,7 @@ Chỉ cấu hình trên máy chủ ở vùng mạng được phép gọi core. W
 
 | Hạng mục | Quy ước |
 |---|---|
-| Định danh | Query `UserId` (mã khách 6 số) và `AccountNo` (`UserId` + hậu tố: `1` thường, `6` margin). DSA kiểm tra định dạng trước khi gọi |
+| Định danh | Query `UserId` và `AccountNo` theo [Quy tắc tài khoản TVSI](#quy-tắc-tài-khoản-tvsi). DSA kiểm tra định dạng trước khi gọi |
 | Response | Luôn `{success, errorCode, message, data}` với HTTP 200, kể cả khi lỗi nghiệp vụ |
 | Ngày truyền vào | `dd/MM/yyyy`, khoảng tối đa 365 ngày. DSA kiểm tra trước khi gọi |
 | Phân trang | `PageIndex`, `PageSize`; response có `totalCount`, `items` |
@@ -104,6 +118,29 @@ Ngày về cụ thể của T1/T2 chờ BE xác nhận, nên `settle_date` hiệ
 
 Gắn theo khách (`UserId`), không theo tiểu khoản. Mã được viết hoa, bỏ khoảng trắng và bỏ trùng.
 
+## Ngữ cảnh khách (xác minh tiểu khoản)
+
+DSA nhận `UserId` và `AccountNo` từ ngữ cảnh App/Web (DSA không xử lý JWT). Trước khi gọi bất kỳ API dữ liệu nào theo tiểu khoản, code nghiệp vụ phải đổi cặp này thành `CustomerContext` qua `CustomerContextResolver`:
+
+```python
+from src.integrations.backoffice import BackofficeClient, CustomerContextResolver
+
+client = BackofficeClient.from_config()
+resolver = CustomerContextResolver(client)
+ctx = resolver.resolve(user_id, account_no)          # require_active=True để chặn tiểu khoản không hoạt động
+positions = client.get_positions(ctx.user_id, ctx.account_no)
+```
+
+Quy tắc:
+
+- **Sai định dạng** (UserId không đủ 6 số, AccountNo không bắt đầu bằng UserId, hoặc hậu tố khác 1 / 6): `BackofficeValidationError`, không gọi BE. Vì AccountNo = UserId + hậu tố, tiểu khoản của khách khác bị chặn ngay ở bước này.
+- **Đúng định dạng nhưng không có trong `GetAccountList` của khách** (ví dụ khách không có tiểu khoản margin mà gửi hậu tố 6): `BackofficePermissionError`. Khi đã có danh sách trong cache, resolver hỏi lại BE bằng một tiểu khoản đã xác minh, không gửi AccountNo lạ lên BE.
+- **`require_active=True`** và tiểu khoản có `status` khác 1: `BackofficePermissionError`.
+- Lỗi BE (`8003`, `8006`...) giữ nguyên loại exception của client và không được cache.
+- Danh sách tiểu khoản cache theo `UserId`, mặc định 300 giây, tối đa 10.000 khách (`cache_ttl_seconds`, `cache_max_entries`). Gọi `invalidate(user_id)` khi cần làm mới ngay.
+- `CustomerContext` chỉ tạo được qua resolver; `repr` che định danh. `ctx.sub_accounts` / `ctx.active_sub_accounts` chứa toàn bộ tiểu khoản của khách.
+- LLM và tool chat **không bao giờ nhận AccountNo làm tham số**: server tạo `CustomerContext` từ ngữ cảnh request rồi truyền vào tool (áp dụng khi làm Tính năng 3).
+
 ## Dữ liệu cá nhân
 
 - `custName` và `fundAccNo` nằm ở `display_name`, `fund_account_no`, ẩn khỏi `repr`. `to_llm_dict()` luôn loại hai trường này.
@@ -113,7 +150,7 @@ Gắn theo khách (`UserId`), không theo tiểu khoản. Mã được viết ho
 
 ```bash
 # Offline (chạy trong CI)
-python -m pytest tests/test_backoffice_client.py tests/test_backoffice_adapter.py -m "not network"
+python -m pytest tests/test_backoffice_client.py tests/test_backoffice_adapter.py tests/test_backoffice_customer_context.py -m "not network"
 
 # Gọi BE thật (chạy tay trong mạng nội bộ)
 BACKOFFICE_BASE_URL=... BACKOFFICE_CLIENT_ID=... BACKOFFICE_CLIENT_SECRET=... \
