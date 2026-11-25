@@ -42,6 +42,9 @@ SUB_ACCOUNT_LABELS = {"normal": "Thường", "margin": "Margin"}
 LIMITATION_REALIZED_PNL = "realized_pnl_unavailable"
 LIMITATION_DERIVED_VALUE = "core_value_missing_derived"
 LIMITATION_ZERO_PRICE_SKIPPED = "zero_price_positions_skipped"
+# Tiểu khoản margin: tỷ lệ ký quỹ, dư nợ, ngưỡng call chờ API margin #8 của BE.
+# Margin sub-accounts: margin ratio / debt / call thresholds wait for BE API #8.
+LIMITATION_MARGIN_UNAVAILABLE = "margin_data_unavailable"
 
 
 @dataclass
@@ -303,6 +306,8 @@ def build_snapshot(
     snapshot_date = as_of.astimezone(VN_TZ).date() if as_of else fallback_date
 
     limitations: List[str] = [LIMITATION_REALIZED_PNL]
+    if sub.sub_account_type == "margin":
+        limitations.append(LIMITATION_MARGIN_UNAVAILABLE)
     if positions.skipped_zero_price_symbols:
         limitations.append(LIMITATION_ZERO_PRICE_SKIPPED)
     for row in rows:
@@ -330,6 +335,60 @@ def build_snapshot(
         "positions": rows,
         "payload": payload,
     }
+
+
+# ---------------------------------------------------------------- lượt hằng ngày
+
+
+def run_daily_sync(config: Any, *, service: Optional["BackofficeSyncService"] = None) -> Optional[SyncSummary]:
+    """Đồng bộ mọi khách đang bật trước lượt phân tích theo lịch (Bước 3b).
+
+    Run the scheduled sync. Returns ``None`` when disabled or not configured.
+    Không bao giờ ném lỗi: phân tích chính không được dừng vì Back-office.
+    Never raises, so the main analysis keeps running when the back office fails.
+    """
+    from src.integrations.backoffice import is_backoffice_configured
+
+    if not getattr(config, "backoffice_daily_sync_enabled", False):
+        return None
+    if service is None and not is_backoffice_configured(config):
+        logger.warning("BACKOFFICE_DAILY_SYNC_ENABLED bật nhưng thiếu cấu hình Back-office; bỏ qua đồng bộ")
+        return None
+    try:
+        summary = (service or BackofficeSyncService.from_config(config)).sync_all()
+    except Exception as exc:  # noqa: BLE001 - lỗi đồng bộ không được làm dừng phân tích
+        logger.error("Đồng bộ Back-office thất bại, tiếp tục phân tích: %s", type(exc).__name__)
+        return None
+    logger.info(
+        "Đồng bộ Back-office: %d khách thành công, %d lỗi, %d mã",
+        summary.ok_count, summary.failed_count, len(summary.symbols),
+    )
+    return summary
+
+
+def merge_customer_symbols(
+    base_codes: List[str],
+    customer_symbols: List[str],
+    *,
+    analyzed_since: Callable[[List[str]], Set[str]],
+) -> List[str]:
+    """Gộp mã của khách vào danh sách phân tích, mỗi mã một lần (Bước 3b).
+
+    Merge customer symbols after ``base_codes`` (STOCK_LIST keeps its order and
+    is never filtered). A customer-only symbol already analysed today is skipped
+    so each symbol runs at most once per day across scheduled runs.
+    """
+    merged = list(dict.fromkeys(code.strip().upper() for code in base_codes if code and code.strip()))
+    seen = set(merged)
+    extra = [code for code in dict.fromkeys(s.strip().upper() for s in customer_symbols if s and s.strip())
+             if code not in seen]
+    if not extra:
+        return merged
+    done = analyzed_since(extra)
+    added = [code for code in extra if code not in done]
+    logger.info("Gộp %d mã của khách vào lượt phân tích (bỏ %d mã đã phân tích hôm nay)",
+                len(added), len(extra) - len(added))
+    return merged + added
 
 
 def main(argv: Optional[List[str]] = None) -> int:

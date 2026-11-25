@@ -702,6 +702,34 @@ def _run_auto_backtest(config: Config) -> None:
         logger.warning(f"Backtest tự động thất bại (đã bỏ qua): {exc}")
 
 
+def _apply_backoffice_daily_sync(config: Config, codes: List[str]) -> List[str]:
+    """Bước 3b: đồng bộ khách Back-office trước lượt phân tích theo STOCK_LIST.
+
+    Sync registered back-office customers before a STOCK_LIST run and, when
+    ``BACKOFFICE_ANALYZE_CUSTOMER_SYMBOLS`` is on, append their symbols. Both are
+    opt-in; any failure keeps the original list.
+    """
+    if not getattr(config, "backoffice_daily_sync_enabled", False):
+        return codes
+    try:
+        from src.services.backoffice_sync_service import merge_customer_symbols, run_daily_sync
+
+        summary = run_daily_sync(config)
+        if summary is None or not getattr(config, "backoffice_analyze_customer_symbols", False):
+            return codes
+        from src.storage import get_db
+
+        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        return merge_customer_symbols(
+            codes,
+            summary.symbols,
+            analyzed_since=lambda extra: get_db().get_codes_analyzed_since(extra, today_start),
+        )
+    except Exception as exc:  # noqa: BLE001 - Back-office không được làm dừng phân tích chính
+        logger.error("Bỏ qua mã của khách Back-office do lỗi: %s", type(exc).__name__)
+        return codes
+
+
 def run_full_analysis(
     config: Config,
     args: argparse.Namespace,
@@ -742,6 +770,8 @@ def run_full_analysis(
 
         using_config_stock_list = stock_codes is None
         effective_codes = stock_codes if stock_codes is not None else config.stock_list
+        if using_config_stock_list and analysis_targets is None:
+            effective_codes = _apply_backoffice_daily_sync(config, list(effective_codes or []))
         # Fail fast on an empty persisted watchlist before trading-day filtering.
         # Otherwise should_skip=True would mask the configuration error as success.
         if (

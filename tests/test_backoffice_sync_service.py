@@ -269,3 +269,134 @@ def test_api_write_endpoints_return_409_for_backoffice_account(db, session, tmp_
         assert response.json()["error"] == "account_read_only"
     # Danh sách tài khoản trên Web mặc định không có tài khoản của khách.
     assert client.get("/api/v1/portfolio/accounts").json()["accounts"] == []
+
+
+# ---------------------------------------------------------------- Bước 3b
+
+
+def test_margin_sub_account_snapshot_flags_missing_margin_data(db, session):
+    body = json.loads(fixture_text("account_list.json"))
+    body["data"][1]["status"] = 1   # bật tiểu khoản margin 0000016
+    session.routes[ACCOUNT_LIST] = [FakeResponse(200, json.dumps(body, ensure_ascii=False))]
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    service.sync_all()
+
+    portfolio = PortfolioService()
+    by_type = {a.account_type: a.id for a in backoffice_accounts()}
+    margin = portfolio.get_portfolio_snapshot(account_id=by_type["margin"])["accounts"][0]
+    normal = portfolio.get_portfolio_snapshot(account_id=by_type["normal"])["accounts"][0]
+    assert "margin_data_unavailable" in margin["limitations"]
+    assert "margin_data_unavailable" not in normal["limitations"]
+
+
+def daily_config(**overrides):
+    values = {"backoffice_daily_sync_enabled": True, "backoffice_analyze_customer_symbols": True,
+              "backoffice_base_url": "http://be.test", "backoffice_client_id": "dsa",
+              "backoffice_client_secret": "secret"}
+    values.update(overrides)
+    return type("Cfg", (), values)()
+
+
+def test_run_daily_sync_is_opt_in_and_never_raises(db, session):
+    from src.services.backoffice_sync_service import run_daily_sync
+
+    assert run_daily_sync(daily_config(backoffice_daily_sync_enabled=False)) is None
+    assert run_daily_sync(daily_config(backoffice_base_url="")) is None   # thiếu cấu hình
+    assert session.calls == []
+
+    class Boom:
+        def sync_all(self):
+            raise RuntimeError("down")
+
+    assert run_daily_sync(daily_config(), service=Boom()) is None
+
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    summary = run_daily_sync(daily_config(), service=service)
+    assert summary.ok_count == 1 and "HPG" in summary.symbols
+
+
+def test_merge_customer_symbols_once_per_day():
+    from src.services.backoffice_sync_service import merge_customer_symbols
+
+    asked = []
+
+    def analyzed_since(extra):
+        asked.append(list(extra))
+        return {"ACB"}
+
+    merged = merge_customer_symbols(["hpg", "FPT", "HPG"], ["FPT", "acb", "TCB", "TCB", ""],
+                                    analyzed_since=analyzed_since)
+    # STOCK_LIST giữ thứ tự và không bị lọc; mã khách trùng hoặc đã phân tích hôm nay bị bỏ.
+    assert merged == ["HPG", "FPT", "TCB"]
+    assert asked == [["ACB", "TCB"]]
+    assert merge_customer_symbols(["HPG"], ["HPG"], analyzed_since=lambda _: pytest.fail("no query")) == ["HPG"]
+
+
+def test_get_codes_analyzed_since_uses_real_history(db):
+    from datetime import datetime, timedelta
+
+    from src.storage import AnalysisHistory
+
+    now = datetime.now()
+    with db.get_session() as s:
+        s.add(AnalysisHistory(code="ACB", created_at=now))
+        s.add(AnalysisHistory(code="TCB", created_at=now - timedelta(days=2)))
+        s.commit()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    assert db.get_codes_analyzed_since(["ACB", "TCB", "HPG"], today) == {"ACB"}
+    assert db.get_codes_analyzed_since([], today) == set()
+
+
+def test_main_applies_daily_sync_only_when_enabled(db, session, monkeypatch):
+    import main as dsa_main
+    from src.services import backoffice_sync_service as sync_module
+
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    real_run = sync_module.run_daily_sync
+    monkeypatch.setattr(sync_module, "run_daily_sync", lambda cfg: real_run(cfg, service=service))
+
+    off = daily_config(backoffice_daily_sync_enabled=False)
+    assert dsa_main._apply_backoffice_daily_sync(off, ["HPG"]) == ["HPG"]
+    assert session.get_calls("/Account/Positions") == []
+
+    # Chỉ đồng bộ, không gộp mã: danh sách giữ nguyên nhưng snapshot đã ghi.
+    sync_only = daily_config(backoffice_analyze_customer_symbols=False)
+    assert dsa_main._apply_backoffice_daily_sync(sync_only, ["HPG"]) == ["HPG"]
+    assert len(backoffice_accounts()) == 1
+
+    merged = dsa_main._apply_backoffice_daily_sync(daily_config(), ["HPG"])
+    assert merged[0] == "HPG" and set(merged) == {"HPG", "FPT", "ACB", "E1VFVN30", "FUEVN100", "HAG", "HCM", "TCB"}
+
+    monkeypatch.setattr(sync_module, "run_daily_sync", lambda cfg: (_ for _ in ()).throw(RuntimeError("x")))
+    assert dsa_main._apply_backoffice_daily_sync(daily_config(), ["HPG"]) == ["HPG"]
+
+
+def test_run_full_analysis_feeds_customer_symbols_only_for_stock_list_runs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    import main as dsa_main
+
+    config = SimpleNamespace(
+        stock_list=["HPG"], refresh_stock_list=lambda: None, market_review_enabled=False,
+        trading_day_check_enabled=False, single_stock_notify=False, merge_email_notification=False,
+        daily_market_context_enabled=False, analysis_delay=0, backtest_enabled=False,
+        database_path=str(tmp_path / "x.db"),
+    )
+    args = SimpleNamespace(no_market_review=True, dry_run=False, single_notify=False, no_notify=True,
+                           no_context_snapshot=False, workers=1, force_run=False)
+    pipeline = MagicMock()
+    pipeline.run.return_value = []
+    apply_sync = MagicMock(side_effect=lambda cfg, codes: codes + ["ACB"])
+    monkeypatch.setattr(dsa_main, "_apply_backoffice_daily_sync", apply_sync)
+    monkeypatch.setattr(dsa_main, "_run_auto_backtest", lambda cfg: None)
+
+    with patch("src.core.pipeline.StockAnalysisPipeline", return_value=pipeline):
+        dsa_main.run_full_analysis(config, args, None)          # lượt theo STOCK_LIST / lịch
+        assert pipeline.run.call_args.kwargs["stock_codes"] == ["HPG", "ACB"]
+        dsa_main.run_full_analysis(config, args, ["FPT"])       # --stocks tường minh: không gộp
+        assert pipeline.run.call_args.kwargs["stock_codes"] == ["FPT"]
+    assert apply_sync.call_count == 1

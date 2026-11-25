@@ -2,7 +2,7 @@
 
 DSA đọc dữ liệu tài khoản khách (tiểu khoản, vị thế, tiền, watchlist) từ API Core Back-office của TVSI. Tích hợp **chỉ đọc** và **mặc định tắt**.
 
-Trạng thái: Bước 1–2 và Bước 3a của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản và đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc. Chưa chạy theo lịch, chưa đưa tập mã vào luồng phân tích, chưa mở API theo khách (Bước 3b).
+Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in). Chưa có: API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, dữ liệu margin (chờ API #8 của BE).
 
 ## Quy tắc tài khoản TVSI
 
@@ -188,6 +188,25 @@ Quy tắc:
 - **Không trộn với danh mục nhập tay:** mọi danh sách và phép gộp "tất cả tài khoản" (Web, snapshot tổng, rủi ro, cảnh báo danh mục, PortfolioAgent) mặc định bỏ tài khoản `backoffice`. Chỉ truy cập được khi chỉ rõ `account_id`, hoặc `list_accounts(include_backoffice=True)` trong code.
 - **Chat không đọc được:** tool `get_portfolio_snapshot` của agent nhận `account_id` do LLM chọn, nên từ chối mọi tài khoản `backoffice`.
 - Payload snapshot không chứa tên khách, số lưu ký hay số tiểu khoản.
+- **Margin:** tiểu khoản margin chỉ có vị thế và tiền như tiểu khoản thường; tỷ lệ ký quỹ, dư nợ, ngưỡng call chờ API margin #8 của BE, nên snapshot có hạn chế `margin_data_unavailable`.
+
+## Đồng bộ theo lịch và gộp mã vào phân tích (Bước 3b)
+
+Hai biến, đều mặc định tắt:
+
+| Biến | Tác dụng |
+|---|---|
+| `BACKOFFICE_DAILY_SYNC_ENABLED=true` | Trước mỗi lượt phân tích theo `STOCK_LIST` (chạy tay không `--stocks`, `--schedule`, lịch của Web/API), chạy một lượt `sync` cho mọi khách đang bật. Snapshot ghi theo ngày `asOf` của BE, nên đặt `SCHEDULE_TIME` sau giờ đóng cửa để có snapshot cuối ngày. |
+| `BACKOFFICE_ANALYZE_CUSTOMER_SYMBOLS=true` | Cần bật biến trên. Gộp tập mã của khách (watchlist ∪ mã đang nắm) vào lượt phân tích đó. |
+
+Quy tắc:
+
+- Lỗi đồng bộ (thiếu cấu hình, BE lỗi, lỗi bất ngờ) chỉ ghi log; lượt phân tích vẫn chạy với `STOCK_LIST` gốc.
+- `STOCK_LIST` giữ nguyên thứ tự và luôn được phân tích. Mã của khách xếp sau, bỏ mã trùng.
+- **Mỗi mã một lần mỗi ngày:** mã chỉ có ở khách (không nằm trong `STOCK_LIST`) đã có bản ghi `analysis_history` từ 0h hôm nay thì không phân tích lại, kể cả khi `SCHEDULE_TIMES` có nhiều giờ chạy.
+- Chạy với `--stocks` tường minh thì không đồng bộ và không gộp mã.
+- Báo cáo của mã khách đi cùng luồng thông báo chung (chưa có thông báo theo khách), nên bật gộp mã sẽ làm tăng số báo cáo và thông báo.
+- Chưa lọc chứng quyền / chứng chỉ quỹ (ví dụ `E1VFVN30`, `FUEVN100`); quyết định này còn mở trong kế hoạch.
 
 ## Dữ liệu cá nhân
 

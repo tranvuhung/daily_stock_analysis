@@ -1176,6 +1176,11 @@ class Config:
     backoffice_timeout_seconds: float = 10.0
     backoffice_slow_timeout_seconds: float = 30.0
     backoffice_max_retries: int = 2
+    # Bước 3b: đồng bộ khách đăng ký trước mỗi lượt phân tích theo STOCK_LIST (mặc định tắt);
+    # gộp mã của khách vào lượt phân tích là opt-in riêng vì làm tăng số báo cáo / thông báo.
+    # Step 3b: sync registered customers before each STOCK_LIST run; merging their symbols is a separate opt-in.
+    backoffice_daily_sync_enabled: bool = False
+    backoffice_analyze_customer_symbols: bool = False
 
     # === Fundamentals aggregation switch and degradation protection ===
     # Global master switch; when off, returns not_supported and leaves the main flow unchanged
@@ -2100,6 +2105,12 @@ class Config:
             backoffice_max_retries=parse_env_int(
                 os.getenv('BACKOFFICE_MAX_RETRIES'), 2,
                 field_name='BACKOFFICE_MAX_RETRIES', minimum=0, maximum=5,
+            ),
+            backoffice_daily_sync_enabled=(
+                os.getenv('BACKOFFICE_DAILY_SYNC_ENABLED', 'false').strip().lower() == 'true'
+            ),
+            backoffice_analyze_customer_symbols=(
+                os.getenv('BACKOFFICE_ANALYZE_CUSTOMER_SYMBOLS', 'false').strip().lower() == 'true'
             ),
             enable_fundamental_pipeline=os.getenv('ENABLE_FUNDAMENTAL_PIPELINE', 'true').lower() == 'true',
             fundamental_stage_timeout_seconds=parse_env_float(

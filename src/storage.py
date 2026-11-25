@@ -2775,7 +2775,22 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                 .limit(1)
             ).scalar_one_or_none()
-    
+
+    def get_codes_analyzed_since(self, codes: List[str], since: datetime) -> set:
+        """Trả về các mã trong ``codes`` đã có bản ghi phân tích từ ``since``.
+
+        Return the subset of ``codes`` with an analysis history row created at or after ``since``.
+        """
+        if not codes:
+            return set()
+        with self.get_session() as session:
+            rows = session.execute(
+                select(AnalysisHistory.code)
+                .where(AnalysisHistory.code.in_(list(codes)), AnalysisHistory.created_at >= since)
+                .distinct()
+            ).scalars().all()
+            return set(rows)
+
     def get_analysis_history_paginated(
         self,
         code: Optional[Union[str, List[str]]] = None,
