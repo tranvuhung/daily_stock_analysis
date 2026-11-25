@@ -20,6 +20,7 @@ from src.services.portfolio_service import (
     PortfolioBusyError,
     PortfolioConflictError,
     PortfolioOversellError,
+    PortfolioReadOnlyAccountError,
     PortfolioService,
 )
 
@@ -173,6 +174,12 @@ class PortfolioImportService:
         dry_run: bool = False,
     ) -> Dict[str, Any]:
         broker_norm = self._normalize_broker(broker)
+        # Tài khoản đồng bộ từ Back-office chỉ đọc: từ chối cả lượt (kể cả dry_run), không
+        # để lỗi rơi vào nhánh "trùng" của từng dòng. Reject read-only accounts up front.
+        if self.portfolio_service.is_backoffice_account(account_id):
+            raise PortfolioReadOnlyAccountError(
+                "Tài khoản đồng bộ từ Back-office chỉ đọc; không import giao dịch"
+            )
 
         inserted_count = 0
         duplicate_count = 0

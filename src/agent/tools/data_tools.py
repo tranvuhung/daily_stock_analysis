@@ -603,6 +603,11 @@ def _handle_get_portfolio_snapshot(
 
     try:
         portfolio_service = PortfolioService()
+        if account_id is not None and portfolio_service.is_backoffice_account(account_id):
+            # account_id do LLM truyền: không bao giờ cho đọc tài khoản Back-office của khách
+            # (chống prompt injection đọc danh mục người khác). Never expose customer
+            # back-office accounts to an LLM-chosen account_id.
+            return {"status": "failed", "error": "account not available to chat tools"}
         snapshot = portfolio_service.get_portfolio_snapshot(
             account_id=account_id,
             as_of=as_of_date,

@@ -12,6 +12,12 @@ from src.agent.tools.data_tools import _handle_get_portfolio_snapshot
 
 
 class _FakePortfolioService:
+    # Tài khoản 99 giả làm tài khoản đồng bộ từ Back-office của khách.
+    BACKOFFICE_ACCOUNT_IDS = {99}
+
+    def is_backoffice_account(self, account_id):
+        return account_id in self.BACKOFFICE_ACCOUNT_IDS
+
     def get_portfolio_snapshot(self, **_kwargs):
         return {
             "as_of": "2026-03-15",
@@ -127,6 +133,15 @@ class TestGetPortfolioSnapshotTool(unittest.TestCase):
         invalid = _handle_get_portfolio_snapshot(as_of="2026/03/15")
         self.assertIn("error", invalid)
         self.assertIn("YYYY-MM-DD", invalid["error"])
+
+    @patch("src.services.portfolio_service.PortfolioService", _FakePortfolioService)
+    @patch("src.services.portfolio_risk_service.PortfolioRiskService", _FakeRiskService)
+    def test_backoffice_account_id_from_llm_is_refused(self) -> None:
+        # account_id do LLM tự chọn không được đọc danh mục Back-office của khách.
+        result = _handle_get_portfolio_snapshot(account_id=99, include_positions=True)
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("snapshot", result)
+        self.assertNotIn("risk", result)
 
 
 if __name__ == "__main__":

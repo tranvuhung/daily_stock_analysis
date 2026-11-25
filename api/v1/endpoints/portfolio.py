@@ -47,6 +47,7 @@ from src.services.portfolio_service import (
     PortfolioBusyError,
     PortfolioConflictError,
     PortfolioOversellError,
+    PortfolioReadOnlyAccountError,
     PortfolioService,
 )
 
@@ -121,7 +122,7 @@ def list_accounts(
 @router.put(
     "/accounts/{account_id}",
     response_model=PortfolioAccountItem,
-    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
     summary="Update portfolio account",
 )
 def update_account(account_id: int, request: PortfolioAccountUpdateRequest) -> PortfolioAccountItem:
@@ -141,6 +142,8 @@ def update_account(account_id: int, request: PortfolioAccountUpdateRequest) -> P
         return PortfolioAccountItem(**updated)
     except HTTPException:
         raise
+    except PortfolioReadOnlyAccountError as exc:
+        raise _conflict_error(error="account_read_only", message=str(exc))
     except ValueError as exc:
         raise _bad_request(exc)
     except Exception as exc:
@@ -189,6 +192,8 @@ def create_trade(request: PortfolioTradeCreateRequest) -> PortfolioEventCreatedR
             note=request.note,
         )
         return PortfolioEventCreatedResponse(**data)
+    except PortfolioReadOnlyAccountError as exc:
+        raise _conflict_error(error="account_read_only", message=str(exc))
     except PortfolioBusyError as exc:
         raise _conflict_error(error="portfolio_busy", message=str(exc))
     except PortfolioOversellError as exc:
@@ -275,6 +280,8 @@ def create_cash_ledger(request: PortfolioCashLedgerCreateRequest) -> PortfolioEv
             note=request.note,
         )
         return PortfolioEventCreatedResponse(**data)
+    except PortfolioReadOnlyAccountError as exc:
+        raise _conflict_error(error="account_read_only", message=str(exc))
     except PortfolioBusyError as exc:
         raise _conflict_error(error="portfolio_busy", message=str(exc))
     except ValueError as exc:
@@ -356,6 +363,8 @@ def create_corporate_action(request: PortfolioCorporateActionCreateRequest) -> P
             note=request.note,
         )
         return PortfolioEventCreatedResponse(**data)
+    except PortfolioReadOnlyAccountError as exc:
+        raise _conflict_error(error="account_read_only", message=str(exc))
     except PortfolioBusyError as exc:
         raise _conflict_error(error="portfolio_busy", message=str(exc))
     except PortfolioOversellError as exc:
@@ -611,7 +620,7 @@ def list_csv_brokers() -> PortfolioImportBrokerListResponse:
 @router.post(
     "/imports/csv/commit",
     response_model=PortfolioImportCommitResponse,
-    responses={400: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+    responses={400: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
     summary="Parse and commit broker CSV with dedup",
 )
 def commit_csv_import(
@@ -631,6 +640,8 @@ def commit_csv_import(
             dry_run=dry_run,
         )
         return PortfolioImportCommitResponse(**result)
+    except PortfolioReadOnlyAccountError as exc:
+        raise _conflict_error(error="account_read_only", message=str(exc))
     except ValueError as exc:
         raise _bad_request(exc)
     except Exception as exc:

@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from data_provider.base import canonical_stock_code, normalize_stock_code
 from src.core.trading_calendar import latest_completed_session_date
+from src.storage import PORTFOLIO_SOURCE_BACKOFFICE
 from src.repositories.portfolio_repo import (
     DuplicateTradeDedupHashError,
     DuplicateTradeUidError,
@@ -48,6 +49,13 @@ def _merge_portfolio_limitations(*groups: Iterable[str]) -> List[str]:
 
 class PortfolioConflictError(Exception):
     """Raised when request conflicts with existing portfolio state."""
+
+
+class PortfolioReadOnlyAccountError(PortfolioConflictError):
+    """Tài khoản đồng bộ từ Back-office: không nhập / sửa sự kiện tay.
+
+    Raised when a manual write targets a read-only back-office account.
+    """
 
 
 class PortfolioOversellError(ValueError):
@@ -121,8 +129,13 @@ class PortfolioService:
         )
         return self._account_to_dict(row)
 
-    def list_accounts(self, include_inactive: bool = False) -> List[Dict[str, Any]]:
-        rows = self.repo.list_accounts(include_inactive=include_inactive)
+    def list_accounts(
+        self,
+        include_inactive: bool = False,
+        *,
+        include_backoffice: bool = False,
+    ) -> List[Dict[str, Any]]:
+        rows = self.repo.list_accounts(include_inactive=include_inactive, include_backoffice=include_backoffice)
         return [self._account_to_dict(r) for r in rows]
 
     def update_account(
@@ -154,6 +167,13 @@ class PortfolioService:
             fields["is_active"] = bool(is_active)
         if not fields:
             raise ValueError("No fields provided for update")
+        locked = {"owner_id", "market", "base_currency"} & set(fields)
+        if locked:
+            current = self.repo.get_account(account_id, include_inactive=True)
+            if current is not None and getattr(current, "source", None) == PORTFOLIO_SOURCE_BACKOFFICE:
+                raise PortfolioReadOnlyAccountError(
+                    f"Tài khoản đồng bộ từ Back-office không được sửa: {', '.join(sorted(locked))}"
+                )
 
         row = self.repo.update_account(account_id, fields)
         if row is None:
@@ -198,6 +218,7 @@ class PortfolioService:
         try:
             with self.repo.portfolio_write_session() as session:
                 account = self._require_active_account_in_session(session=session, account_id=account_id)
+                self._ensure_manual_account(account)
                 market_norm = self._normalize_market(market or account.market)
                 currency_norm = self._normalize_currency(currency or self._default_currency_for_market(market_norm))
                 self._validate_trade_identity(
@@ -265,6 +286,7 @@ class PortfolioService:
             raise ValueError("amount must be > 0")
         with self.repo.portfolio_write_session() as session:
             account = self._require_active_account_in_session(session=session, account_id=account_id)
+            self._ensure_manual_account(account)
             currency_norm = self._normalize_currency(currency or account.base_currency)
             row = self.repo.add_cash_ledger_in_session(
                 session=session,
@@ -302,6 +324,7 @@ class PortfolioService:
                 raise ValueError("split_ratio must be > 0 for split_adjustment")
         with self.repo.portfolio_write_session() as session:
             account = self._require_active_account_in_session(session=session, account_id=account_id)
+            self._ensure_manual_account(account)
             market_norm = self._normalize_market(market or account.market)
             currency_norm = self._normalize_currency(currency or self._default_currency_for_market(market_norm))
             symbol_norm = self._normalize_symbol_for_storage(symbol)
@@ -558,31 +581,27 @@ class PortfolioService:
         }
 
         for account in account_rows:
-            account_snapshot = self._replay_account(
-                account=account,
-                as_of_date=as_of_date,
-                cost_method=method,
-                include_realtime=include_realtime,
-            )
-
-            self.repo.replace_positions_lots_and_snapshot(
-                account_id=account.id,
-                snapshot_date=as_of_date,
-                cost_method=method,
-                base_currency=account.base_currency,
-                total_cash=account_snapshot["total_cash"],
-                total_market_value=account_snapshot["total_market_value"],
-                total_equity=account_snapshot["total_equity"],
-                unrealized_pnl=account_snapshot["unrealized_pnl"],
-                realized_pnl=account_snapshot["realized_pnl"],
-                fee_total=account_snapshot["fee_total"],
-                tax_total=account_snapshot["tax_total"],
-                fx_stale=account_snapshot["fx_stale"],
-                payload=json.dumps(account_snapshot["payload"], ensure_ascii=False),
-                positions=account_snapshot["positions_cache"],
-                lots=account_snapshot["lots_cache"],
-                valuation_currency=account.base_currency,
-            )
+            if getattr(account, "source", None) == PORTFOLIO_SOURCE_BACKOFFICE:
+                # Số của core là nguồn đúng: đọc snapshot đã đồng bộ, không replay / ghi đè.
+                # Core numbers are authoritative: read the synced snapshot, never replay.
+                account_snapshot = self._load_backoffice_account(
+                    account=account,
+                    as_of_date=as_of_date,
+                    cost_method=method,
+                )
+            else:
+                account_snapshot = self._replay_account(
+                    account=account,
+                    as_of_date=as_of_date,
+                    cost_method=method,
+                    include_realtime=include_realtime,
+                )
+                self._persist_replayed_snapshot(
+                    account=account,
+                    account_snapshot=account_snapshot,
+                    as_of_date=as_of_date,
+                    cost_method=method,
+                )
 
             accounts_payload.append(account_snapshot["public"])
             aggregate["limitations"] = _merge_portfolio_limitations(
@@ -819,6 +838,98 @@ class PortfolioService:
                 quantity_held = 0.0
 
         return quantity_held
+
+    def _persist_replayed_snapshot(
+        self,
+        *,
+        account: Any,
+        account_snapshot: Dict[str, Any],
+        as_of_date: date,
+        cost_method: str,
+    ) -> None:
+        """Ghi cache vị thế / lot và snapshot ngày cho tài khoản manual sau khi replay."""
+        self.repo.replace_positions_lots_and_snapshot(
+            account_id=account.id,
+            snapshot_date=as_of_date,
+            cost_method=cost_method,
+            base_currency=account.base_currency,
+            total_cash=account_snapshot["total_cash"],
+            total_market_value=account_snapshot["total_market_value"],
+            total_equity=account_snapshot["total_equity"],
+            unrealized_pnl=account_snapshot["unrealized_pnl"],
+            realized_pnl=account_snapshot["realized_pnl"],
+            fee_total=account_snapshot["fee_total"],
+            tax_total=account_snapshot["tax_total"],
+            fx_stale=account_snapshot["fx_stale"],
+            payload=json.dumps(account_snapshot["payload"], ensure_ascii=False),
+            positions=account_snapshot["positions_cache"],
+            lots=account_snapshot["lots_cache"],
+            valuation_currency=account.base_currency,
+        )
+
+    def _load_backoffice_account(
+        self,
+        *,
+        account: Any,
+        as_of_date: date,
+        cost_method: str,
+    ) -> Dict[str, Any]:
+        """Đọc snapshot đã đồng bộ từ core cho tài khoản backoffice (không tính lại).
+
+        Load the latest synced core snapshot on or before ``as_of_date``. Chưa đồng bộ
+        lần nào thì trả tài khoản rỗng với hạn chế ``backoffice_not_synced``.
+        """
+        row = self.repo.get_latest_snapshot(account_id=account.id, cost_method=cost_method, as_of=as_of_date)
+        payload: Dict[str, Any] = {}
+        if row is not None and row.payload:
+            try:
+                payload = json.loads(row.payload)
+            except (TypeError, ValueError):
+                logger.warning("[portfolio] Snapshot backoffice của tài khoản %s hỏng payload", account.id)
+                payload = {}
+
+        limitations = list(payload.get("limitations") or [])
+        if row is None:
+            limitations = _merge_portfolio_limitations(limitations, ["backoffice_not_synced"])
+        elif row.snapshot_date < as_of_date:
+            limitations = _merge_portfolio_limitations(limitations, ["backoffice_snapshot_stale"])
+
+        public = {
+            "account_id": account.id,
+            "account_name": account.name,
+            "owner_id": account.owner_id,
+            "broker": account.broker,
+            "market": account.market,
+            "base_currency": account.base_currency,
+            "as_of": (row.snapshot_date if row is not None else as_of_date).isoformat(),
+            "cost_method": cost_method,
+            "total_cash": float(row.total_cash) if row is not None else 0.0,
+            "total_market_value": float(row.total_market_value) if row is not None else 0.0,
+            "total_equity": float(row.total_equity) if row is not None else 0.0,
+            "realized_pnl": float(row.realized_pnl) if row is not None else 0.0,
+            "unrealized_pnl": float(row.unrealized_pnl) if row is not None else 0.0,
+            "fee_total": float(row.fee_total) if row is not None else 0.0,
+            "tax_total": float(row.tax_total) if row is not None else 0.0,
+            "fx_stale": False,
+            "data_quality": "partial" if limitations else "ok",
+            "limitations": limitations,
+            "positions": list(payload.get("positions") or []),
+            "source": PORTFOLIO_SOURCE_BACKOFFICE,
+            "account_type": getattr(account, "account_type", None),
+            "backoffice": payload.get("backoffice"),
+        }
+        return {
+            "public": public,
+            "payload": public,
+            "total_cash": public["total_cash"],
+            "total_market_value": public["total_market_value"],
+            "total_equity": public["total_equity"],
+            "realized_pnl": public["realized_pnl"],
+            "unrealized_pnl": public["unrealized_pnl"],
+            "fee_total": public["fee_total"],
+            "tax_total": public["tax_total"],
+            "fx_stale": False,
+        }
 
     def _replay_account(
         self,
@@ -1526,6 +1637,19 @@ class PortfolioService:
             as_of_date=as_of_date,
         )
 
+    def is_backoffice_account(self, account_id: int) -> bool:
+        """Tài khoản có phải đồng bộ từ Back-office không (kể cả đang ngừng hoạt động)."""
+        account = self.repo.get_account(account_id, include_inactive=True)
+        return account is not None and getattr(account, "source", None) == PORTFOLIO_SOURCE_BACKOFFICE
+
+    @staticmethod
+    def _ensure_manual_account(account: Any) -> None:
+        """Chặn ghi sự kiện tay vào tài khoản đồng bộ từ Back-office (số core là nguồn đúng)."""
+        if getattr(account, "source", None) == PORTFOLIO_SOURCE_BACKOFFICE:
+            raise PortfolioReadOnlyAccountError(
+                "Tài khoản đồng bộ từ Back-office chỉ đọc; giao dịch và tiền lấy từ core"
+            )
+
     def _require_active_account(self, account_id: int) -> Any:
         account = self.repo.get_account(account_id, include_inactive=False)
         if account is None:
@@ -1572,6 +1696,9 @@ class PortfolioService:
             "market": row.market,
             "base_currency": row.base_currency,
             "is_active": bool(row.is_active),
+            "source": getattr(row, "source", None) or "manual",
+            "external_account_no": getattr(row, "external_account_no", None),
+            "account_type": getattr(row, "account_type", None),
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }

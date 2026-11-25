@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.storage import (
     DatabaseManager,
+    PORTFOLIO_SOURCE_BACKOFFICE,
     PortfolioAccount,
     PortfolioAiReview,
     PortfolioCashLedger,
@@ -82,11 +83,27 @@ class PortfolioRepository:
                 include_inactive=include_inactive,
             )
 
-    def list_accounts(self, include_inactive: bool = False) -> List[PortfolioAccount]:
+    def list_accounts(
+        self,
+        include_inactive: bool = False,
+        *,
+        include_backoffice: bool = False,
+        owner_id: Optional[str] = None,
+    ) -> List[PortfolioAccount]:
+        """Danh sách tài khoản.
+
+        Mặc định bỏ tài khoản đồng bộ từ Back-office (của khách TVSI) để các phép gộp
+        "mọi tài khoản" (snapshot, rủi ro, cảnh báo, Web) không trộn danh mục của khách
+        vào danh mục nhập tay. By default back-office (customer) accounts are excluded.
+        """
         with self.db.get_session() as session:
             query = select(PortfolioAccount)
             if not include_inactive:
                 query = query.where(PortfolioAccount.is_active.is_(True))
+            if not include_backoffice:
+                query = query.where(PortfolioAccount.source != PORTFOLIO_SOURCE_BACKOFFICE)
+            if owner_id is not None:
+                query = query.where(PortfolioAccount.owner_id == owner_id)
             rows = session.execute(query.order_by(PortfolioAccount.id.asc())).scalars().all()
             return list(rows)
 
@@ -117,6 +134,71 @@ class PortfolioRepository:
             session.commit()
             session.refresh(row)
             return row
+
+    def upsert_backoffice_account(
+        self,
+        *,
+        owner_id: str,
+        external_account_no: str,
+        account_type: str,
+        name: str,
+        is_active: bool,
+        broker: str = "TVSI",
+    ) -> PortfolioAccount:
+        """Tạo hoặc cập nhật tài khoản danh mục đồng bộ từ Back-office (khóa: tiểu khoản core).
+
+        Create or update the read-only back-office portfolio account keyed by core AccountNo.
+        """
+        with self.db.get_session() as session:
+            row = session.execute(
+                select(PortfolioAccount)
+                .where(
+                    and_(
+                        PortfolioAccount.source == PORTFOLIO_SOURCE_BACKOFFICE,
+                        PortfolioAccount.external_account_no == external_account_no,
+                    )
+                )
+                .limit(1)
+            ).scalar_one_or_none()
+            if row is None:
+                row = PortfolioAccount(
+                    source=PORTFOLIO_SOURCE_BACKOFFICE,
+                    external_account_no=external_account_no,
+                    market="vn",
+                    base_currency="VND",
+                )
+                session.add(row)
+            row.owner_id = owner_id
+            row.account_type = account_type
+            row.name = name
+            row.broker = broker
+            row.is_active = is_active
+            row.updated_at = datetime.now()
+            session.commit()
+            session.refresh(row)
+            return row
+
+    def get_latest_snapshot(
+        self,
+        *,
+        account_id: int,
+        cost_method: str,
+        as_of: date,
+    ) -> Optional[PortfolioDailySnapshot]:
+        """Snapshot mới nhất của tài khoản tính tới ``as_of`` (dùng cho tài khoản backoffice)."""
+        with self.db.get_session() as session:
+            return session.execute(
+                select(PortfolioDailySnapshot)
+                .where(
+                    and_(
+                        PortfolioDailySnapshot.account_id == account_id,
+                        PortfolioDailySnapshot.cost_method == cost_method,
+                        PortfolioDailySnapshot.snapshot_date <= as_of,
+                    )
+                )
+                .order_by(PortfolioDailySnapshot.snapshot_date.desc())
+                .limit(1)
+            ).scalar_one_or_none()
 
     def deactivate_account(self, account_id: int) -> bool:
         with self.db.get_session() as session:
@@ -764,6 +846,9 @@ class PortfolioRepository:
             )
             if account_id is not None:
                 query = query.where(PortfolioDailySnapshot.account_id == account_id)
+            else:
+                # Gộp mọi tài khoản: không trộn tài khoản Back-office của khách (xem list_accounts).
+                query = query.where(PortfolioAccount.source != PORTFOLIO_SOURCE_BACKOFFICE)
             rows = session.execute(
                 query.order_by(
                     PortfolioDailySnapshot.snapshot_date.asc(),

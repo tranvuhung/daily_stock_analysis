@@ -2,7 +2,7 @@
 
 DSA đọc dữ liệu tài khoản khách (tiểu khoản, vị thế, tiền, watchlist) từ API Core Back-office của TVSI. Tích hợp **chỉ đọc** và **mặc định tắt**.
 
-Trạng thái: Bước 1–2 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu và lớp xác minh tiểu khoản; chưa nối vào tính năng nào (watchlist, danh mục, cảnh báo).
+Trạng thái: Bước 1–2 và Bước 3a của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản và đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc. Chưa chạy theo lịch, chưa đưa tập mã vào luồng phân tích, chưa mở API theo khách (Bước 3b).
 
 ## Quy tắc tài khoản TVSI
 
@@ -141,6 +141,54 @@ Quy tắc:
 - `CustomerContext` chỉ tạo được qua resolver; `repr` che định danh. `ctx.sub_accounts` / `ctx.active_sub_accounts` chứa toàn bộ tiểu khoản của khách.
 - LLM và tool chat **không bao giờ nhận AccountNo làm tham số**: server tạo `CustomerContext` từ ngữ cảnh request rồi truyền vào tool (áp dụng khi làm Tính năng 3).
 
+## Đồng bộ danh mục khách (Bước 3a)
+
+### Đăng ký và chạy
+
+```bash
+# Đăng ký khách: xác minh AccountNo với BE trước khi lưu vào bảng backoffice_customers
+python -m src.services.backoffice_sync_service register <UserId> <AccountNo>
+
+# Đồng bộ mọi khách đang bật
+python -m src.services.backoffice_sync_service sync
+
+# Tắt đồng bộ một khách
+python -m src.services.backoffice_sync_service disable <UserId>
+```
+
+Mỗi lượt `sync`, với từng khách:
+
+1. Xác minh qua `CustomerContextResolver`. Tiểu khoản đang hoạt động thì gọi `Positions` + `Balance` và ghi vào danh mục. Tiểu khoản không hoạt động: nếu DSA đã từng đồng bộ thì đánh dấu tài khoản danh mục ngừng hoạt động.
+2. Gọi `GetWatchLists` một lần (gắn theo khách).
+3. Tập mã cần phân tích của khách = mã trong watchlist ∪ mã đang nắm giữ (đã bỏ mã `marketPrice = 0`).
+
+Lỗi của một khách không dừng khách khác; kết quả lần gần nhất lưu ở `last_sync_status` / `last_sync_error` (chỉ loại lỗi, mã lỗi BE, correlation ID, không PII).
+
+### Tài khoản danh mục nguồn Back-office
+
+| Cột `portfolio_accounts` | Giá trị |
+|---|---|
+| `source` | `backoffice` (tài khoản nhập tay là `manual`; DB cũ tự thêm cột với mặc định `manual`) |
+| `external_account_no` | Tiểu khoản core (AccountNo), khóa để đồng bộ |
+| `account_type` | `normal` / `margin` |
+| `owner_id` | UserId |
+| `name` | `TVSI Thường` / `TVSI Margin` (không chứa số tài khoản) |
+
+Quy tắc:
+
+- **Số của core là nguồn đúng.** Snapshot của tài khoản `backoffice` đọc thẳng từ lần đồng bộ gần nhất, không tính lại từ giao dịch và không bị ghi đè khi đọc.
+  - `total_cash` = `cashBalance`
+  - `total_equity` = `netAssetValue`
+  - `total_market_value` / `unrealized_pnl` = tổng `marketValue` / `unrealized` của từng vị thế core
+  - Số lượng, giá vốn, giá trị từng mã lấy nguyên từ core
+  - Lãi lỗ đã thực hiện, phí, thuế: core chưa cung cấp, để 0 kèm hạn chế `realized_pnl_unavailable`
+  - Trường core bị thiếu (`costValue`, `marketValue`, `unrealized`) mới tự suy ra, kèm hạn chế `core_value_missing_derived`
+- Snapshot ghi cùng số cho cả `fifo` và `avg` (core không phụ thuộc phương pháp giá vốn). Ngày snapshot = ngày `asOf` của `Balance` (giờ Việt Nam). Đọc ngày sau lần đồng bộ cuối thì có hạn chế `backoffice_snapshot_stale`; chưa đồng bộ lần nào thì `backoffice_not_synced`.
+- **Chỉ đọc:** ghi giao dịch, tiền, sự kiện doanh nghiệp (kể cả import CSV) vào tài khoản `backoffice` trả lỗi `PortfolioReadOnlyAccountError` (HTTP 409). Không sửa được `owner_id`, `market`, `base_currency`; đổi tên được.
+- **Không trộn với danh mục nhập tay:** mọi danh sách và phép gộp "tất cả tài khoản" (Web, snapshot tổng, rủi ro, cảnh báo danh mục, PortfolioAgent) mặc định bỏ tài khoản `backoffice`. Chỉ truy cập được khi chỉ rõ `account_id`, hoặc `list_accounts(include_backoffice=True)` trong code.
+- **Chat không đọc được:** tool `get_portfolio_snapshot` của agent nhận `account_id` do LLM chọn, nên từ chối mọi tài khoản `backoffice`.
+- Payload snapshot không chứa tên khách, số lưu ký hay số tiểu khoản.
+
 ## Dữ liệu cá nhân
 
 - `custName` và `fundAccNo` nằm ở `display_name`, `fund_account_no`, ẩn khỏi `repr`. `to_llm_dict()` luôn loại hai trường này.
@@ -150,7 +198,7 @@ Quy tắc:
 
 ```bash
 # Offline (chạy trong CI)
-python -m pytest tests/test_backoffice_client.py tests/test_backoffice_adapter.py tests/test_backoffice_customer_context.py -m "not network"
+python -m pytest tests/test_backoffice_client.py tests/test_backoffice_adapter.py tests/test_backoffice_customer_context.py tests/test_backoffice_sync_service.py -m "not network"
 
 # Gọi BE thật (chạy tay trong mạng nội bộ)
 BACKOFFICE_BASE_URL=... BACKOFFICE_CLIENT_ID=... BACKOFFICE_CLIENT_SECRET=... \

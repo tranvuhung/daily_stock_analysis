@@ -496,6 +496,11 @@ class BacktestSummary(Base):
     )
 
 
+# Nguồn của tài khoản danh mục / portfolio account sources.
+PORTFOLIO_SOURCE_MANUAL = "manual"
+PORTFOLIO_SOURCE_BACKOFFICE = "backoffice"
+
+
 class PortfolioAccount(Base):
     """Portfolio account metadata."""
 
@@ -508,12 +513,40 @@ class PortfolioAccount(Base):
     market = Column(String(8), nullable=False, default='vn', index=True)  # vn
     base_currency = Column(String(8), nullable=False, default='VND')
     is_active = Column(Boolean, nullable=False, default=True, index=True)
+    # Nguồn dữ liệu: "manual" = nhập tay, tính lại từ giao dịch; "backoffice" = đồng bộ
+    # từ Core Back-office TVSI, chỉ đọc (không nhập giao dịch / tiền tay).
+    # Data source: "manual" (replayed from trades) or "backoffice" (synced, read-only).
+    source = Column(String(16), nullable=False, default='manual', server_default='manual', index=True)
+    # Tiểu khoản core (AccountNo 7 số) và loại tiểu khoản (normal / margin); chỉ có với backoffice.
+    external_account_no = Column(String(16), index=True)
+    account_type = Column(String(16))
     created_at = Column(DateTime, default=datetime.now, index=True)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
     __table_args__ = (
         Index('ix_portfolio_account_owner_active', 'owner_id', 'is_active'),
     )
+
+
+class BackofficeCustomer(Base):
+    """Khách đăng ký đồng bộ dữ liệu từ Core Back-office TVSI.
+
+    Customers registered for back-office sync. ``account_no`` là tiểu khoản dùng để
+    gọi ``GetAccountList`` (BE yêu cầu AccountNo ngay cả khi lấy danh sách).
+    """
+
+    __tablename__ = 'backoffice_customers'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(16), nullable=False, unique=True)
+    account_no = Column(String(16), nullable=False)
+    enabled = Column(Boolean, nullable=False, default=True, index=True)
+    last_synced_at = Column(DateTime)
+    # ok / error; thông điệp lỗi không chứa PII (chỉ loại lỗi, mã lỗi BE, correlation id).
+    last_sync_status = Column(String(16))
+    last_sync_error = Column(String(255))
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 
 class PortfolioTrade(Base):
@@ -1354,6 +1387,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             Base.metadata.create_all(self._engine)
             self._ensure_llm_usage_telemetry_columns()
             self._ensure_decision_signal_profile_schema()
+            self._ensure_portfolio_account_source_columns()
             self._ensure_stock_daily_canonical_id()
             self._ensure_intelligence_item_scope_values()
             self._ensure_schema_migration_record()
@@ -1911,6 +1945,54 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     index_columns.append(column_name)
                 unique_indexes.append(index_columns)
             return unique_indexes
+
+    def _ensure_portfolio_account_source_columns(self) -> None:
+        """Thêm cột nguồn dữ liệu cho portfolio_accounts trên DB SQLite cũ.
+
+        Add nullable/defaulted back-office source columns to existing SQLite DBs.
+        Tài khoản cũ nhận ``source='manual'`` nên hành vi không đổi.
+        """
+        if not self._is_sqlite_engine:
+            return
+        inspector = inspect(self._engine)
+        if not inspector.has_table(PortfolioAccount.__tablename__):
+            return
+        try:
+            existing = {column["name"] for column in inspector.get_columns(PortfolioAccount.__tablename__)}
+        except Exception as exc:
+            # Thiếu cột source thì mọi truy vấn danh mục đều hỏng: dừng khởi tạo, không bỏ qua.
+            # Missing source columns would break every portfolio query: fail fast.
+            logger.error(
+                "[Portfolio] failed to inspect portfolio_accounts columns; "
+                "source column migration cannot continue safely: %s",
+                exc,
+            )
+            raise
+        columns = {
+            "source": "VARCHAR(16) NOT NULL DEFAULT 'manual'",
+            "external_account_no": "VARCHAR(16)",
+            "account_type": "VARCHAR(16)",
+        }
+        for column, column_type in columns.items():
+            if column in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {PortfolioAccount.__tablename__} ADD COLUMN {column} {column_type}"
+                    )
+            except OperationalError as exc:
+                if not self._is_sqlite_duplicate_column_error(exc, column):
+                    raise
+        with self._engine.begin() as connection:
+            connection.exec_driver_sql(
+                f"CREATE INDEX IF NOT EXISTS ix_portfolio_accounts_source "
+                f"ON {PortfolioAccount.__tablename__} (source)"
+            )
+            connection.exec_driver_sql(
+                f"CREATE INDEX IF NOT EXISTS ix_portfolio_accounts_external_account_no "
+                f"ON {PortfolioAccount.__tablename__} (external_account_no)"
+            )
 
     def _ensure_llm_usage_telemetry_columns(self) -> None:
         """Add nullable P0a usage telemetry columns to existing SQLite DBs."""
