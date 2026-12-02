@@ -223,6 +223,14 @@ If the PR already has the corresponding CI result, cite the CI conclusion direct
   - When changing automatic tagging, Release, Docker publishing, the daily analysis job, or desktop packaging, assess trigger conditions, artifact paths, permission boundaries, and how to roll back.
   - Automatic tagging stays opt-in by default: only a commit title containing `#patch`, `#minor`, or `#major` triggers a version bump, unless the requirement explicitly calls for a different release policy.
 
+## 7.1 TVSI account numbers (back-office integration)
+
+- `UserId` (customer code) is exactly 6 digits. `AccountNo` (sub-account) is exactly 7 digits = `UserId` + one suffix digit.
+- TVSI has only two sub-account types: suffix `1` = normal / cash account (tài khoản thường), suffix `6` = margin account. There is no suffix `9` or any other suffix. A customer may have no `6` sub-account.
+- Never invent an `AccountNo` with any other suffix — not in code, tests, fixtures, docs, examples, or live calls (negative tests included). Invalid-suffix cases are covered by offline validation tests only; never send them to the back office.
+- To learn a customer's sub-accounts, call `GET /Account/GetAccountList?UserId=<UserId>&AccountNo=<UserId>1` (always pass both parameters, e.g. `UserId=000001&AccountNo=0000011`), then classify by `accountType` (`1` normal, `6` margin) and `status` (`1` active). Do not guess sub-accounts from the suffix alone.
+- Customer-facing calls: verify the customer token with `GET /connect/verifyToken?UserId=&AccountNo=` (Bearer = the customer's iTrade token) first, then confirm the `AccountNo` against `GetAccountList`. Details: `docs/backoffice-integration.md`.
+
 ## 8. Issue / PR / skill workflow
 
 - The repository already has these skills; prefer reusing them:
