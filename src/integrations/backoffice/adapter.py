@@ -11,10 +11,10 @@ Normalize raw back-office ``data`` into DSA schemas (``src/schemas/backoffice.py
 - ``status``: 1 đang hoạt động, khác 1 là không hoạt động
 - ``countryCode``: ``000`` là Việt Nam
 
-Thay đổi trường đang chờ BE triển khai (adapter đọc cả trường cũ lẫn mới):
+Thay đổi trường BE đã triển khai (adapter vẫn đọc trường cũ để tương thích):
 
-- Vị thế: ``pendReceiveQty`` → ``pending_receive_qty_01`` (mua T1) và
-  ``pending_receive_qty_02`` (mua T2); bổ sung ``exchange``, ``pending_sell_qty``.
+- Vị thế: ``pendReceiveQty`` → ``pendingReceiveQtyT1`` (mua T1) và
+  ``pendingReceiveQtyT2`` (mua T2); bổ sung ``exchange``, ``pendingSellQty``.
 - Tiền: ``pendingReceiveCashDetail`` (một con số) → ``pendingReceiveCashT1`` và
   ``pendingReceiveCashT2``.
 - Vị thế có ``marketPrice = 0`` bị bỏ qua.
@@ -66,10 +66,11 @@ SUB_ACCOUNT_TYPE_MAP: Dict[int, str] = {1: "normal", 6: "margin"}
 ACTIVE_STATUS_CODE = 1
 VIETNAM_COUNTRY_CODE = "000"
 
-# Tên trường mới BE sẽ bổ sung; chấp nhận vài cách viết vì BE chưa chốt tên JSON.
-# New field names announced by BE; several spellings accepted until BE fixes them.
-_PENDING_QTY_T1_FIELDS = ("pendingReceiveQty01", "pendingReceiveQty_01", "pending_receive_qty_01", "pendReceiveQty01")
-_PENDING_QTY_T2_FIELDS = ("pendingReceiveQty02", "pendingReceiveQty_02", "pending_receive_qty_02", "pendReceiveQty02")
+# Tên trường BE trả thật (kiểm 02/12/2026) đứng đầu; các cách viết sau là tên BE từng
+# thông báo trước khi triển khai, giữ lại để tương thích.
+# Real BE field name first (verified 2026-12-02); later spellings kept for compatibility.
+_PENDING_QTY_T1_FIELDS = ("pendingReceiveQtyT1", "pendingReceiveQty01", "pendingReceiveQty_01", "pending_receive_qty_01", "pendReceiveQty01")
+_PENDING_QTY_T2_FIELDS = ("pendingReceiveQtyT2", "pendingReceiveQty02", "pendingReceiveQty_02", "pending_receive_qty_02", "pendReceiveQty02")
 _PENDING_QTY_LEGACY_FIELDS = ("pendReceiveQty", "pendingReceiveQty")
 _PENDING_SELL_FIELDS = ("pendingSellQty", "pending_sell_qty", "pendSellQty")
 _PENDING_CASH_T1_FIELDS = ("pendingReceiveCashT1", "pending_receive_cash_t1")

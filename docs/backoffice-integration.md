@@ -104,7 +104,7 @@ Mã ngoài bảng trên được đánh dấu `unknown` và ghi log cảnh báo.
 ### Vị thế
 
 - Vị thế có `marketPrice = 0` bị bỏ qua (theo BE); mã bị bỏ qua nằm trong `skipped_zero_price_symbols`.
-- Mua chờ về: đọc `pending_receive_qty_01` (T1) và `pending_receive_qty_02` (T2) khi BE bổ sung, dựng `pending_receive_detail`. Chưa có thì đọc tổng `pendReceiveQty` cũ, `pending_receive_detail` để trống.
+- Mua chờ về: đọc `pendingReceiveQtyT1` (T1) và `pendingReceiveQtyT2` (T2), BE đã trả từ 12/2026, dựng `pending_receive_detail`. Vẫn nhận tên BE từng thông báo (`pending_receive_qty_01`/`_02`). Không có các trường này thì đọc tổng `pendReceiveQty` cũ, `pending_receive_detail` để trống.
 - `exchange`, `pending_sell_qty`: BE sẽ bổ sung; chưa có thì là `None` (khác 0).
 
 ### Tiền

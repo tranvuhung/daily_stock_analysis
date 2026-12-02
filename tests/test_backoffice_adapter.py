@@ -82,6 +82,19 @@ def test_positions_new_fields_split_t1_t2():
     assert hpg.is_marginable is True and hpg.margin_ratio == Decimal("50")
 
 
+@pytest.mark.parametrize("t1_field,t2_field", [
+    ("pendingReceiveQtyT1", "pendingReceiveQtyT2"),        # tên BE trả thật
+    ("pending_receive_qty_01", "pending_receive_qty_02"),  # tên BE từng thông báo
+])
+def test_pending_receive_qty_t1_t2_field_names(t1_field, t2_field):
+    raw = load_data("positions.json")[0]
+    raw.pop("pendReceiveQty", None)
+    raw.update({t1_field: 300, t2_field: 0})
+    hpg = adapter.normalize_positions([raw], sub_account="0000011").positions[0]
+    assert hpg.pending_receive_qty == Decimal("300")
+    assert [(d.bucket, d.qty) for d in hpg.pending_receive_detail] == [("T1", Decimal("300"))]
+
+
 def test_position_missing_required_field_raises():
     raw = load_data("positions.json")[0]
     raw.pop("avgCost")
