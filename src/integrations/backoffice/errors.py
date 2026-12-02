@@ -74,6 +74,13 @@ class BackofficeAuthError(BackofficeError):
     """Không lấy được token service account, hoặc BE từ chối token (HTTP 401)."""
 
 
+class BackofficeCustomerTokenError(BackofficeError):
+    """Token iTrade của khách bị BE từ chối ở ``verifyToken`` (HTTP 401: thiếu, sai, hết hạn).
+
+    Khác ``BackofficeAuthError`` (token service account của DSA): API theo khách trả 401.
+    """
+
+
 class BackofficePermissionError(BackofficeError):
     """BE từ chối quyền với khách / tiểu khoản (mã 8003)."""
 

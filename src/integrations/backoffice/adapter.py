@@ -48,6 +48,7 @@ from src.schemas.backoffice import (
     BackofficePositions,
     BackofficeSubAccount,
     BackofficeWatchlist,
+    CustomerTokenVerification,
     PendingReceiveCash,
     PendingReceiveQty,
 )
@@ -319,6 +320,23 @@ def normalize_margin(data: Any) -> BackofficeMargin:
 def normalize_margins(data: Any) -> List[BackofficeMargin]:
     """Chuẩn hoá ``/Account/MarginBatch`` (mảng object margin)."""
     return [normalize_margin(item) for item in _require_list(data, "MarginBatch")]
+
+
+# ------------------------------------------------------------ verifyToken
+
+def normalize_token_verification(data: Any) -> CustomerTokenVerification:
+    """Chuẩn hoá ``data`` của ``verifyToken``: ``{"userId", "expiresAt"}`` (kiểm 02/12/2026).
+
+    ``null`` (BE trước 02/12/2026) → model rỗng; nơi gọi tự xử lý khi thiếu trường.
+    """
+    if data is None:
+        return CustomerTokenVerification()
+    if not isinstance(data, Mapping):
+        raise BackofficeSchemaError("verifyToken: data không phải object")
+    return CustomerTokenVerification(
+        user_id=to_text(pick(data, "userId")),
+        expires_at=parse_datetime(pick(data, "expiresAt")),
+    )
 
 
 # ------------------------------------------------------------------- watchlist

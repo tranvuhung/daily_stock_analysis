@@ -194,3 +194,14 @@ class BackofficeWatchlist(_BackofficeModel):
     name: str
     symbols: List[str] = Field(default_factory=list)
     updated_at: Optional[datetime] = None
+
+
+class CustomerTokenVerification(_BackofficeModel):
+    """Kết quả ``/connect/verifyToken`` đã thành công (``success:true``).
+
+    Từ 02/12/2026 BE trả ``data = {"userId", "expiresAt"}`` (hạn token, giờ +07:00).
+    Hai trường để ``None`` khi BE không trả.
+    """
+
+    user_id: Optional[str] = None
+    expires_at: Optional[datetime] = None

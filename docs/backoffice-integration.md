@@ -2,7 +2,7 @@
 
 DSA đọc dữ liệu tài khoản khách (tiểu khoản, vị thế, tiền, watchlist) từ API Core Back-office của TVSI. Tích hợp **chỉ đọc** và **mặc định tắt**.
 
-Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in), lưu watchlist của khách vào bảng `watchlists`, chỉ phân tích mã cổ phiếu, đồng bộ dữ liệu margin của tiểu khoản margin vào snapshot. Chưa có: API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, cảnh báo margin.
+Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in), lưu watchlist của khách vào bảng `watchlists`, chỉ phân tích mã cổ phiếu, đồng bộ dữ liệu margin của tiểu khoản margin vào snapshot, xác thực token khách (`verifyToken`) và dependency FastAPI cho API theo khách. Chưa có: endpoint API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, cảnh báo margin.
 
 ## Quy tắc tài khoản TVSI
 
@@ -37,7 +37,7 @@ Chỉ cấu hình trên máy chủ ở vùng mạng được phép gọi core. W
 
 - Luồng nền của DSA dùng service account: `POST {BACKOFFICE_BASE_URL}/connect/token` với `grant_type=client_credentials`. Token sống 30 phút, scope `dsa.read`.
 - Token được cache và làm mới trước khi hết hạn 60 giây. API trả HTTP 401 thì DSA bỏ token cache và thử lại một lần với token mới.
-- JWT của khách do App/Web xử lý với BE; module này không đọc hay kiểm tra JWT.
+- Luồng theo khách: token iTrade của khách được xác thực bằng `GET /connect/verifyToken` của BE (xem [Xác thực khách cho API theo khách](#xác-thực-khách-cho-api-theo-khách)). DSA không tự kiểm chữ ký JWT.
 
 ## Quy ước API BE
 
@@ -61,7 +61,7 @@ Chỉ cấu hình trên máy chủ ở vùng mạng được phép gọi core. W
 | `E999` | `BackofficeUpstreamError` | Có |
 | mã khác (ví dụ `8006`) | `BackofficeBusinessError`, giữ nguyên mã | Không |
 
-Lỗi HTTP: 401 → `BackofficeAuthError`, 429 → `BackofficeRateLimitError`, 5xx và timeout/mất kết nối → `BackofficeUpstreamError` (có thử lại), response không phải JSON hoặc sai cấu trúc → `BackofficeSchemaError`.
+Lỗi HTTP: 401 → `BackofficeAuthError` (riêng `verifyToken`: `BackofficeCustomerTokenError`), 429 → `BackofficeRateLimitError`, 5xx và timeout/mất kết nối → `BackofficeUpstreamError` (có thử lại), response không phải JSON hoặc sai cấu trúc → `BackofficeSchemaError`.
 
 ## API được hỗ trợ
 
@@ -73,6 +73,7 @@ Lỗi HTTP: 401 → `BackofficeAuthError`, 429 → `BackofficeRateLimitError`, 5
 | `list_watchlists` | `/Account/GetWatchLists` | `List[BackofficeWatchlist]` |
 | `get_margin` | `GET /Account/Margin` | `BackofficeMargin` |
 | `get_margin_batch` | `POST /Account/MarginBatch` | `List[BackofficeMargin]` |
+| `verify_customer_token` | `GET /connect/verifyToken` (Bearer = token iTrade của khách) | `CustomerTokenVerification` |
 | `get_orders_raw`, `get_rights_raw`, `get_margin_stock_info_raw` | `/Order/GetListOrder`, `/Right/GetRightInfoByAccount`, `/Margin/GetMarginStockInfo` | `data` thô |
 | `get_nav_history_raw`, `get_trade_history_raw`, `get_cash_transactions_raw`, `get_stock_transfers_raw` | `/Account/NavHistory`, `/Order/GetTradeHistory`, `/TransHist/GetCashTransaction`, `/TransHist/GetStockTransDetail` | `data` thô, có phân trang |
 
@@ -162,6 +163,67 @@ Quy tắc:
 - Danh sách tiểu khoản cache theo `UserId`, mặc định 300 giây, tối đa 10.000 khách (`cache_ttl_seconds`, `cache_max_entries`). Gọi `invalidate(user_id)` khi cần làm mới ngay.
 - `CustomerContext` chỉ tạo được qua resolver; `repr` che định danh. `ctx.sub_accounts` / `ctx.active_sub_accounts` chứa toàn bộ tiểu khoản của khách.
 - LLM và tool chat **không bao giờ nhận AccountNo làm tham số**: server tạo `CustomerContext` từ ngữ cảnh request rồi truyền vào tool (áp dụng khi làm Tính năng 3).
+
+## Xác thực khách cho API theo khách
+
+App/Web gửi token iTrade của khách cùng `UserId` và `AccountNo`. DSA xác thực theo thứ tự sau, sai ở bước nào thì dừng ở bước đó:
+
+1. Kiểm định dạng `UserId` / `AccountNo` (không gọi BE).
+2. `GET /connect/verifyToken?UserId=&AccountNo=` với `Authorization: Bearer <token của khách>`. Token service account của DSA không dùng ở đây. Theo BE, chỉ dựa vào `success`, không phân nhánh theo mã lỗi.
+3. Đối chiếu `AccountNo` với `GetAccountList` qua `CustomerContextResolver`.
+
+Chỉ sau 3 bước này mới gọi API dữ liệu. API dữ liệu vẫn gọi bằng service account.
+
+```python
+from src.integrations.backoffice import BackofficeClient, CustomerAuthenticator
+
+authenticator = CustomerAuthenticator(BackofficeClient.from_config())
+ctx = authenticator.authenticate(user_id, account_no, customer_token)  # CustomerContext
+```
+
+| Kết quả `verifyToken` | Exception | HTTP trả App/Web |
+|---|---|---|
+| Thiếu token | `BackofficeCustomerTokenError` (không gọi BE) | 401 |
+| BE trả HTTP 401 (token sai, hết hạn) | `BackofficeCustomerTokenError` | 401 |
+| `success:false` (token khách A với `UserId` khách B, token service account, thiếu `AccountNo`...) | `BackofficePermissionError` | 403 |
+| `data` có `UserId` khác `UserId` của request | `BackofficePermissionError` | 403 |
+| Sai định dạng `UserId` / `AccountNo` | `BackofficeValidationError` (không gọi BE) | 400 |
+| Tiểu khoản không thuộc khách | `BackofficePermissionError` | 403 |
+| Lỗi mạng, timeout, HTTP 5xx (đã thử lại theo `BACKOFFICE_MAX_RETRIES`) | `BackofficeUpstreamError` | 503 |
+| Tích hợp chưa cấu hình | `BackofficeNotConfiguredError` | 503 |
+
+Lỗi BE không bao giờ được coi là xác thực thành công (fail-closed). HTTP 401 ở `verifyToken` là token của khách, nên DSA không làm mới token service account.
+
+**`data` của `verifyToken`** (kiểm 02/12/2026): `{"userId": "<UserId>", "expiresAt": "2026-12-02T17:27:57+07:00"}`; `expiresAt` trùng claim `exp` của token. DSA kiểm `userId` phải trùng `UserId` của request, khác thì 403. Trước 02/12/2026 BE trả `data:null`; DSA vẫn chấp nhận dạng này (khi đó chỉ dựa vào `success`).
+
+**Cache:** chỉ cache xác thực thành công, mặc định 60 giây và không vượt hạn token. Khóa cache là SHA-256 của token + `UserId` + `AccountNo`; không lưu token thô. Hạn token lấy từ `expiresAt`; nếu BE không trả, DSA đọc claim `exp` của JWT chỉ để tính hạn cache, không dùng để tin danh tính. Danh sách tiểu khoản có cache riêng của `CustomerContextResolver` (300 giây).
+
+### Dependency FastAPI
+
+`api/customer_auth.py` cung cấp `require_customer_context` cho các endpoint theo khách:
+
+```python
+from fastapi import Depends
+from api.customer_auth import require_customer_context
+
+@router.get("/customer/portfolio")
+def portfolio(ctx: CustomerContext = Depends(require_customer_context)):
+    ...
+```
+
+Request phải có:
+
+| Header | Giá trị |
+|---|---|
+| `Authorization` | `Bearer <token iTrade của khách>` |
+| `X-TVSI-User-Id` | `UserId` 6 số |
+| `X-TVSI-Account-No` | `AccountNo` 7 số, hậu tố 1 hoặc 6 |
+
+Định danh đi qua header, không qua URL, để không lọt vào access log. Response lỗi theo dạng chung `{error, message}`; 401 kèm `WWW-Authenticate: Bearer`. Một `CustomerAuthenticator` dùng chung cho cả app (`app.state`) để giữ cache.
+
+Lưu ý khi mở endpoint theo khách: khi bật đăng nhập quản trị (`ADMIN_AUTH_ENABLED`), middleware hiện chặn mọi `/api/v1/*` thiếu cookie quản trị. Endpoint theo khách sẽ cần được miễn khỏi middleware này (làm cùng bước mở API theo khách).
+
+Không làm: không log token, không đưa token vào LLM hay tool chat, không nhận `UserId` / `AccountNo` do LLM tự điền. Chưa hỗ trợ role môi giới.
 
 ## Đồng bộ danh mục khách (Bước 3a)
 
@@ -263,7 +325,7 @@ Quy tắc:
 
 ```bash
 # Offline (chạy trong CI)
-python -m pytest tests/test_backoffice_client.py tests/test_backoffice_adapter.py tests/test_backoffice_customer_context.py tests/test_backoffice_sync_service.py -m "not network"
+python -m pytest tests/test_backoffice_client.py tests/test_backoffice_adapter.py tests/test_backoffice_customer_context.py tests/test_backoffice_customer_auth.py tests/test_backoffice_sync_service.py -m "not network"
 
 # Gọi BE thật (chạy tay trong mạng nội bộ)
 BACKOFFICE_BASE_URL=... BACKOFFICE_CLIENT_ID=... BACKOFFICE_CLIENT_SECRET=... \

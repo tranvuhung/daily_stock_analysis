@@ -18,6 +18,9 @@ Chính sách gọi lại: chỉ thử lại khi lỗi mạng, timeout, HTTP 5xx 
 HTTP 401 → bỏ token cache và thử lại đúng một lần với token mới.
 Mọi API đều chỉ đọc nên gọi lại không gây tác dụng phụ.
 
+Riêng ``/connect/verifyToken`` gọi bằng token iTrade của khách (luồng theo khách):
+HTTP 401 ở đây là token của khách sai, không làm mới token service account.
+
 P0 (tiểu khoản, vị thế, tiền, watchlist, margin) trả về model đã chuẩn hoá trong
 ``src/schemas/backoffice.py``. P1 (lệnh, lịch sử, quyền, mã cho vay) tạm trả
 ``data`` thô; chuẩn hoá ở Bước 4 của kế hoạch tích hợp.
@@ -32,15 +35,17 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import requests
 
 from . import adapter
 from .errors import (
     BackofficeAuthError,
+    BackofficeCustomerTokenError,
     BackofficeError,
     BackofficeNotConfiguredError,
+    BackofficePermissionError,
     BackofficeRateLimitError,
     BackofficeSchemaError,
     BackofficeUpstreamError,
@@ -61,6 +66,7 @@ from src.schemas.backoffice import (
     BackofficePositions,
     BackofficeSubAccount,
     BackofficeWatchlist,
+    CustomerTokenVerification,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,6 +83,7 @@ class Endpoint:
     WATCHLISTS = "/Account/GetWatchLists"
     MARGIN = "/Account/Margin"
     MARGIN_BATCH = "/Account/MarginBatch"
+    VERIFY_TOKEN = "/connect/verifyToken"
     NAV_HISTORY = "/Account/NavHistory"
     MARGIN_STOCK_INFO = "/Margin/GetMarginStockInfo"
     ORDERS = "/Order/GetListOrder"
@@ -221,6 +228,61 @@ class BackofficeClient:
             return []
         return adapter.normalize_margins(self._call(Endpoint.MARGIN_BATCH, {}, json_body={"accountNos": accounts}))
 
+    # ------------------------------------------------------- token của khách
+
+    def verify_customer_token(self, user_id: str, account_no: str, customer_token: str) -> CustomerTokenVerification:
+        """Xác thực token iTrade của khách với ``GET /connect/verifyToken``.
+
+        Verify a customer's iTrade token. Gọi bằng chính token của khách, không dùng
+        token service account. BE xác nhận chỉ dựa vào ``success``, không phân nhánh
+        theo mã lỗi.
+
+        Raises:
+            BackofficeValidationError: sai định dạng hoặc thiếu token (không gọi BE).
+            BackofficeCustomerTokenError: BE trả HTTP 401 (token thiếu, sai, hết hạn).
+            BackofficePermissionError: ``success:false`` (token không thuộc ``UserId``,
+                tiểu khoản không thuộc khách...), hoặc ``data.UserId`` khác ``user_id``.
+            BackofficeError: lỗi mạng / BE (thử lại theo chính sách, sau đó ném lên).
+        """
+        params = self._identity(user_id, account_no)
+        token = (customer_token or "").strip()
+        if not token:
+            raise BackofficeValidationError("Thiếu token của khách")
+
+        max_attempts = 1 + max(0, self._settings.max_retries)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                payload, context = self._send(Endpoint.VERIFY_TOKEN, params, token)
+                break
+            except BackofficeAuthError as exc:
+                # 401 ở đây là token của khách: không làm mới token service account.
+                raise BackofficeCustomerTokenError(
+                    "Token của khách không hợp lệ hoặc đã hết hạn",
+                    endpoint=exc.endpoint, http_status=exc.http_status, correlation_id=exc.correlation_id,
+                ) from None
+            except BackofficeError as exc:
+                if not exc.retryable or attempt >= max_attempts:
+                    logger.warning(
+                        "[backoffice] verifyToken thất bại (tài khoản %s, lần %d/%d): %s",
+                        mask_identifier(params["AccountNo"]), attempt, max_attempts, exc,
+                    )
+                    raise
+                self._sleep(self._backoff_base * (2 ** (attempt - 1)))
+
+        if payload.get("success") is not True:
+            error_code = payload.get("errorCode")
+            raise BackofficePermissionError(
+                "BE từ chối token của khách",
+                error_code=None if error_code is None else str(error_code),
+                **context,
+            )
+        verification = adapter.normalize_token_verification(payload.get("data"))
+        if verification.user_id is not None and verification.user_id != params["UserId"]:
+            raise BackofficePermissionError("Token thuộc khách khác UserId của request", **context)
+        return verification
+
     # ------------------------------------------------------- P1 (data thô)
 
     def get_orders_raw(self, user_id: str, account_no: str) -> Any:
@@ -323,10 +385,24 @@ class BackofficeClient:
     def _call_once(self, endpoint: str, params: Mapping[str, Any],
                    json_body: Optional[Mapping[str, Any]] = None) -> Any:
         token = self._token_provider.get_token()
+        payload, context = self._send(endpoint, params, token, json_body)
+        error_code = payload.get("errorCode")
+        if payload.get("success") is not True:
+            message = (payload.get("message") or "").strip() or "BE trả lỗi nghiệp vụ"
+            raise error_for_code(None if error_code is None else str(error_code), message, **context)
+        return payload.get("data")
+
+    def _send(self, endpoint: str, params: Mapping[str, Any], bearer_token: str,
+              json_body: Optional[Mapping[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Gửi một request, đổi lỗi HTTP sang exception, trả (envelope, ngữ cảnh lỗi).
+
+        Send one request and return the parsed envelope. Không đọc ``success``:
+        nơi gọi tự quyết định. Không bao giờ ghi ``bearer_token`` vào log.
+        """
         request_id = str(uuid.uuid4())
         started = time.monotonic()
         headers = {
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Bearer {bearer_token}",
             "Accept": "application/json",
             "X-Request-Id": request_id,
         }
@@ -354,7 +430,9 @@ class BackofficeClient:
 
         elapsed_ms = int((time.monotonic() - started) * 1000)
         correlation_id = response.headers.get("X-Correlation-ID")
-        context = {"endpoint": endpoint, "http_status": response.status_code, "correlation_id": correlation_id}
+        context: Dict[str, Any] = {
+            "endpoint": endpoint, "http_status": response.status_code, "correlation_id": correlation_id,
+        }
 
         if response.status_code == 401:
             raise BackofficeAuthError("BE từ chối token (401)", **context)
@@ -373,13 +451,8 @@ class BackofficeClient:
         if not isinstance(payload, dict) or "success" not in payload:
             raise BackofficeSchemaError("Response thiếu cấu trúc {success, errorCode, data}", **context)
 
-        error_code = payload.get("errorCode")
-        if payload.get("success") is not True:
-            message = (payload.get("message") or "").strip() or "BE trả lỗi nghiệp vụ"
-            raise error_for_code(None if error_code is None else str(error_code), message, **context)
-
         logger.debug(
-            "[backoffice] %s OK trong %d ms (request_id=%s, correlation_id=%s)",
+            "[backoffice] %s HTTP 200 trong %d ms (request_id=%s, correlation_id=%s)",
             endpoint, elapsed_ms, request_id, correlation_id,
         )
-        return payload.get("data")
+        return payload, context

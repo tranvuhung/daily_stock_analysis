@@ -9,10 +9,12 @@ hiện tại. Chi tiết: ``docs/backoffice-integration.md``.
 """
 
 from .client import BackofficeClient, BackofficeSettings, Endpoint, is_backoffice_configured
+from .customer_auth import CustomerAuthenticator
 from .customer_context import CustomerContext, CustomerContextResolver
 from .errors import (
     BackofficeAuthError,
     BackofficeBusinessError,
+    BackofficeCustomerTokenError,
     BackofficeError,
     BackofficeInvalidAccountError,
     BackofficeNotConfiguredError,
@@ -28,6 +30,7 @@ __all__ = [
     "BackofficeAuthError",
     "BackofficeBusinessError",
     "BackofficeClient",
+    "BackofficeCustomerTokenError",
     "BackofficeError",
     "BackofficeInvalidAccountError",
     "BackofficeNotConfiguredError",
@@ -37,6 +40,7 @@ __all__ = [
     "BackofficeSettings",
     "BackofficeUpstreamError",
     "BackofficeValidationError",
+    "CustomerAuthenticator",
     "CustomerContext",
     "CustomerContextResolver",
     "Endpoint",

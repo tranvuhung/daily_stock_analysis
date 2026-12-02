@@ -86,7 +86,8 @@ def add_error_handlers(app) -> None:
         if isinstance(exc.detail, dict) and "error" in exc.detail and "message" in exc.detail:
             return JSONResponse(
                 status_code=exc.status_code,
-                content=exc.detail
+                content=exc.detail,
+                headers=getattr(exc, "headers", None),
             )
         # Otherwise wrap detail in the ErrorResponse format
         return JSONResponse(
@@ -95,7 +96,8 @@ def add_error_handlers(app) -> None:
                 "error": "http_error",
                 "message": str(exc.detail) if exc.detail else "HTTP Error",
                 "detail": None
-            }
+            },
+            headers=getattr(exc, "headers", None),
         )
     
     @app.exception_handler(RequestValidationError)
