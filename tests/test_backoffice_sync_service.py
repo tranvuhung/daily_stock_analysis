@@ -111,8 +111,112 @@ def test_symbols_are_watchlist_union_positions(db, session):
     service = make_service(session)
     service.register_customer("000001", "0000011")
     summary = service.sync_all()
-    assert summary.symbols == sorted({"HPG", "FPT", "ACB", "E1VFVN30", "FUEVN100", "HAG", "HCM", "TCB"})
+    assert summary.symbols == sorted({"HPG", "FPT", "ACB", "HAG", "HCM", "TCB"})
+    assert summary.results[0].excluded_symbols == ["E1VFVN30", "FUEVN100"]
     assert "HO4" not in summary.symbols
+
+
+# ------------------------------------------- Bước 3e: chỉ phân tích cổ phiếu
+
+
+def test_split_stock_symbols_keeps_only_stocks():
+    from src.services.backoffice_sync_service import split_stock_symbols
+
+    stocks, excluded = split_stock_symbols(
+        ["hpg", " FPT ", "X77", "E1VFVN30", "FUEVN100", "FUCVREIT", "CHPG2401", "CFPT2301", "VN30F2410", "", "HPG"])
+    assert stocks == ["FPT", "HPG", "X77"]
+    assert excluded == ["CFPT2301", "CHPG2401", "E1VFVN30", "FUCVREIT", "FUEVN100", "VN30F2410"]
+
+
+def test_warrant_and_fund_positions_stay_in_portfolio_but_not_in_analysis(db, session):
+    positions = json.loads(fixture_text("positions.json"))
+    warrant = dict(positions["data"][0], symbol="CHPG2401", totalQty=1000, availableQty=1000,
+                   avgCost=1500, costValue=1_500_000, marketPrice=1800, marketValue=1_800_000, unrealized=300_000)
+    fund = dict(positions["data"][0], symbol="FUEVFVND", totalQty=200, availableQty=200,
+                avgCost=30000, costValue=6_000_000, marketPrice=31000, marketValue=6_200_000, unrealized=200_000)
+    positions["data"] += [warrant, fund]
+    session.routes["/Account/Positions"] = [FakeResponse(200, json.dumps(positions, ensure_ascii=False))]
+
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    result = service.sync_all().results[0]
+
+    assert "CHPG2401" not in result.symbols and "FUEVFVND" not in result.symbols
+    assert {"CHPG2401", "FUEVFVND", "E1VFVN30", "FUEVN100"} <= set(result.excluded_symbols)
+    snap = PortfolioService().get_portfolio_snapshot(account_id=backoffice_accounts()[0].id)
+    held = {p["symbol"] for p in snap["accounts"][0]["positions"]}
+    assert held == {"HPG", "FPT", "CHPG2401", "FUEVFVND"}      # danh mục vẫn đủ vị thế
+
+
+# ------------------------------------------- Bước 3d: lưu watchlist
+
+
+def _stored_watchlists(user_id="000001"):
+    from src.repositories.watchlist_repo import WatchlistRepository
+
+    return WatchlistRepository().list_watchlists(user_id)
+
+
+def test_watchlists_are_stored_and_match_be(db, session):
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    result = service.sync_all().results[0]
+
+    assert result.watchlist_stale is False
+    stored = _stored_watchlists()
+    assert [(w.external_watchlist_id, w.name, w.source, w.symbols) for w in stored] == [
+        ("9", "Danh mục theo dõi", "backoffice", ["ACB", "E1VFVN30", "FUEVN100", "HAG", "HCM", "TCB"]),
+        ("8470", "Test", "backoffice", []),
+    ]
+    with db.get_session() as s:
+        from src.storage import Watchlist
+        assert all(row.account_id is None for row in s.query(Watchlist).all())
+
+
+def test_resync_replaces_watchlists_without_duplicates(db, session):
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    service.sync_all()
+    service.sync_all()
+    assert len(_stored_watchlists()) == 2
+
+    # BE đổi mã của watchlist 9 và xóa watchlist 8470.
+    body = {"success": True, "errorCode": "000", "message": "Thành công",
+            "data": [{"watchlistId": "9", "name": "Đổi tên", "symbols": ["VNM", "HPG"], "updatedAt": None}]}
+    session.routes["/Account/GetWatchLists"] = [FakeResponse(200, json.dumps(body, ensure_ascii=False))]
+    result = service.sync_all().results[0]
+
+    stored = _stored_watchlists()
+    assert [(w.external_watchlist_id, w.name, w.symbols) for w in stored] == [("9", "Đổi tên", ["VNM", "HPG"])]
+    assert "ACB" not in result.symbols and "VNM" in result.symbols
+    with db.get_session() as s:
+        from src.storage import WatchlistItem
+        assert s.query(WatchlistItem).count() == 2
+
+
+def test_watchlist_error_keeps_stored_watchlists(db, session):
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    service.sync_all()
+
+    session.routes["/Account/GetWatchLists"] = [FakeResponse(200, fixture_text("error_system.json"))]
+    result = service.sync_all().results[0]
+
+    assert result.ok and result.watchlist_stale is True
+    assert len(_stored_watchlists()) == 2
+    assert {"ACB", "HAG", "HCM", "TCB"} <= set(result.symbols)   # vẫn dùng watchlist đã lưu
+
+
+def test_watchlists_are_kept_per_customer(db, session):
+    from src.repositories.watchlist_repo import WatchlistRepository
+    from src.schemas.backoffice import BackofficeWatchlist
+
+    repo = WatchlistRepository()
+    repo.replace_backoffice_watchlists("000001", [BackofficeWatchlist(watchlist_id="9", name="A", symbols=["HPG"])])
+    repo.replace_backoffice_watchlists("000002", [BackofficeWatchlist(watchlist_id="9", name="B", symbols=["FPT"])])
+    repo.replace_backoffice_watchlists("000001", [])
+    assert repo.list_symbols("000001") == []
+    assert repo.list_symbols("000002") == ["FPT"]
 
 
 def test_payload_contains_no_pii_or_account_number(db, session):
@@ -368,7 +472,8 @@ def test_main_applies_daily_sync_only_when_enabled(db, session, monkeypatch):
     assert len(backoffice_accounts()) == 1
 
     merged = dsa_main._apply_backoffice_daily_sync(daily_config(), ["HPG"])
-    assert merged[0] == "HPG" and set(merged) == {"HPG", "FPT", "ACB", "E1VFVN30", "FUEVN100", "HAG", "HCM", "TCB"}
+    # Chứng chỉ quỹ của khách (E1VFVN30, FUEVN100) không được gộp vào phân tích (Bước 3e).
+    assert merged[0] == "HPG" and set(merged) == {"HPG", "FPT", "ACB", "HAG", "HCM", "TCB"}
 
     monkeypatch.setattr(sync_module, "run_daily_sync", lambda cfg: (_ for _ in ()).throw(RuntimeError("x")))
     assert dsa_main._apply_backoffice_daily_sync(daily_config(), ["HPG"]) == ["HPG"]

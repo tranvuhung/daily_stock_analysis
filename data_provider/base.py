@@ -111,6 +111,15 @@ def is_vn_fund_code(code: str) -> bool:
     return bool(_VN_FUND_CODE_RE.match((code or "").strip().upper()))
 
 
+def is_vn_stock_code(code: str) -> bool:
+    """Có phải mã cổ phiếu Việt Nam (đúng 3 ký tự) hay không.
+
+    Loại chứng chỉ quỹ, chứng quyền, phái sinh, trái phiếu. Vietnam stock code only.
+    """
+
+    return bool(_VN_STOCK_CODE_RE.match((code or "").strip().upper()))
+
+
 def is_vn_security_code(code: str) -> bool:
     """Mã trần có đúng hình dạng mã cổ phiếu (3 ký tự) hoặc chứng chỉ quỹ Việt Nam."""
 

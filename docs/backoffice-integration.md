@@ -2,7 +2,7 @@
 
 DSA đọc dữ liệu tài khoản khách (tiểu khoản, vị thế, tiền, watchlist) từ API Core Back-office của TVSI. Tích hợp **chỉ đọc** và **mặc định tắt**.
 
-Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in). Chưa có: API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, dữ liệu margin (chờ API #8 của BE).
+Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in), lưu watchlist của khách vào bảng `watchlists`, chỉ phân tích mã cổ phiếu. Chưa có: API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, dữ liệu margin (BE đã có `Account/Margin` và `Account/MarginBatch`, DSA chưa tích hợp).
 
 ## Quy tắc tài khoản TVSI
 
@@ -73,7 +73,7 @@ Lỗi HTTP: 401 → `BackofficeAuthError`, 429 → `BackofficeRateLimitError`, 5
 | `get_orders_raw`, `get_rights_raw`, `get_margin_stock_info_raw` | `/Order/GetListOrder`, `/Right/GetRightInfoByAccount`, `/Margin/GetMarginStockInfo` | `data` thô |
 | `get_nav_history_raw`, `get_trade_history_raw`, `get_cash_transactions_raw`, `get_stock_transfers_raw` | `/Account/NavHistory`, `/Order/GetTradeHistory`, `/TransHist/GetCashTransaction`, `/TransHist/GetStockTransDetail` | `data` thô, có phân trang |
 
-Các API P1 chưa chuẩn hoá vì tài khoản test chưa có bản ghi lịch sử để xác định cấu trúc trường. API margin của tiểu khoản (Rtt, ngưỡng call, dư nợ) BE chưa cung cấp.
+Các API P1 chưa chuẩn hoá vì tài khoản test chưa có bản ghi lịch sử để xác định cấu trúc trường. API margin của tiểu khoản (Rtt, ngưỡng call, dư nợ: `GET /Account/Margin`, `POST /Account/MarginBatch`) BE đã cung cấp nhưng DSA chưa tích hợp.
 
 Ví dụ:
 
@@ -159,8 +159,28 @@ python -m src.services.backoffice_sync_service disable <UserId>
 Mỗi lượt `sync`, với từng khách:
 
 1. Xác minh qua `CustomerContextResolver`. Tiểu khoản đang hoạt động thì gọi `Positions` + `Balance` và ghi vào danh mục. Tiểu khoản không hoạt động: nếu DSA đã từng đồng bộ thì đánh dấu tài khoản danh mục ngừng hoạt động.
-2. Gọi `GetWatchLists` một lần (gắn theo khách).
-3. Tập mã cần phân tích của khách = mã trong watchlist ∪ mã đang nắm giữ (đã bỏ mã `marketPrice = 0`).
+2. Gọi `GetWatchLists` một lần (gắn theo khách) và lưu vào bảng `watchlists` (xem "Watchlist đã lưu"). BE lỗi ở bước này thì giữ watchlist đã lưu lần trước, khách vẫn tính là đồng bộ thành công, kết quả có `watchlist_stale=True`.
+3. Tập mã cần phân tích của khách = mã trong watchlist đã lưu ∪ mã đang nắm giữ (đã bỏ mã `marketPrice = 0`), **chỉ giữ mã cổ phiếu** (xem "Chỉ phân tích cổ phiếu").
+
+### Watchlist đã lưu
+
+| Bảng | Cột chính |
+|---|---|
+| `watchlists` | `owner_user_id` (UserId), `account_id` (NULL: watchlist BE gắn theo khách), `name`, `source=backoffice`, `external_watchlist_id` (`watchlistId` của BE), `external_updated_at` |
+| `watchlist_items` | `watchlist_id`, `symbol` (duy nhất trong một watchlist) |
+
+- Mỗi lần đồng bộ thay toàn bộ watchlist nguồn `backoffice` của khách bằng dữ liệu BE, trong một transaction: watchlist mới được thêm, mã thay đổi được ghi lại, watchlist BE đã xóa thì xóa theo. Khóa `(owner_user_id, source, external_watchlist_id)` nên đồng bộ lại không tạo bản trùng.
+- BE là nguồn đúng; DSA không có chỗ sửa tay watchlist nguồn `backoffice`.
+- DB SQLite cũ tự tạo hai bảng khi khởi động.
+
+### Chỉ phân tích cổ phiếu
+
+Quyết định 02/12/2026: không phân tích chứng quyền và chứng chỉ quỹ.
+
+- Mã được phân tích phải có dạng mã cổ phiếu Việt Nam: đúng 3 ký tự chữ hoa hoặc số (`is_vn_stock_code` trong `data_provider/base.py`). BE chưa trả loại chứng khoán, nên DSA nhận diện theo hình dạng mã.
+- Mã bị loại: chứng chỉ quỹ (`E1VFVN30`, `FUEVFVND`...), chứng quyền (`CHPG2401`...), phái sinh, trái phiếu. Chúng nằm trong `excluded_symbols` của kết quả đồng bộ; log chỉ ghi số lượng.
+- Vị thế chứng quyền / chứng chỉ quỹ **vẫn được đồng bộ vào danh mục** (giá trị, tỷ trọng); chỉ không được gộp vào lượt phân tích.
+- Chỉ áp dụng cho mã của khách. `STOCK_LIST` do người vận hành đặt vẫn giữ nguyên.
 
 Lỗi của một khách không dừng khách khác; kết quả lần gần nhất lưu ở `last_sync_status` / `last_sync_error` (chỉ loại lỗi, mã lỗi BE, correlation ID, không PII).
 
@@ -188,7 +208,7 @@ Quy tắc:
 - **Không trộn với danh mục nhập tay:** mọi danh sách và phép gộp "tất cả tài khoản" (Web, snapshot tổng, rủi ro, cảnh báo danh mục, PortfolioAgent) mặc định bỏ tài khoản `backoffice`. Chỉ truy cập được khi chỉ rõ `account_id`, hoặc `list_accounts(include_backoffice=True)` trong code.
 - **Chat không đọc được:** tool `get_portfolio_snapshot` của agent nhận `account_id` do LLM chọn, nên từ chối mọi tài khoản `backoffice`.
 - Payload snapshot không chứa tên khách, số lưu ký hay số tiểu khoản.
-- **Margin:** tiểu khoản margin chỉ có vị thế và tiền như tiểu khoản thường; tỷ lệ ký quỹ, dư nợ, ngưỡng call chờ API margin #8 của BE, nên snapshot có hạn chế `margin_data_unavailable`.
+- **Margin:** tiểu khoản margin chỉ có vị thế và tiền như tiểu khoản thường; tỷ lệ ký quỹ, dư nợ, ngưỡng call chưa được đồng bộ (BE đã có API margin, DSA chưa tích hợp), nên snapshot có hạn chế `margin_data_unavailable`.
 
 ## Đồng bộ theo lịch và gộp mã vào phân tích (Bước 3b)
 
@@ -206,7 +226,7 @@ Quy tắc:
 - **Mỗi mã một lần mỗi ngày:** mã chỉ có ở khách (không nằm trong `STOCK_LIST`) đã có bản ghi `analysis_history` từ 0h hôm nay thì không phân tích lại, kể cả khi `SCHEDULE_TIMES` có nhiều giờ chạy.
 - Chạy với `--stocks` tường minh thì không đồng bộ và không gộp mã.
 - Báo cáo của mã khách đi cùng luồng thông báo chung (chưa có thông báo theo khách), nên bật gộp mã sẽ làm tăng số báo cáo và thông báo.
-- Chưa lọc chứng quyền / chứng chỉ quỹ (ví dụ `E1VFVN30`, `FUEVN100`); quyết định này còn mở trong kế hoạch.
+- Chỉ gộp mã cổ phiếu của khách; chứng quyền / chứng chỉ quỹ bị loại (xem "Chỉ phân tích cổ phiếu").
 
 ## Dữ liệu cá nhân
 

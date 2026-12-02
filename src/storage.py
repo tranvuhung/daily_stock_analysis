@@ -549,6 +549,48 @@ class BackofficeCustomer(Base):
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+class Watchlist(Base):
+    """Watchlist theo khách (mô hình Tính năng 1 của kế hoạch tổng).
+
+    Customer watchlist. Watchlist nguồn ``backoffice`` gắn theo ``UserId`` (không theo
+    tiểu khoản, nên ``account_id`` để NULL), chỉ đọc trong DSA và được thay toàn bộ
+    mỗi lần đồng bộ; ``external_watchlist_id`` là ``watchlistId`` của BE.
+    """
+
+    __tablename__ = 'watchlists'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(String(64), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=True)
+    name = Column(String(128), nullable=False, default='')
+    is_default = Column(Boolean, nullable=False, default=False)
+    source = Column(String(16), nullable=False, default=PORTFOLIO_SOURCE_MANUAL)
+    external_watchlist_id = Column(String(64))
+    external_updated_at = Column(DateTime)
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    __table_args__ = (
+        UniqueConstraint('owner_user_id', 'source', 'external_watchlist_id', name='uix_watchlist_external'),
+    )
+
+
+class WatchlistItem(Base):
+    """Mã trong watchlist; mỗi mã một lần trong một watchlist."""
+
+    __tablename__ = 'watchlist_items'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    watchlist_id = Column(Integer, ForeignKey('watchlists.id'), nullable=False, index=True)
+    symbol = Column(String(16), nullable=False, index=True)
+    note = Column(String(255))
+    added_at = Column(DateTime, default=datetime.now)
+
+    __table_args__ = (
+        UniqueConstraint('watchlist_id', 'symbol', name='uix_watchlist_item_symbol'),
+    )
+
+
 class PortfolioTrade(Base):
     """Executed trade events used as the source of truth for replay."""
 

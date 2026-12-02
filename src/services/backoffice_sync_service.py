@@ -9,6 +9,9 @@ accounts, plus the per-customer symbol universe (watchlist ∪ positions).
 - Số liệu lấy đúng từ core, không tính lại; trường core thiếu thì ghi hạn chế
   (limitation) thay vì tự suy ra im lặng.
 - Lỗi của một khách không làm dừng các khách khác.
+- Watchlist của khách lưu vào bảng ``watchlists`` (Bước 3d); BE lỗi thì giữ bản đã lưu.
+- Tập mã phân tích chỉ gồm cổ phiếu (Bước 3e); chứng quyền, chứng chỉ quỹ vẫn đồng bộ
+  vào danh mục nhưng không đưa vào phân tích.
 - Payload snapshot không chứa tên khách, số lưu ký hay số tiểu khoản (có thể tới LLM).
 """
 
@@ -19,8 +22,9 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from data_provider.base import is_vn_stock_code
 from src.integrations.backoffice import (
     BackofficeClient,
     BackofficeError,
@@ -30,6 +34,7 @@ from src.integrations.backoffice import (
 from src.integrations.backoffice.parsing import VN_TZ, mask_identifier
 from src.repositories.backoffice_repo import BackofficeCustomerRepository
 from src.repositories.portfolio_repo import PortfolioRepository
+from src.repositories.watchlist_repo import WatchlistRepository
 from src.storage import PORTFOLIO_SOURCE_BACKOFFICE
 from src.schemas.backoffice import BackofficeBalance, BackofficePosition, BackofficePositions, BackofficeSubAccount
 
@@ -55,7 +60,11 @@ class CustomerSyncResult:
     ok: bool
     synced_sub_accounts: List[str] = field(default_factory=list)
     deactivated_sub_accounts: List[str] = field(default_factory=list)
+    # Chỉ cổ phiếu; mã bị loại (chứng quyền, chứng chỉ quỹ...) nằm ở ``excluded_symbols``.
     symbols: List[str] = field(default_factory=list)
+    excluded_symbols: List[str] = field(default_factory=list)
+    # True khi BE lỗi lúc lấy watchlist và tập mã dùng watchlist đã lưu lần trước.
+    watchlist_stale: bool = False
     error: Optional[str] = None
 
 
@@ -93,12 +102,14 @@ class BackofficeSyncService:
         resolver: Optional[CustomerContextResolver] = None,
         customer_repo: Optional[BackofficeCustomerRepository] = None,
         portfolio_repo: Optional[PortfolioRepository] = None,
+        watchlist_repo: Optional[WatchlistRepository] = None,
         today: Callable[[], date] = lambda: datetime.now(VN_TZ).date(),
     ) -> None:
         self._client = client
         self._resolver = resolver or CustomerContextResolver(client)
         self._customers = customer_repo or BackofficeCustomerRepository()
         self._portfolio = portfolio_repo or PortfolioRepository()
+        self._watchlists = watchlist_repo or WatchlistRepository()
         self._today = today
 
     @classmethod
@@ -149,12 +160,28 @@ class BackofficeSyncService:
             symbols.update(item.symbol for item in positions.positions)
             result.synced_sub_accounts.append(mask_identifier(sub.sub_account))
 
-        # Watchlist gắn theo khách (UserId), gọi một lần với tiểu khoản đã xác minh.
-        for watchlist in self._client.list_watchlists(ctx.user_id, ctx.account_no):
-            symbols.update(watchlist.symbols)
+        result.watchlist_stale = not self._sync_watchlists(ctx)
+        symbols.update(self._watchlists.list_symbols(ctx.user_id, source=PORTFOLIO_SOURCE_BACKOFFICE))
 
-        result.symbols = sorted(symbols)
+        result.symbols, result.excluded_symbols = split_stock_symbols(symbols)
+        if result.excluded_symbols:
+            logger.info("[backoffice] Khách %s: loại %d mã không phải cổ phiếu khỏi phân tích",
+                        mask_identifier(ctx.user_id), len(result.excluded_symbols))
         return result
+
+    def _sync_watchlists(self, ctx: CustomerContext) -> bool:
+        """Lưu watchlist BE vào bảng ``watchlists``; BE lỗi thì giữ bản cũ và trả ``False``.
+
+        Watchlist gắn theo khách (UserId), gọi một lần với tiểu khoản đã xác minh.
+        """
+        try:
+            watchlists = self._client.list_watchlists(ctx.user_id, ctx.account_no)
+        except BackofficeError as exc:
+            logger.warning("[backoffice] Khách %s: lấy watchlist lỗi (%s: %s), dùng watchlist đã lưu",
+                           mask_identifier(ctx.user_id), type(exc).__name__, exc)
+            return False
+        self._watchlists.replace_backoffice_watchlists(ctx.user_id, watchlists)
+        return True
 
     def _sync_registered(self, user_id: str, account_no: str) -> CustomerSyncResult:
         try:
@@ -366,6 +393,18 @@ def run_daily_sync(config: Any, *, service: Optional["BackofficeSyncService"] = 
     return summary
 
 
+def split_stock_symbols(symbols: Iterable[str]) -> Tuple[List[str], List[str]]:
+    """Tách mã cổ phiếu (được phân tích) và mã khác (chứng quyền, chứng chỉ quỹ...).
+
+    Split into (stocks, excluded). Quyết định 02/12/2026: không phân tích chứng quyền,
+    chứng chỉ quỹ; nhận diện theo hình dạng mã cổ phiếu Việt Nam (3 ký tự).
+    """
+    cleaned = {s.strip().upper() for s in symbols if s and s.strip()}
+    stocks = sorted(s for s in cleaned if is_vn_stock_code(s))
+    excluded = sorted(cleaned - set(stocks))
+    return stocks, excluded
+
+
 def merge_customer_symbols(
     base_codes: List[str],
     customer_symbols: List[str],
@@ -427,7 +466,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             for item in summary.results:
                 status = "OK " if item.ok else "LỖI"
                 print(f"{status} {item.customer} tiểu khoản={item.synced_sub_accounts} "
-                      f"ngừng={item.deactivated_sub_accounts} số mã={len(item.symbols)} {item.error or ''}")
+                      f"ngừng={item.deactivated_sub_accounts} số mã={len(item.symbols)} "
+                      f"loại={len(item.excluded_symbols)}"
+                      f"{' watchlist=cũ' if item.watchlist_stale else ''} {item.error or ''}")
             print(f"Tổng: {summary.ok_count} thành công, {summary.failed_count} lỗi, {len(summary.symbols)} mã")
             return 0 if summary.failed_count == 0 else 1
     except BackofficeError as exc:
