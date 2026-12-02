@@ -27,6 +27,8 @@ Residency = Literal["domestic", "foreign", "unknown"]
 # Nhóm chờ về theo BE: T1 / T2. Ngày về cụ thể chờ BE xác nhận nên để None.
 # Settlement bucket per BE (T1 / T2); the concrete date awaits BE confirmation.
 SettlementBucket = Literal["T1", "T2", "unknown"]
+# Trạng thái margin của core; giá trị lạ → "unknown". Rtt càng thấp càng rủi ro.
+MarginStatus = Literal["normal", "warning", "call", "force_sell", "unknown"]
 
 
 class _BackofficeModel(BaseModel):
@@ -159,6 +161,29 @@ class BackofficeBalance(_BackofficeModel):
     net_asset_value: Decimal
     # BE hiện chưa lấy được; luôn None tới khi BE bổ sung (không hiểu là 0).
     advance_available: Optional[Decimal] = None
+    as_of: Optional[datetime] = None
+
+
+class BackofficeMargin(_BackofficeModel):
+    """Margin của tiểu khoản hậu tố 6 (từ ``/Account/Margin`` / ``MarginBatch``).
+
+    Số lấy nguyên từ core, DSA không tính lại. Ngưỡng khác nhau giữa các tiểu khoản.
+    ``current_ratio`` (Rtt) càng thấp càng rủi ro, có thể âm khi dư nợ lớn hơn tài sản;
+    không dư nợ thì bằng 1. Core không có hạn nộp tiền call và chi tiết từng món vay.
+    """
+
+    sub_account: str
+    current_ratio: Decimal
+    maintenance_ratio: Decimal
+    call_ratio: Decimal
+    force_sell_ratio: Decimal
+    margin_status: MarginStatus
+    loan_principal: Decimal
+    accrued_interest: Optional[Decimal] = None
+    credit_limit: Optional[Decimal] = None
+    credit_available: Optional[Decimal] = None
+    call_amount: Optional[Decimal] = None
+    sell_to_restore_amount: Optional[Decimal] = None
     as_of: Optional[datetime] = None
 
 

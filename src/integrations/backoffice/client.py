@@ -5,8 +5,9 @@ HTTP client for the TVSI core back-office API (background flow).
 
 Quy ước API (đã kiểm chứng trên môi trường BE ngày 2026-11-18):
 
-- Mọi API là ``GET``, định danh bằng query ``UserId`` (mã khách 6 số) và
-  ``AccountNo`` (UserId + hậu tố: 1 = thường, 6 = margin).
+- API là ``GET``, định danh bằng query ``UserId`` (mã khách 6 số) và
+  ``AccountNo`` (UserId + hậu tố: 1 = thường, 6 = margin). Riêng
+  ``/Account/MarginBatch`` là ``POST`` body ``{"accountNos": [...]}`` (vẫn chỉ đọc).
 - Response luôn là ``{"success", "errorCode", "message", "data"}`` với HTTP 200,
   kể cả khi lỗi nghiệp vụ; client phải đọc ``success`` / ``errorCode``.
 - Response có header ``X-Correlation-ID`` để BE tra log.
@@ -17,7 +18,7 @@ Chính sách gọi lại: chỉ thử lại khi lỗi mạng, timeout, HTTP 5xx 
 HTTP 401 → bỏ token cache và thử lại đúng một lần với token mới.
 Mọi API đều chỉ đọc nên gọi lại không gây tác dụng phụ.
 
-P0 (tiểu khoản, vị thế, tiền, watchlist) trả về model đã chuẩn hoá trong
+P0 (tiểu khoản, vị thế, tiền, watchlist, margin) trả về model đã chuẩn hoá trong
 ``src/schemas/backoffice.py``. P1 (lệnh, lịch sử, quyền, mã cho vay) tạm trả
 ``data`` thô; chuẩn hoá ở Bước 4 của kế hoạch tích hợp.
 """
@@ -31,7 +32,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 import requests
 
@@ -43,6 +44,7 @@ from .errors import (
     BackofficeRateLimitError,
     BackofficeSchemaError,
     BackofficeUpstreamError,
+    BackofficeValidationError,
     error_for_code,
 )
 from .parsing import (
@@ -55,6 +57,7 @@ from .parsing import (
 from .token_provider import ServiceTokenProvider
 from src.schemas.backoffice import (
     BackofficeBalance,
+    BackofficeMargin,
     BackofficePositions,
     BackofficeSubAccount,
     BackofficeWatchlist,
@@ -72,6 +75,8 @@ class Endpoint:
     BALANCE = "/Account/Balance"
     POSITIONS = "/Account/Positions"
     WATCHLISTS = "/Account/GetWatchLists"
+    MARGIN = "/Account/Margin"
+    MARGIN_BATCH = "/Account/MarginBatch"
     NAV_HISTORY = "/Account/NavHistory"
     MARGIN_STOCK_INFO = "/Margin/GetMarginStockInfo"
     ORDERS = "/Order/GetListOrder"
@@ -118,6 +123,13 @@ class BackofficeSettings:
             slow_timeout_seconds=float(getattr(config, "backoffice_slow_timeout_seconds", 30.0)),
             max_retries=int(getattr(config, "backoffice_max_retries", 2)),
         )
+
+
+def _require_margin_account(account_no: str) -> str:
+    """API margin chỉ dành cho tiểu khoản hậu tố 6; chặn trước, không gọi BE."""
+    if not account_no.endswith("6"):
+        raise BackofficeValidationError("API margin chỉ nhận tiểu khoản margin (hậu tố 6)")
+    return account_no
 
 
 def is_backoffice_configured(config: Any = None) -> bool:
@@ -189,6 +201,26 @@ class BackofficeClient:
         data = self._call(Endpoint.WATCHLISTS, self._identity(user_id, account_no))
         return adapter.normalize_watchlists(data)
 
+    def get_margin(self, user_id: str, account_no: str) -> BackofficeMargin:
+        """Margin của một tiểu khoản hậu tố 6; tiểu khoản không có margin → ``BackofficeInvalidAccountError``."""
+        params = self._identity(user_id, account_no)
+        _require_margin_account(params["AccountNo"])
+        return adapter.normalize_margin(self._call(Endpoint.MARGIN, params))
+
+    def get_margin_batch(self, account_nos: Sequence[str]) -> List[BackofficeMargin]:
+        """Margin của nhiều tiểu khoản hậu tố 6 trong một lần gọi.
+
+        BE hiện trả lỗi cho cả lô nếu một tiểu khoản lỗi (E991); nơi gọi tự quyết định
+        gọi lại từng tiểu khoản. Kết quả cần ghép theo ``sub_account``, không theo vị trí.
+        """
+        accounts: List[str] = []
+        for account_no in account_nos:
+            text = (account_no or "").strip()
+            accounts.append(_require_margin_account(validate_account_no(text[:6], text)))
+        if not accounts:
+            return []
+        return adapter.normalize_margins(self._call(Endpoint.MARGIN_BATCH, {}, json_body={"accountNos": accounts}))
+
     # ------------------------------------------------------- P1 (data thô)
 
     def get_orders_raw(self, user_id: str, account_no: str) -> Any:
@@ -253,16 +285,19 @@ class BackofficeClient:
             return self._settings.slow_timeout_seconds
         return self._settings.timeout_seconds
 
-    def _call(self, endpoint: str, params: Mapping[str, Any]) -> Any:
-        """Gọi API, thử lại theo chính sách, trả ``data`` của envelope."""
+    def _call(self, endpoint: str, params: Mapping[str, Any], *, json_body: Optional[Mapping[str, Any]] = None) -> Any:
+        """Gọi API, thử lại theo chính sách, trả ``data`` của envelope.
+
+        ``json_body`` khác ``None`` → gửi ``POST`` (API chỉ đọc, gọi lại an toàn).
+        """
         max_attempts = 1 + max(0, self._settings.max_retries)
         token_refreshed = False
         attempt = 0
-        account = mask_identifier(str(params.get("AccountNo", "")))
+        account = mask_identifier(str(params.get("AccountNo", ""))) if params else "-"
         while True:
             attempt += 1
             try:
-                return self._call_once(endpoint, params)
+                return self._call_once(endpoint, params, json_body)
             except BackofficeAuthError as exc:
                 # 401 từ API dữ liệu: token có thể bị thu hồi sớm → xin token mới một lần.
                 if exc.http_status == 401 and not token_refreshed:
@@ -285,21 +320,31 @@ class BackofficeClient:
                 )
                 self._sleep(delay)
 
-    def _call_once(self, endpoint: str, params: Mapping[str, Any]) -> Any:
+    def _call_once(self, endpoint: str, params: Mapping[str, Any],
+                   json_body: Optional[Mapping[str, Any]] = None) -> Any:
         token = self._token_provider.get_token()
         request_id = str(uuid.uuid4())
         started = time.monotonic()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "X-Request-Id": request_id,
+        }
         try:
-            response = self._session.get(
-                self._settings.base_url + endpoint,
-                params=dict(params),
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/json",
-                    "X-Request-Id": request_id,
-                },
-                timeout=self._timeout_for(endpoint),
-            )
+            if json_body is None:
+                response = self._session.get(
+                    self._settings.base_url + endpoint,
+                    params=dict(params),
+                    headers=headers,
+                    timeout=self._timeout_for(endpoint),
+                )
+            else:
+                response = self._session.post(
+                    self._settings.base_url + endpoint,
+                    json=dict(json_body),
+                    headers=headers,
+                    timeout=self._timeout_for(endpoint),
+                )
         except requests.Timeout:
             raise BackofficeUpstreamError("BE không phản hồi trong thời gian chờ", endpoint=endpoint) from None
         except requests.RequestException as exc:

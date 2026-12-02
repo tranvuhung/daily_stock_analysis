@@ -13,6 +13,8 @@ Mã lỗi đã gặp khi test (2026-11-18):
 - ``8003``: không có quyền truy cập tài nguyên
 - ``8006``: chưa rõ nghĩa (gặp với tiểu khoản margin trước khi BE sửa)
 - ``E996``: tham số sai (sai định dạng ngày, khoảng ngày > 365 ngày)
+- ``E991``: số tài khoản không hợp lệ cho API margin (tiểu khoản thường, margin
+  không hoạt động, hoặc BE chưa có dữ liệu margin)
 - ``E999``: lỗi hệ thống phía BE
 """
 
@@ -23,6 +25,7 @@ from typing import Optional
 SUCCESS_CODE = "000"
 PERMISSION_DENIED_CODE = "8003"
 INVALID_PARAMETER_CODE = "E996"
+INVALID_ACCOUNT_CODE = "E991"
 SYSTEM_ERROR_CODE = "E999"
 
 
@@ -89,6 +92,10 @@ class BackofficeRateLimitError(BackofficeError):
     """BE trả HTTP 429."""
 
 
+class BackofficeInvalidAccountError(BackofficeError):
+    """BE trả E991 "Số tài khoản không hợp lệ" (API margin): tiểu khoản không có dữ liệu margin."""
+
+
 class BackofficeBusinessError(BackofficeError):
     """Mã lỗi nghiệp vụ chưa được phân loại (ví dụ 8006)."""
 
@@ -113,6 +120,8 @@ def error_for_code(
         cls = BackofficeValidationError
     elif code == SYSTEM_ERROR_CODE:
         cls = BackofficeUpstreamError
+    elif code == INVALID_ACCOUNT_CODE:
+        cls = BackofficeInvalidAccountError
     else:
         cls = BackofficeBusinessError
     return cls(message, error_code=code or None, **context)  # type: ignore[arg-type]

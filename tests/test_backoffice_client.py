@@ -329,6 +329,48 @@ def test_invalid_param_from_be_maps_to_validation_error(session, sleeps):
     assert sleeps == []
 
 
+# ------------------------------------------------------------------ margin
+
+
+def test_get_margin_returns_core_values(session, sleeps):
+    session.add("/Account/Margin", ok("margin.json"))
+    margin = make_client(session, sleeps).get_margin("000001", "0000016")
+    assert margin.sub_account == "0000016" and margin.margin_status == "normal"
+    assert margin.current_ratio == Decimal("0.62") and margin.loan_principal == Decimal("120000000.0")
+    assert session.get_calls("/Account/Margin")[0]["params"] == {"UserId": "000001", "AccountNo": "0000016"}
+
+
+def test_margin_invalid_account_maps_to_dedicated_error(session, sleeps):
+    from src.integrations.backoffice import BackofficeInvalidAccountError
+
+    session.add("/Account/Margin", FakeResponse(200, fixture_text("error_invalid_account.json")))
+    with pytest.raises(BackofficeInvalidAccountError) as info:
+        make_client(session, sleeps).get_margin("000001", "0000016")
+    assert info.value.error_code == "E991"
+    assert len(session.get_calls("/Account/Margin")) == 1 and sleeps == []   # không thử lại
+
+
+def test_margin_rejects_normal_sub_account_without_calling_be(session, sleeps):
+    client = make_client(session, sleeps)
+    with pytest.raises(BackofficeValidationError):
+        client.get_margin("000001", "0000011")
+    with pytest.raises(BackofficeValidationError):
+        client.get_margin_batch(["0000016", "0000011"])
+    assert [c for c in session.calls if c["path"].startswith("/Account/Margin")] == []
+
+
+def test_margin_batch_posts_account_list(session, sleeps):
+    body = json.loads(fixture_text("margin.json"))
+    second = dict(body["data"], accountNo="0000026", marginStatus="call")
+    batch = json.dumps({**body, "data": [body["data"], second]}, ensure_ascii=False)
+    session.add("/Account/MarginBatch", FakeResponse(200, batch))
+    result = make_client(session, sleeps).get_margin_batch(["0000016", "0000026"])
+    assert [(m.sub_account, m.margin_status) for m in result] == [("0000016", "normal"), ("0000026", "call")]
+    call = [c for c in session.calls if c["path"] == "/Account/MarginBatch"][0]
+    assert call["method"] == "POST" and call["json"] == {"accountNos": ["0000016", "0000026"]}
+    assert call["headers"]["Authorization"].startswith("Bearer ")
+
+
 def test_unknown_business_code_kept(session, sleeps):
     session.add("/Account/Balance", FakeResponse(200, '{"success":false,"errorCode":"8006","message":"","data":null}'))
     with pytest.raises(BackofficeBusinessError) as info:

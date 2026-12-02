@@ -43,6 +43,7 @@ from .parsing import (
 )
 from src.schemas.backoffice import (
     BackofficeBalance,
+    BackofficeMargin,
     BackofficePosition,
     BackofficePositions,
     BackofficeSubAccount,
@@ -277,6 +278,47 @@ def normalize_balance(data: Any, *, sub_account: str) -> BackofficeBalance:
         )
     except ValidationError as exc:
         raise BackofficeSchemaError(f"Balance: dữ liệu không hợp lệ ({exc.error_count()} lỗi)") from None
+
+
+# ---------------------------------------------------------------------- margin
+
+MARGIN_STATUSES = frozenset({"normal", "warning", "call", "force_sell"})
+
+
+def normalize_margin(data: Any) -> BackofficeMargin:
+    """Chuẩn hoá một object margin (``/Account/Margin`` hoặc phần tử của ``MarginBatch``)."""
+    raw = _require_dict(data, "Margin")
+    sub_account = to_text(pick(raw, "accountNo"))
+    if not sub_account:
+        raise BackofficeSchemaError("Margin: thiếu accountNo")
+    status = (to_text(pick(raw, "marginStatus")) or "").strip().lower()
+    if status not in MARGIN_STATUSES:
+        logger.warning("[backoffice] marginStatus lạ cho tiểu khoản %s, đánh dấu unknown",
+                       mask_identifier(sub_account))
+        status = "unknown"
+    try:
+        return BackofficeMargin(
+            sub_account=sub_account,
+            current_ratio=_required_dec(raw, "Margin", "currentRatio"),
+            maintenance_ratio=_required_dec(raw, "Margin", "maintenanceRatio"),
+            call_ratio=_required_dec(raw, "Margin", "callRatio"),
+            force_sell_ratio=_required_dec(raw, "Margin", "forceSellRatio"),
+            margin_status=status,
+            loan_principal=_required_dec(raw, "Margin", "loanPrincipal"),
+            accrued_interest=_dec(raw, "accruedInterest"),
+            credit_limit=_dec(raw, "creditLimit"),
+            credit_available=_dec(raw, "creditAvailable"),
+            call_amount=_dec(raw, "callAmount"),
+            sell_to_restore_amount=_dec(raw, "sellToRestoreAmount"),
+            as_of=parse_datetime(pick(raw, "asOf")),
+        )
+    except ValidationError as exc:
+        raise BackofficeSchemaError(f"Margin: dữ liệu không hợp lệ ({exc.error_count()} lỗi)") from None
+
+
+def normalize_margins(data: Any) -> List[BackofficeMargin]:
+    """Chuẩn hoá ``/Account/MarginBatch`` (mảng object margin)."""
+    return [normalize_margin(item) for item in _require_list(data, "MarginBatch")]
 
 
 # ------------------------------------------------------------------- watchlist

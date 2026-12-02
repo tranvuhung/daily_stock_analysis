@@ -378,20 +378,144 @@ def test_api_write_endpoints_return_409_for_backoffice_account(db, session, tmp_
 # ---------------------------------------------------------------- Bước 3b
 
 
-def test_margin_sub_account_snapshot_flags_missing_margin_data(db, session):
+def _enable_margin_sub_account(session: FakeSession) -> None:
     body = json.loads(fixture_text("account_list.json"))
     body["data"][1]["status"] = 1   # bật tiểu khoản margin 0000016
     session.routes[ACCOUNT_LIST] = [FakeResponse(200, json.dumps(body, ensure_ascii=False))]
+
+
+def _margin_body(**overrides) -> str:
+    body = json.loads(fixture_text("margin.json"))
+    body["data"].update(overrides)
+    return json.dumps(body, ensure_ascii=False)
+
+
+def _snapshots_by_type():
+    portfolio = PortfolioService()
+    by_type = {a.account_type: a.id for a in backoffice_accounts()}
+    return {kind: portfolio.get_portfolio_snapshot(account_id=account_id)["accounts"][0]
+            for kind, account_id in by_type.items()}
+
+
+def test_margin_sub_account_snapshot_flags_missing_margin_data(db, session):
+    _enable_margin_sub_account(session)
+    session.add("/Account/Margin", FakeResponse(200, fixture_text("error_invalid_account.json")))
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    result = service.sync_all().results[0]
+
+    assert result.ok and result.margin_unavailable_sub_accounts == ["00***16"]
+    snaps = _snapshots_by_type()
+    assert "margin_data_unavailable" in snaps["margin"]["limitations"]
+    assert snaps["margin"]["backoffice"]["margin"] is None
+    assert "margin_data_unavailable" not in snaps["normal"]["limitations"]
+
+
+# ------------------------------------------- Bước 3c: margin
+
+
+def test_margin_numbers_are_stored_as_core_values(db, session):
+    _enable_margin_sub_account(session)
+    session.add("/Account/Margin", ok("margin.json"))
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    result = service.sync_all().results[0]
+
+    assert result.margin_unavailable_sub_accounts == []
+    # Chỉ hỏi margin cho tiểu khoản hậu tố 6, đúng UserId.
+    assert [c["params"] for c in session.get_calls("/Account/Margin")] == [{"UserId": "000001", "AccountNo": "0000016"}]
+    snaps = _snapshots_by_type()
+    margin = snaps["margin"]["backoffice"]["margin"]
+    assert margin == {
+        "current_ratio": "0.62", "maintenance_ratio": "0.5", "call_ratio": "0.4", "force_sell_ratio": "0.35",
+        "margin_status": "normal", "loan_principal": "120000000.0", "accrued_interest": "1500000.0",
+        "credit_limit": "500000000.0", "credit_available": "380000000.0", "call_amount": "0",
+        "sell_to_restore_amount": "0", "as_of": margin["as_of"],
+    }
+    assert "margin_data_unavailable" not in snaps["margin"]["limitations"]
+    assert snaps["normal"]["backoffice"]["margin"] is None
+
+
+@pytest.mark.parametrize("status", ["normal", "warning", "call", "force_sell"])
+def test_margin_statuses_and_negative_ratio(db, session, status):
+    _enable_margin_sub_account(session)
+    session.add("/Account/Margin", FakeResponse(200, _margin_body(
+        marginStatus=status, currentRatio=-0.3036, callRatio=0.35, forceSellRatio=0.3,
+        callAmount=14566067425.0, sellToRestoreAmount=12485200650.0)))
     service = make_service(session)
     service.register_customer("000001", "0000011")
     service.sync_all()
 
-    portfolio = PortfolioService()
-    by_type = {a.account_type: a.id for a in backoffice_accounts()}
-    margin = portfolio.get_portfolio_snapshot(account_id=by_type["margin"])["accounts"][0]
-    normal = portfolio.get_portfolio_snapshot(account_id=by_type["normal"])["accounts"][0]
-    assert "margin_data_unavailable" in margin["limitations"]
-    assert "margin_data_unavailable" not in normal["limitations"]
+    margin = _snapshots_by_type()["margin"]["backoffice"]["margin"]
+    assert margin["margin_status"] == status
+    assert margin["current_ratio"] == "-0.3036"          # Rtt âm được giữ nguyên
+    assert (margin["call_ratio"], margin["force_sell_ratio"]) == ("0.35", "0.3")   # ngưỡng theo tiểu khoản
+
+
+def test_unknown_margin_status_is_flagged(db, session):
+    _enable_margin_sub_account(session)
+    session.add("/Account/Margin", FakeResponse(200, _margin_body(marginStatus="liquidating")))
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    service.sync_all()
+
+    snap = _snapshots_by_type()["margin"]
+    assert snap["backoffice"]["margin"]["margin_status"] == "unknown"
+    assert "margin_status_unknown" in snap["limitations"]
+
+
+def test_margin_error_does_not_fail_customer_sync(db, session):
+    _enable_margin_sub_account(session)
+    session.add("/Account/Margin", FakeResponse(200, fixture_text("error_system.json")))
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    result = service.sync_all().results[0]
+
+    assert result.ok and len(result.synced_sub_accounts) == 2
+    assert result.margin_unavailable_sub_accounts == ["00***16"]
+
+
+def test_margin_payload_has_no_account_number(db, session):
+    _enable_margin_sub_account(session)
+    session.add("/Account/Margin", ok("margin.json"))
+    service = make_service(session)
+    service.register_customer("000001", "0000011")
+    service.sync_all()
+    with db.get_session() as s:
+        payloads = [row.payload for row in s.query(PortfolioDailySnapshot).all()]
+    assert any('"margin": {' in p for p in payloads)
+    assert all("0000016" not in p for p in payloads)
+
+
+def test_fetch_margins_uses_batch_and_falls_back_per_account():
+    """Nhiều tiểu khoản margin: dùng batch; batch lỗi cả lô → gọi từng tiểu khoản."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from src.integrations.backoffice import BackofficeInvalidAccountError
+    from src.schemas.backoffice import BackofficeMargin
+
+    def margin(account):
+        return BackofficeMargin(sub_account=account, current_ratio=1, maintenance_ratio=0.5, call_ratio=0.4,
+                                force_sell_ratio=0.35, margin_status="normal", loan_principal=0)
+
+    subs = [SimpleNamespace(sub_account=a, is_active=True, sub_account_type=t)
+            for a, t in [("0000011", "normal"), ("0000016", "margin"), ("0000026", "margin")]]
+    ctx = SimpleNamespace(user_id="000001", sub_accounts=subs)
+    client = MagicMock()
+    service = BackofficeSyncService(client, resolver=MagicMock(), customer_repo=MagicMock(),
+                                    portfolio_repo=MagicMock(), watchlist_repo=MagicMock())
+
+    client.get_margin_batch.return_value = [margin("0000026"), margin("0000016")]
+    assert set(service._fetch_margins(ctx)) == {"0000016", "0000026"}
+    client.get_margin_batch.assert_called_once_with(["0000016", "0000026"])
+    client.get_margin.assert_not_called()
+
+    client.get_margin_batch.side_effect = BackofficeInvalidAccountError("x", error_code="E991")
+    client.get_margin.side_effect = lambda uid, acc: (_ for _ in ()).throw(
+        BackofficeInvalidAccountError("x", error_code="E991")) if acc == "0000026" else margin(acc)
+    assert set(service._fetch_margins(ctx)) == {"0000016"}
+    assert [c.args for c in client.get_margin.call_args_list] == [("000001", "0000016"), ("000001", "0000026")]
 
 
 def daily_config(**overrides):

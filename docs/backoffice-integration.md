@@ -2,7 +2,7 @@
 
 DSA đọc dữ liệu tài khoản khách (tiểu khoản, vị thế, tiền, watchlist) từ API Core Back-office của TVSI. Tích hợp **chỉ đọc** và **mặc định tắt**.
 
-Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in), lưu watchlist của khách vào bảng `watchlists`, chỉ phân tích mã cổ phiếu. Chưa có: API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, dữ liệu margin (BE đã có `Account/Margin` và `Account/MarginBatch`, DSA chưa tích hợp).
+Trạng thái: Bước 1–3 của kế hoạch tích hợp P0. Đã có module client, chuẩn hoá dữ liệu, lớp xác minh tiểu khoản, đồng bộ vị thế / tiền của khách đăng ký vào danh mục chỉ đọc, đồng bộ theo lịch và gộp mã của khách vào lượt phân tích (cả hai opt-in), lưu watchlist của khách vào bảng `watchlists`, chỉ phân tích mã cổ phiếu, đồng bộ dữ liệu margin của tiểu khoản margin vào snapshot. Chưa có: API / Web theo khách, cảnh báo realtime cho vị thế đồng bộ, cảnh báo margin.
 
 ## Quy tắc tài khoản TVSI
 
@@ -43,7 +43,7 @@ Chỉ cấu hình trên máy chủ ở vùng mạng được phép gọi core. W
 
 | Hạng mục | Quy ước |
 |---|---|
-| Định danh | Query `UserId` và `AccountNo` theo [Quy tắc tài khoản TVSI](#quy-tắc-tài-khoản-tvsi). DSA kiểm tra định dạng trước khi gọi |
+| Định danh | Query `UserId` và `AccountNo` theo [Quy tắc tài khoản TVSI](#quy-tắc-tài-khoản-tvsi). DSA kiểm tra định dạng trước khi gọi. Riêng `/Account/MarginBatch` là `POST` body `{"accountNos": [...]}` (vẫn chỉ đọc) |
 | Response | Luôn `{success, errorCode, message, data}` với HTTP 200, kể cả khi lỗi nghiệp vụ |
 | Ngày truyền vào | `dd/MM/yyyy`, khoảng tối đa 365 ngày. DSA kiểm tra trước khi gọi |
 | Phân trang | `PageIndex`, `PageSize`; response có `totalCount`, `items` |
@@ -57,6 +57,7 @@ Chỉ cấu hình trên máy chủ ở vùng mạng được phép gọi core. W
 | `000` | thành công | – |
 | `8003` | `BackofficePermissionError` | Không |
 | `E996` | `BackofficeValidationError` | Không |
+| `E991` | `BackofficeInvalidAccountError` ("Số tài khoản không hợp lệ", API margin) | Không |
 | `E999` | `BackofficeUpstreamError` | Có |
 | mã khác (ví dụ `8006`) | `BackofficeBusinessError`, giữ nguyên mã | Không |
 
@@ -70,10 +71,12 @@ Lỗi HTTP: 401 → `BackofficeAuthError`, 429 → `BackofficeRateLimitError`, 5
 | `get_positions` | `/Account/Positions` | `BackofficePositions` |
 | `get_balance` | `/Account/Balance` | `BackofficeBalance` |
 | `list_watchlists` | `/Account/GetWatchLists` | `List[BackofficeWatchlist]` |
+| `get_margin` | `GET /Account/Margin` | `BackofficeMargin` |
+| `get_margin_batch` | `POST /Account/MarginBatch` | `List[BackofficeMargin]` |
 | `get_orders_raw`, `get_rights_raw`, `get_margin_stock_info_raw` | `/Order/GetListOrder`, `/Right/GetRightInfoByAccount`, `/Margin/GetMarginStockInfo` | `data` thô |
 | `get_nav_history_raw`, `get_trade_history_raw`, `get_cash_transactions_raw`, `get_stock_transfers_raw` | `/Account/NavHistory`, `/Order/GetTradeHistory`, `/TransHist/GetCashTransaction`, `/TransHist/GetStockTransDetail` | `data` thô, có phân trang |
 
-Các API P1 chưa chuẩn hoá vì tài khoản test chưa có bản ghi lịch sử để xác định cấu trúc trường. API margin của tiểu khoản (Rtt, ngưỡng call, dư nợ: `GET /Account/Margin`, `POST /Account/MarginBatch`) BE đã cung cấp nhưng DSA chưa tích hợp.
+Các API P1 chưa chuẩn hoá vì tài khoản test chưa có bản ghi lịch sử để xác định cấu trúc trường.
 
 Ví dụ:
 
@@ -113,6 +116,25 @@ Mã ngoài bảng trên được đánh dấu `unknown` và ghi log cảnh báo.
 - `advance_available` luôn `None`: BE chưa lấy được dữ liệu ứng trước.
 
 Ngày về cụ thể của T1/T2 chờ BE xác nhận, nên `settle_date` hiện để `None`.
+
+### Margin
+
+Chỉ tiểu khoản hậu tố `6`. `get_margin` / `get_margin_batch` chặn tiểu khoản khác hậu tố `6` (`BackofficeValidationError`), không gọi BE.
+
+| Trường BE | `BackofficeMargin` | Ghi chú |
+|---|---|---|
+| `accountNo` | `sub_account` | Dùng để ghép kết quả batch, không ghép theo vị trí |
+| `currentRatio` | `current_ratio` | Rtt. **Càng thấp càng rủi ro**; không dư nợ thì bằng 1; **có thể âm** khi dư nợ lớn hơn tài sản |
+| `maintenanceRatio` / `callRatio` / `forceSellRatio` | `maintenance_ratio` / `call_ratio` / `force_sell_ratio` | Ngưỡng theo từng tiểu khoản (không cố định) |
+| `marginStatus` | `margin_status` | `normal` / `warning` / `call` / `force_sell`; giá trị khác → `unknown` kèm log cảnh báo |
+| `loanPrincipal` | `loan_principal` | Bắt buộc |
+| `accruedInterest`, `creditLimit`, `creditAvailable`, `callAmount`, `sellToRestoreAmount` | cùng tên dạng snake_case | Tuỳ chọn |
+| `asOf` | `as_of` | |
+
+- Core không có hạn nộp tiền call và chi tiết từng món vay (BE xác nhận).
+- `E991` gặp với tiểu khoản thường, tiểu khoản margin không hoạt động, và cả tiểu khoản margin đang hoạt động mà BE chưa có dữ liệu.
+- `MarginBatch` hiện hỏng cả lô (`E991`) khi một tiểu khoản lỗi.
+- Dữ liệu UAT có vài số chưa nhất quán (`creditLimit` âm, lãi bằng 0 khi có dư nợ); DSA lưu nguyên số của core, không sửa.
 
 ### Watchlist
 
@@ -208,7 +230,11 @@ Quy tắc:
 - **Không trộn với danh mục nhập tay:** mọi danh sách và phép gộp "tất cả tài khoản" (Web, snapshot tổng, rủi ro, cảnh báo danh mục, PortfolioAgent) mặc định bỏ tài khoản `backoffice`. Chỉ truy cập được khi chỉ rõ `account_id`, hoặc `list_accounts(include_backoffice=True)` trong code.
 - **Chat không đọc được:** tool `get_portfolio_snapshot` của agent nhận `account_id` do LLM chọn, nên từ chối mọi tài khoản `backoffice`.
 - Payload snapshot không chứa tên khách, số lưu ký hay số tiểu khoản.
-- **Margin:** tiểu khoản margin chỉ có vị thế và tiền như tiểu khoản thường; tỷ lệ ký quỹ, dư nợ, ngưỡng call chưa được đồng bộ (BE đã có API margin, DSA chưa tích hợp), nên snapshot có hạn chế `margin_data_unavailable`.
+- **Margin (Bước 3c):** tiểu khoản margin đang hoạt động có thêm `backoffice.margin` trong snapshot (các trường của `BackofficeMargin`, bỏ số tiểu khoản; tiểu khoản thường là `null`).
+  - Một khách có nhiều tiểu khoản margin → gọi `MarginBatch`; batch lỗi hoặc thiếu tiểu khoản → gọi `Account/Margin` từng tiểu khoản. Một tiểu khoản margin → gọi thẳng `Account/Margin`.
+  - Tiểu khoản không lấy được margin (`E991`, BE lỗi...): vị thế và tiền vẫn đồng bộ, khách vẫn tính là thành công; snapshot có `margin: null` và hạn chế `margin_data_unavailable`; kết quả đồng bộ liệt kê ở `margin_unavailable_sub_accounts`.
+  - `marginStatus` lạ → `margin_status: "unknown"` và hạn chế `margin_status_unknown`.
+  - Số lấy nguyên từ core, không tính lại Rtt. Chưa có cảnh báo margin cho khách.
 
 ## Đồng bộ theo lịch và gộp mã vào phân tích (Bước 3b)
 

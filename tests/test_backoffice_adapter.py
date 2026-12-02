@@ -95,6 +95,19 @@ def test_pending_receive_qty_t1_t2_field_names(t1_field, t2_field):
     assert [(d.bucket, d.qty) for d in hpg.pending_receive_detail] == [("T1", Decimal("300"))]
 
 
+def test_normalize_margin_unknown_status_and_missing_field():
+    raw = load_data("margin.json")
+    assert adapter.normalize_margin(raw).margin_status == "normal"
+    assert adapter.normalize_margin(dict(raw, marginStatus="FORCE_SELL")).margin_status == "force_sell"
+    assert adapter.normalize_margin(dict(raw, marginStatus="x")).margin_status == "unknown"
+    missing = dict(raw)
+    missing.pop("currentRatio")
+    with pytest.raises(BackofficeSchemaError):
+        adapter.normalize_margin(missing)
+    with pytest.raises(BackofficeSchemaError):
+        adapter.normalize_margins(raw)            # batch phải là mảng
+
+
 def test_position_missing_required_field_raises():
     raw = load_data("positions.json")[0]
     raw.pop("avgCost")

@@ -9,6 +9,8 @@ accounts, plus the per-customer symbol universe (watchlist ∪ positions).
 - Số liệu lấy đúng từ core, không tính lại; trường core thiếu thì ghi hạn chế
   (limitation) thay vì tự suy ra im lặng.
 - Lỗi của một khách không làm dừng các khách khác.
+- Tiểu khoản margin đang hoạt động: lấy margin (Bước 3c) ghi vào payload snapshot;
+  lỗi margin của một tiểu khoản chỉ gắn hạn chế ``margin_data_unavailable``.
 - Watchlist của khách lưu vào bảng ``watchlists`` (Bước 3d); BE lỗi thì giữ bản đã lưu.
 - Tập mã phân tích chỉ gồm cổ phiếu (Bước 3e); chứng quyền, chứng chỉ quỹ vẫn đồng bộ
   vào danh mục nhưng không đưa vào phân tích.
@@ -36,7 +38,13 @@ from src.repositories.backoffice_repo import BackofficeCustomerRepository
 from src.repositories.portfolio_repo import PortfolioRepository
 from src.repositories.watchlist_repo import WatchlistRepository
 from src.storage import PORTFOLIO_SOURCE_BACKOFFICE
-from src.schemas.backoffice import BackofficeBalance, BackofficePosition, BackofficePositions, BackofficeSubAccount
+from src.schemas.backoffice import (
+    BackofficeBalance,
+    BackofficeMargin,
+    BackofficePosition,
+    BackofficePositions,
+    BackofficeSubAccount,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +55,11 @@ SUB_ACCOUNT_LABELS = {"normal": "Thường", "margin": "Margin"}
 LIMITATION_REALIZED_PNL = "realized_pnl_unavailable"
 LIMITATION_DERIVED_VALUE = "core_value_missing_derived"
 LIMITATION_ZERO_PRICE_SKIPPED = "zero_price_positions_skipped"
-# Tiểu khoản margin: tỷ lệ ký quỹ, dư nợ, ngưỡng call chờ API margin #8 của BE.
-# Margin sub-accounts: margin ratio / debt / call thresholds wait for BE API #8.
+# Tiểu khoản margin không lấy được dữ liệu margin (BE lỗi, E991...).
+# Margin sub-account whose margin data could not be fetched.
 LIMITATION_MARGIN_UNAVAILABLE = "margin_data_unavailable"
+# Core trả marginStatus ngoài normal / warning / call / force_sell.
+LIMITATION_MARGIN_STATUS_UNKNOWN = "margin_status_unknown"
 
 
 @dataclass
@@ -65,6 +75,8 @@ class CustomerSyncResult:
     excluded_symbols: List[str] = field(default_factory=list)
     # True khi BE lỗi lúc lấy watchlist và tập mã dùng watchlist đã lưu lần trước.
     watchlist_stale: bool = False
+    # Tiểu khoản margin (đã che) không lấy được dữ liệu margin trong lượt này.
+    margin_unavailable_sub_accounts: List[str] = field(default_factory=list)
     error: Optional[str] = None
 
 
@@ -148,6 +160,7 @@ class BackofficeSyncService:
         ctx = self._resolver.resolve(user_id, account_no)
         result = CustomerSyncResult(customer=mask_identifier(ctx.user_id), ok=True)
         symbols: Set[str] = set()
+        margins = self._fetch_margins(ctx)
 
         for sub in ctx.sub_accounts:
             if not sub.is_active:
@@ -156,7 +169,10 @@ class BackofficeSyncService:
                 continue
             positions = self._client.get_positions(ctx.user_id, sub.sub_account)
             balance = self._client.get_balance(ctx.user_id, sub.sub_account)
-            self._store_sub_account(ctx, sub, positions, balance)
+            margin = margins.get(sub.sub_account)
+            if sub.sub_account_type == "margin" and margin is None:
+                result.margin_unavailable_sub_accounts.append(mask_identifier(sub.sub_account))
+            self._store_sub_account(ctx, sub, positions, balance, margin)
             symbols.update(item.symbol for item in positions.positions)
             result.synced_sub_accounts.append(mask_identifier(sub.sub_account))
 
@@ -168,6 +184,42 @@ class BackofficeSyncService:
             logger.info("[backoffice] Khách %s: loại %d mã không phải cổ phiếu khỏi phân tích",
                         mask_identifier(ctx.user_id), len(result.excluded_symbols))
         return result
+
+    def _fetch_margins(self, ctx: CustomerContext) -> Dict[str, BackofficeMargin]:
+        """Margin của các tiểu khoản margin đang hoạt động, ghép theo số tiểu khoản.
+
+        Chỉ hỏi tiểu khoản ``accountType=6``, ``status=1``. Nhiều tiểu khoản → ``MarginBatch``;
+        batch lỗi (BE hỏng cả lô khi một tiểu khoản lỗi) → gọi lại từng tiểu khoản. Tiểu khoản
+        vẫn lỗi thì vắng trong kết quả; không làm hỏng lần đồng bộ.
+        """
+        wanted = [sub.sub_account for sub in ctx.sub_accounts
+                  if sub.is_active and sub.sub_account_type == "margin"]
+        if not wanted:
+            return {}
+        if len(wanted) > 1:
+            try:
+                found = {m.sub_account: m for m in self._client.get_margin_batch(wanted)}
+                if all(account in found for account in wanted):
+                    return {account: found[account] for account in wanted}
+                logger.warning("[backoffice] Khách %s: MarginBatch thiếu tiểu khoản, gọi lại từng tiểu khoản",
+                               mask_identifier(ctx.user_id))
+            except BackofficeError as exc:
+                logger.warning("[backoffice] Khách %s: MarginBatch lỗi (%s), gọi lại từng tiểu khoản",
+                               mask_identifier(ctx.user_id), type(exc).__name__)
+        margins: Dict[str, BackofficeMargin] = {}
+        for account in wanted:
+            try:
+                margin = self._client.get_margin(ctx.user_id, account)
+            except BackofficeError as exc:
+                logger.warning("[backoffice] Tiểu khoản %s: không lấy được margin (%s: %s)",
+                               mask_identifier(account), type(exc).__name__, exc)
+                continue
+            if margin.sub_account != account:
+                logger.warning("[backoffice] Tiểu khoản %s: BE trả margin của tiểu khoản khác, bỏ qua",
+                               mask_identifier(account))
+                continue
+            margins[account] = margin
+        return margins
 
     def _sync_watchlists(self, ctx: CustomerContext) -> bool:
         """Lưu watchlist BE vào bảng ``watchlists``; BE lỗi thì giữ bản cũ và trả ``False``.
@@ -208,6 +260,7 @@ class BackofficeSyncService:
         sub: BackofficeSubAccount,
         positions: BackofficePositions,
         balance: BackofficeBalance,
+        margin: Optional[BackofficeMargin] = None,
     ) -> None:
         account = self._portfolio.upsert_backoffice_account(
             owner_id=ctx.user_id,
@@ -216,7 +269,7 @@ class BackofficeSyncService:
             name=f"TVSI {SUB_ACCOUNT_LABELS.get(sub.sub_account_type, 'Tiểu khoản')}",
             is_active=True,
         )
-        snapshot = build_snapshot(sub, positions, balance, fallback_date=self._today())
+        snapshot = build_snapshot(sub, positions, balance, fallback_date=self._today(), margin=margin)
         for cost_method in COST_METHODS:
             self._portfolio.replace_positions_lots_and_snapshot(
                 account_id=account.id,
@@ -321,20 +374,30 @@ def build_snapshot(
     balance: BackofficeBalance,
     *,
     fallback_date: date,
+    margin: Optional[BackofficeMargin] = None,
 ) -> Dict[str, Any]:
     """Chuyển số core sang snapshot DSA.
 
     - ``total_cash`` = ``cashBalance``; ``total_equity`` = ``netAssetValue`` (số của core).
     - ``total_market_value`` / ``unrealized_pnl`` = tổng giá trị core của từng vị thế.
     - Lãi lỗ đã thực hiện, phí, thuế: core chưa cung cấp → 0 kèm hạn chế.
+    - Tiểu khoản margin: ``payload.backoffice.margin`` là số margin của core (không có số
+      tiểu khoản); thiếu thì ``None`` kèm hạn chế ``margin_data_unavailable``.
     """
     rows = [_position_row(item) for item in positions.positions]
     as_of = balance.as_of or positions.as_of
     snapshot_date = as_of.astimezone(VN_TZ).date() if as_of else fallback_date
 
     limitations: List[str] = [LIMITATION_REALIZED_PNL]
+    margin_view: Optional[Dict[str, Any]] = None
     if sub.sub_account_type == "margin":
-        limitations.append(LIMITATION_MARGIN_UNAVAILABLE)
+        if margin is None:
+            limitations.append(LIMITATION_MARGIN_UNAVAILABLE)
+        else:
+            margin_view = margin.to_llm_dict()
+            margin_view.pop("sub_account", None)  # không đưa số tiểu khoản vào payload
+            if margin.margin_status == "unknown":
+                limitations.append(LIMITATION_MARGIN_STATUS_UNKNOWN)
     if positions.skipped_zero_price_symbols:
         limitations.append(LIMITATION_ZERO_PRICE_SKIPPED)
     for row in rows:
@@ -349,6 +412,7 @@ def build_snapshot(
         "backoffice": {
             "sub_account_type": sub.sub_account_type,
             "balance": balance_view,
+            "margin": margin_view,
             "skipped_zero_price_symbols": list(positions.skipped_zero_price_symbols),
             "synced_at": datetime.now(VN_TZ).isoformat(),
         },
@@ -467,7 +531,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 status = "OK " if item.ok else "LỖI"
                 print(f"{status} {item.customer} tiểu khoản={item.synced_sub_accounts} "
                       f"ngừng={item.deactivated_sub_accounts} số mã={len(item.symbols)} "
-                      f"loại={len(item.excluded_symbols)}"
+                      f"loại={len(item.excluded_symbols)} "
+                      f"margin_thiếu={item.margin_unavailable_sub_accounts}"
                       f"{' watchlist=cũ' if item.watchlist_stale else ''} {item.error or ''}")
             print(f"Tổng: {summary.ok_count} thành công, {summary.failed_count} lỗi, {len(summary.symbols)} mã")
             return 0 if summary.failed_count == 0 else 1
