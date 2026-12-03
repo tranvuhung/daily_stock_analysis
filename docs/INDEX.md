@@ -80,6 +80,7 @@
 | [Workflow Agent](agent-workflow.md) | Sơ đồ pipeline phân tích mã, single/multi-agent, vòng ReAct, Chat hỏi đáp và PortfolioAgent |
 | [Workflow Quản lý danh mục](portfolio-workflow.md) | Ghi sổ lệnh, replay snapshot, rủi ro, nhập CSV, cảnh báo và các điểm agent tham gia |
 | [Tích hợp Core Back-office TVSI](backoffice-integration.md) | Cấu hình, quy ước API BE, mã lỗi, chuẩn hoá tiểu khoản / vị thế / tiền / watchlist, kiểm thử |
+| [Đặc tả Frontend iTrade cho API DSA theo khách](dsa-customer-api-frontend-spec.md) | Màn hình, quy tắc hiển thị, xử lý lỗi, miễn trừ trách nhiệm và nghiệm thu cho đội Frontend iTrade dùng `/dsa/v1` |
 | [Hướng dẫn đóng góp](CONTRIBUTING.md) / [EN](CONTRIBUTING_EN.md) | Issue, PR, kiểm thử, đồng bộ tài liệu |
 
 ## Ngôn ngữ khác

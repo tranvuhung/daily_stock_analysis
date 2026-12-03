@@ -31,6 +31,7 @@ This is the entry point for project documentation. The README covers the project
 | [Data-source stability](data-source-stability.md) (Vietnamese-only) | VCI → SSI → optional vnstock → Yahoo chain, fallback, and recommended configuration |
 | [VN data coverage](vn-data-coverage.md) (Vietnamese-only) | FiinTrade endpoints in use, which data is covered and which is still missing |
 | [TVSI core back-office integration](backoffice-integration.md) (Vietnamese-only) | Read-only client for the TVSI back-office API: configuration, error codes, normalized sub-accounts / positions / balance / watchlists |
+| [iTrade frontend spec for the per-customer DSA API](dsa-customer-api-frontend-spec.md) (Vietnamese-only) | Screens, display rules, error handling, disclaimer and acceptance criteria for the iTrade frontend using `/dsa/v1` |
 | [Changelog](CHANGELOG.md) | Release notes, capability changes, and migration notes |
 
 ## Configuration
