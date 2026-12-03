@@ -269,7 +269,7 @@ Mỗi request ghi một dòng log `dsa.customer_access` (phương thức, đư�
 
 Nếu iTrade gọi từ trình duyệt ở origin khác, thêm origin đó vào `CORS_ORIGINS`; không bật `CORS_ALLOW_ALL`.
 
-Đặc tả chi tiết cho đội Frontend iTrade (màn hình, quy tắc hiển thị, xử lý lỗi, nghiệm thu): `docs/dsa-customer-api-frontend-spec.md`.
+Đặc tả chi tiết cho đội Frontend iTrade (màn hình, quy tắc hiển thị, xử lý lỗi, nghiệm thu): `docs/tvsi-integration/dsa-customer-api-frontend-spec.md`.
 
 ## Đồng bộ danh mục khách (Bước 3a)
 

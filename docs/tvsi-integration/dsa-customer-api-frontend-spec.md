@@ -6,7 +6,7 @@
 | Phiên bản API | `v1` (commit `aa66a094`, `20937604`) |
 | Đối tượng đọc | Đội Frontend / App iTrade |
 | Phạm vi | Phương án D2 = b: DSA chỉ cung cấp API; iTrade tự dựng giao diện trong App / Web iTrade |
-| Tài liệu kỹ thuật phía DSA | `docs/backoffice-integration.md` (mục "API theo khách `/dsa/v1/*`") |
+| Tài liệu kỹ thuật phía DSA | `docs/tvsi-integration/backoffice-integration.md` (mục "API theo khách `/dsa/v1/*`") |
 | Đặc tả máy đọc được | `GET <DSA_BASE_URL>/openapi.json`, giao diện thử `GET <DSA_BASE_URL>/docs` (nhóm "DSA khách hàng") |
 
 > Các giá trị trong ví dụ là dữ liệu mẫu ẩn danh (`UserId` 000001, tiểu khoản 0000011 / 0000016). Không phải dữ liệu khách thật.

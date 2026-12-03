@@ -5,7 +5,7 @@ TVSI core back-office API integration (read-only).
 
 Bật khi đủ ``BACKOFFICE_BASE_URL``, ``BACKOFFICE_CLIENT_ID``,
 ``BACKOFFICE_CLIENT_SECRET``; thiếu thì tích hợp tắt và không ảnh hưởng luồng
-hiện tại. Chi tiết: ``docs/backoffice-integration.md``.
+hiện tại. Chi tiết: ``docs/tvsi-integration/backoffice-integration.md``.
 """
 
 from .client import BackofficeClient, BackofficeSettings, Endpoint, is_backoffice_configured
