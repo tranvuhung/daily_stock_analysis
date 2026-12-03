@@ -161,6 +161,7 @@ def _warn_if_open_cors_without_auth() -> None:
         "on trusted local networks or enable admin authentication."
     )
 
+from api.dsa.router import router as dsa_router
 from api.v1 import api_v1_router
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
@@ -305,7 +306,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             "## Authentication\n"
             "Optional admin authentication. When ADMIN_AUTH_ENABLED=true, /api/v1/* requires a "
             "valid admin session cookie, except for login, status, health check and the OpenAPI "
-            "docs. When disabled, authentication is not enforced."
+            "docs. When disabled, authentication is not enforced.\n\n"
+            "## Per-customer API (/dsa/v1/*)\n"
+            "Read-only API for iTrade customers. Every request needs the customer's iTrade token "
+            "(Authorization: Bearer), X-TVSI-User-Id and X-TVSI-Account-No; it does not use the admin "
+            "session cookie."
         ),
         version="1.0.0",
         lifespan=app_lifespan,
@@ -349,6 +354,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     # ============================================================
     
     app.include_router(api_v1_router, prefix="/api/v1")
+    # API theo khách cho iTrade: xác thực bằng token khách, ngoài phạm vi đăng nhập quản trị.
+    app.include_router(dsa_router, prefix="/dsa/v1")
     add_error_handlers(app)
     
     # ============================================================
@@ -487,7 +494,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(request: Request, full_path: str):
             """SPA route fallback - non-API routes return index.html"""
-            if full_path == "api" or full_path.startswith("api/"):
+            if full_path.split("/", 1)[0] in ("api", "dsa"):
                 return JSONResponse(
                     status_code=404,
                     content={"error": "not_found", "message": f"API endpoint /{full_path} not found"}

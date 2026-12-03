@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Daily Stock Analysis API",
-    "description": "Watchlist analysis API for Vietnamese stocks (HOSE/HNX/UPCoM)\n\n## Modules\n- Stock analysis: trigger AI analysis\n- History: query historical analysis reports\n- Stock data: fetch quote data\n\n## Authentication\nOptional admin authentication. When ADMIN_AUTH_ENABLED=true, /api/v1/* requires a valid admin session cookie, except for login, status, health check and the OpenAPI docs. When disabled, authentication is not enforced.",
+    "description": "Watchlist analysis API for Vietnamese stocks (HOSE/HNX/UPCoM)\n\n## Modules\n- Stock analysis: trigger AI analysis\n- History: query historical analysis reports\n- Stock data: fetch quote data\n\n## Authentication\nOptional admin authentication. When ADMIN_AUTH_ENABLED=true, /api/v1/* requires a valid admin session cookie, except for login, status, health check and the OpenAPI docs. When disabled, authentication is not enforced.\n\n## Per-customer API (/dsa/v1/*)\nRead-only API for iTrade customers. Every request needs the customer's iTrade token (Authorization: Bearer), X-TVSI-User-Id and X-TVSI-Account-No; it does not use the admin session cookie.",
     "version": "1.0.0"
   },
   "servers": [

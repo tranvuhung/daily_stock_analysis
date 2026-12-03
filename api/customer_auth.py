@@ -20,7 +20,7 @@ FastAPI dependency for per-customer APIs. App/Web gửi:
 
 Dùng / Usage::
 
-    @router.get("/customer/portfolio")
+    @router.get("/dsa/v1/portfolio")
     def portfolio(ctx: CustomerContext = Depends(require_customer_context)):
         ...
 """
@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from fastapi import Depends, Header, HTTPException, Request
 
@@ -47,27 +47,45 @@ from src.integrations.backoffice.customer_auth import CustomerAuthenticator
 
 logger = logging.getLogger(__name__)
 
+T = TypeVar("T")
+
 USER_ID_HEADER = "X-TVSI-User-Id"
 ACCOUNT_NO_HEADER = "X-TVSI-Account-No"
 
 _STATE_ATTR = "backoffice_customer_authenticator"
-_state_lock = threading.Lock()
+_CLIENT_STATE_ATTR = "backoffice_customer_client"
+_state_lock = threading.RLock()
+
+
+def app_singleton(request: Request, attr: str, factory: Callable[[], T]) -> T:
+    """Đối tượng dùng chung cho cả app, lưu ở ``app.state`` (giữ cache giữa các request).
+
+    Tích hợp chưa cấu hình → 503.
+    """
+    value = getattr(request.app.state, attr, None)
+    if value is not None:
+        return value
+    with _state_lock:
+        value = getattr(request.app.state, attr, None)
+        if value is None:
+            try:
+                value = factory()
+            except BackofficeNotConfiguredError:
+                raise _unavailable() from None
+            setattr(request.app.state, attr, value)
+    return value
+
+
+def get_backoffice_client(request: Request) -> BackofficeClient:
+    """Một ``BackofficeClient`` cho mọi API theo khách (dùng chung token service account)."""
+    return app_singleton(request, _CLIENT_STATE_ATTR, BackofficeClient.from_config)
 
 
 def get_customer_authenticator(request: Request) -> CustomerAuthenticator:
     """Một ``CustomerAuthenticator`` dùng chung cho cả app (giữ cache giữa các request)."""
-    authenticator = getattr(request.app.state, _STATE_ATTR, None)
-    if authenticator is not None:
-        return authenticator
-    with _state_lock:
-        authenticator = getattr(request.app.state, _STATE_ATTR, None)
-        if authenticator is None:
-            try:
-                authenticator = CustomerAuthenticator(BackofficeClient.from_config())
-            except BackofficeNotConfiguredError:
-                raise _unavailable() from None
-            setattr(request.app.state, _STATE_ATTR, authenticator)
-    return authenticator
+    return app_singleton(
+        request, _STATE_ATTR, lambda: CustomerAuthenticator(get_backoffice_client(request))
+    )
 
 
 def require_customer_context(

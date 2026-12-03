@@ -206,7 +206,7 @@ Lỗi BE không bao giờ được coi là xác thực thành công (fail-closed
 from fastapi import Depends
 from api.customer_auth import require_customer_context
 
-@router.get("/customer/portfolio")
+@router.get("/portfolio")
 def portfolio(ctx: CustomerContext = Depends(require_customer_context)):
     ...
 ```
@@ -221,9 +221,41 @@ Request phải có:
 
 Định danh đi qua header, không qua URL, để không lọt vào access log. Response lỗi theo dạng chung `{error, message}`; 401 kèm `WWW-Authenticate: Bearer`. Một `CustomerAuthenticator` dùng chung cho cả app (`app.state`) để giữ cache.
 
-Lưu ý khi mở endpoint theo khách: khi bật đăng nhập quản trị (`ADMIN_AUTH_ENABLED`), middleware hiện chặn mọi `/api/v1/*` thiếu cookie quản trị. Endpoint theo khách sẽ cần được miễn khỏi middleware này (làm cùng bước mở API theo khách).
+Endpoint theo khách đặt dưới `/dsa/v1/*` (mục dưới), ngoài `/api/v1/*`, nên middleware đăng nhập quản trị (`ADMIN_AUTH_ENABLED`) không áp dụng; xác thực hoàn toàn bằng token khách.
 
 Không làm: không log token, không đưa token vào LLM hay tool chat, không nhận `UserId` / `AccountNo` do LLM tự điền. Chưa hỗ trợ role môi giới.
+
+## API theo khách `/dsa/v1/*`
+
+API chỉ đọc cho iTrade (App / Web iTrade tự dựng giao diện). Mọi request gửi 3 header ở mục trên; không dùng cookie quản trị. Số liệu gọi BE trực tiếp bằng service account (không đọc snapshot đồng bộ), cache 30 giây cho mỗi tiểu khoản (watchlist cho mỗi `UserId`); không cache lỗi.
+
+| Endpoint | Mục đích | Gọi BE |
+|---|---|---|
+| `GET /dsa/v1/accounts` | Danh sách tiểu khoản của khách: `account_no`, `type` (`normal` / `margin`), `active`, `is_current` | Không (dùng danh sách đã có khi xác thực) |
+| `GET /dsa/v1/portfolio` | Vị thế và tiền của tiểu khoản trong header | `Positions`, `Balance` |
+| `GET /dsa/v1/margin` | Tình trạng margin của tiểu khoản margin | `Margin` |
+| `GET /dsa/v1/watchlists` | Watchlist của khách | `GetWatchLists` |
+
+Quy ước response:
+
+- Tiền, khối lượng, tỷ lệ là **chuỗi thập phân** (`"-100001.00"`), giữ đúng số của core. `null` là BE chưa có dữ liệu, không hiểu là 0.
+- Tên trường giống schema `src/schemas/backoffice.py`. `source` luôn là `live`.
+- `positions[].analyzable` và `watchlists[].symbols[].analyzable`: `true` nếu là cổ phiếu (3 ký tự), tức DSA có báo cáo AI; chứng quyền, chứng chỉ quỹ là `false`.
+- `/dsa/v1/portfolio` có `skipped_zero_price_symbols` (mã BE bỏ vì `marketPrice = 0`) và `limitations` (`zero_price_skipped`).
+- Không trả tên khách, số lưu ký, token.
+
+Lỗi (ngoài lỗi xác thực ở bảng trên):
+
+| Tình huống | HTTP | `error` |
+|---|---|---|
+| Tiểu khoản không hoạt động (`/portfolio`, `/margin`) | 403 | `account_inactive` |
+| Gọi `/margin` với tiểu khoản thường (theo `accountType`, không gọi BE) | 400 | `not_margin_account` |
+| BE trả `E991` cho tiểu khoản margin | 404 | `margin_unavailable` |
+| Lỗi BE, mạng, service account bị từ chối | 503 | `backoffice_unavailable` |
+
+Mỗi request ghi một dòng log `dsa.customer_access` (phương thức, đường dẫn, `UserId` / `AccountNo` đã che, HTTP status, thời gian) phục vụ audit. Mọi route dưới `/dsa` bắt buộc qua `require_customer_context` (gắn ở cấp router; test `tests/test_dsa_customer_api.py` quét router). Đường `/dsa/v1/...` không tồn tại trả 404 JSON, không trả trang Web.
+
+Nếu iTrade gọi từ trình duyệt ở origin khác, thêm origin đó vào `CORS_ORIGINS`; không bật `CORS_ALLOW_ALL`.
 
 ## Đồng bộ danh mục khách (Bước 3a)
 
