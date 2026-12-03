@@ -234,7 +234,8 @@ API chỉ đọc cho iTrade (App / Web iTrade tự dựng giao diện). Mọi re
 | `GET /dsa/v1/accounts` | Danh sách tiểu khoản của khách: `account_no`, `type` (`normal` / `margin`), `active`, `is_current` | Không (dùng danh sách đã có khi xác thực) |
 | `GET /dsa/v1/portfolio` | Vị thế và tiền của tiểu khoản trong header | `Positions`, `Balance` |
 | `GET /dsa/v1/margin` | Tình trạng margin của tiểu khoản margin | `Margin` |
-| `GET /dsa/v1/watchlists` | Watchlist của khách | `GetWatchLists` |
+| `GET /dsa/v1/watchlists` | Watchlist của khách, mỗi mã cổ phiếu kèm `latest_analysis` (tóm tắt báo cáo AI mới nhất) | `GetWatchLists` |
+| `GET /dsa/v1/symbols/{symbol}/analysis` | Báo cáo AI của một mã, kèm `personal` (lãi / lỗ của khách nếu tiểu khoản đang nắm mã). Tham số `date=YYYY-MM-DD` để xem báo cáo ngày cũ | `Positions` (cho phần cá nhân hóa) |
 
 Quy ước response:
 
@@ -244,6 +245,15 @@ Quy ước response:
 - `/dsa/v1/portfolio` có `skipped_zero_price_symbols` (mã BE bỏ vì `marketPrice = 0`) và `limitations` (`zero_price_skipped`).
 - Không trả tên khách, số lưu ký, token.
 
+Báo cáo AI cho khách:
+
+- Chỉ đọc báo cáo đã có trong `analysis_history` (dữ liệu chung cho mọi khách). Khách xem **không** kích hoạt phân tích mới, không gọi LLM.
+- "Mới nhất" là báo cáo trong 30 ngày gần nhất; cũ hơn coi như chưa có (`latest_analysis` / `report` là `null`), để khách không đọc nhận định đã lỗi thời.
+- `report` gồm điểm, hành động gợi ý, xu hướng, tóm tắt, `price_levels` (vùng mua, cắt lỗ, chốt lời; VND, chuỗi thập phân) và `markdown` (báo cáo đầy đủ). Không trả dữ liệu thô của lượt phân tích.
+- `personal` chỉ có khi tiểu khoản trong header đang hoạt động và nắm mã: `held_qty`, `available_qty`, `avg_cost`, `market_price`, `unrealized_pnl` lấy theo core; `pnl_pct` = (giá thị trường − giá vốn) / giá vốn × 100; `distance_to_stop_loss_pct` = (giá thị trường − giá cắt lỗ của báo cáo) / giá thị trường × 100, âm nghĩa là giá đã dưới điểm cắt lỗ. Làm tròn 2 chữ số.
+- Không lấy được vị thế từ BE: vẫn trả báo cáo, `personal` là `null`, `limitations` có `personal_unavailable`. Kho báo cáo lỗi khi đọc watchlist: vẫn trả watchlist, `limitations` có `analysis_unavailable`.
+- Mọi response có nội dung AI kèm `disclaimer` (`text`, `version`). Nội dung hiện là **bản nháp** (`version` bắt đầu bằng `draft-`) chờ bộ phận Pháp chế duyệt; nằm ở `CUSTOMER_DISCLAIMER` trong `src/services/customer_analysis_service.py`. Khi có bản chính thức: thay nội dung và đổi `CUSTOMER_DISCLAIMER_VERSION`. Phía iTrade phải hiển thị câu này cùng nội dung AI.
+
 Lỗi (ngoài lỗi xác thực ở bảng trên):
 
 | Tình huống | HTTP | `error` |
@@ -252,6 +262,8 @@ Lỗi (ngoài lỗi xác thực ở bảng trên):
 | Gọi `/margin` với tiểu khoản thường (theo `accountType`, không gọi BE) | 400 | `not_margin_account` |
 | BE trả `E991` cho tiểu khoản margin | 404 | `margin_unavailable` |
 | Lỗi BE, mạng, service account bị từ chối | 503 | `backoffice_unavailable` |
+| Báo cáo AI cho mã không phải cổ phiếu (chứng quyền, CCQ, phái sinh) | 400 | `not_analyzable` |
+| Không đọc được kho báo cáo AI (`/symbols/{symbol}/analysis`) | 503 | `analysis_unavailable` |
 
 Mỗi request ghi một dòng log `dsa.customer_access` (phương thức, đường dẫn, `UserId` / `AccountNo` đã che, HTTP status, thời gian) phục vụ audit. Mọi route dưới `/dsa` bắt buộc qua `require_customer_context` (gắn ở cấp router; test `tests/test_dsa_customer_api.py` quét router). Đường `/dsa/v1/...` không tồn tại trả 404 JSON, không trả trang Web.
 

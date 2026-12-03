@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.customer_auth import get_customer_authenticator, require_customer_context
-from api.dsa.router import get_customer_portfolio_service, router as dsa_router
+from api.dsa.router import get_customer_analysis_service, get_customer_portfolio_service, router as dsa_router
 from api.middlewares.error_handler import add_error_handlers
 from src.services.customer_portfolio_service import CustomerPortfolioService
 from tests.test_backoffice_client import FakeResponse, fixture_text, make_client, ok
@@ -64,8 +64,47 @@ def clock():
     return FakeClock()
 
 
+class FakeAnalysis:
+    """Kho báo cáo AI giả: không đụng DB thật."""
+
+    def __init__(self) -> None:
+        self.reports = {
+            "HPG": {
+                "analyzed_at": "2026-12-02T15:30:00+07:00", "report_type": "full", "sentiment_score": 62,
+                "sentiment_label": "Tích cực", "action": "hold", "action_label": "Nắm giữ",
+                "operation_advice": "Nắm giữ", "trend_prediction": "Đi ngang", "stock_name": "Hòa Phát",
+                "analysis_summary": "Tóm tắt", "markdown": "# HPG",
+                "price_levels": {"ideal_buy": "26000", "secondary_buy": None, "stop_loss": "24390",
+                                 "take_profit": "30000"},
+            },
+        }
+        self.calls = []
+        self.fail = False
+
+    def latest_summary(self, symbol):
+        self.calls.append(("summary", symbol))
+        if self.fail:
+            raise RuntimeError("db down")
+        report = self.reports.get(symbol)
+        if report is None:
+            return None
+        return {k: report[k] for k in ("analyzed_at", "report_type", "sentiment_score", "sentiment_label",
+                                       "action", "action_label", "operation_advice", "trend_prediction")}
+
+    def report(self, symbol, on_date=None):
+        self.calls.append(("report", symbol, on_date))
+        if self.fail:
+            raise RuntimeError("db down")
+        return self.reports.get(symbol)
+
+
 @pytest.fixture
-def client(session, clock):
+def analysis():
+    return FakeAnalysis()
+
+
+@pytest.fixture
+def client(session, clock, analysis):
     app = FastAPI()
     add_error_handlers(app)
     app.include_router(dsa_router, prefix="/dsa/v1")
@@ -73,6 +112,7 @@ def client(session, clock):
     service = CustomerPortfolioService(make_client(session, []), clock=clock)
     app.dependency_overrides[get_customer_authenticator] = lambda: authenticator
     app.dependency_overrides[get_customer_portfolio_service] = lambda: service
+    app.dependency_overrides[get_customer_analysis_service] = lambda: analysis
     return TestClient(app)
 
 
@@ -198,10 +238,97 @@ def test_watchlists_cached_per_user_across_sub_accounts(client, session):
     assert len(session.get_calls(WATCHLISTS)) == 1
 
 
+def test_watchlists_include_latest_analysis_and_disclaimer(client, analysis):
+    analysis.reports["ACB"] = dict(analysis.reports["HPG"], sentiment_score=70)
+    body = client.get("/dsa/v1/watchlists", headers=headers()).json()
+    symbols = {item["symbol"]: item for item in body["watchlists"][0]["symbols"]}
+    assert symbols["ACB"]["latest_analysis"]["sentiment_score"] == 70
+    assert symbols["TCB"]["latest_analysis"] is None
+    assert symbols["E1VFVN30"]["latest_analysis"] is None
+    # Mã không phải cổ phiếu không bị tra kho báo cáo; mỗi mã tra một lần.
+    looked_up = [call[1] for call in analysis.calls]
+    assert "E1VFVN30" not in looked_up and len(looked_up) == len(set(looked_up))
+    assert body["disclaimer"]["version"].startswith("draft-")
+    assert "không phải là lời khuyên đầu tư" in body["disclaimer"]["text"]
+    assert body["limitations"] == []
+
+
+def test_watchlists_still_returned_when_report_store_fails(client, analysis):
+    analysis.fail = True
+    response = client.get("/dsa/v1/watchlists", headers=headers())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["limitations"] == ["analysis_unavailable"]
+    assert all(s["latest_analysis"] is None for w in body["watchlists"] for s in w["symbols"])
+
+
+# ------------------------------------------------- /symbols/{symbol}/analysis
+
+
+def test_symbol_analysis_with_personal_view_for_held_symbol(client, analysis):
+    response = client.get("/dsa/v1/symbols/hpg/analysis", headers=headers())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["symbol"] == "HPG" and body["account_no"] == "0000011"
+    assert body["report"]["markdown"] == "# HPG"
+    assert body["report"]["price_levels"]["stop_loss"] == "24390"
+    # positions.json: HPG giá vốn 25350, giá thị trường 27100.
+    assert body["personal"] == {
+        "held_qty": "5000.0", "available_qty": "3000.0", "avg_cost": "25350.0", "market_price": "27100.0",
+        "unrealized_pnl": "8750000.0", "pnl_pct": "6.90", "distance_to_stop_loss_pct": "10.00",
+    }
+    assert body["disclaimer"]["text"]
+    assert analysis.calls == [("report", "HPG", None)]
+
+
+def test_symbol_analysis_not_held_and_no_report(client, analysis):
+    body = client.get("/dsa/v1/symbols/ACB/analysis", headers=headers()).json()
+    assert body["report"] is None and body["personal"] is None
+    assert body["disclaimer"]["text"]
+
+
+def test_symbol_analysis_passes_date(client, analysis):
+    client.get("/dsa/v1/symbols/HPG/analysis?date=2026-11-25", headers=headers())
+    assert analysis.calls[-1][2].isoformat() == "2026-11-25"
+    assert client.get("/dsa/v1/symbols/HPG/analysis?date=25-11-2026", headers=headers()).status_code == 422
+
+
+@pytest.mark.parametrize("symbol", ["E1VFVN30", "FUEVN100", "VN30F2412"])
+def test_symbol_analysis_rejects_non_stock(client, analysis, session, symbol):
+    response = client.get(f"/dsa/v1/symbols/{symbol}/analysis", headers=headers())
+    assert response.status_code == 400
+    assert response.json()["error"] == "not_analyzable"
+    assert analysis.calls == [] and session.get_calls(POSITIONS) == []
+
+
+def test_symbol_analysis_report_store_failure_is_503(client, analysis):
+    analysis.fail = True
+    response = client.get("/dsa/v1/symbols/HPG/analysis", headers=headers())
+    assert response.status_code == 503
+    assert response.json()["error"] == "analysis_unavailable"
+
+
+def test_symbol_analysis_keeps_report_when_positions_fail(client, session):
+    session.routes[POSITIONS] = [requests.ConnectionError("down")]
+    response = client.get("/dsa/v1/symbols/HPG/analysis", headers=headers())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["report"] is not None and body["personal"] is None
+    assert body["limitations"] == ["personal_unavailable"]
+
+
+def test_symbol_analysis_inactive_account_skips_positions(client, session):
+    response = client.get("/dsa/v1/symbols/HPG/analysis", headers=headers(account_no="0000016"))
+    assert response.status_code == 200
+    assert response.json()["personal"] is None
+    assert session.get_calls(POSITIONS) == []
+
+
 # ------------------------------------------------------- xác thực chung
 
 
-@pytest.mark.parametrize("path", ["/dsa/v1/accounts", "/dsa/v1/portfolio", "/dsa/v1/margin", "/dsa/v1/watchlists"])
+@pytest.mark.parametrize("path", ["/dsa/v1/accounts", "/dsa/v1/portfolio", "/dsa/v1/margin", "/dsa/v1/watchlists",
+                                  "/dsa/v1/symbols/HPG/analysis"])
 def test_every_endpoint_requires_customer_token(client, session, path):
     response = client.get(path, headers=headers(token=None))
     assert response.status_code == 401
@@ -278,3 +405,12 @@ def test_dsa_bypasses_admin_login_but_admin_api_stays_blocked(session, clock):
     # Đường /dsa không tồn tại trả 404 JSON, không rơi vào index.html của SPA.
     assert missing.status_code == 404
     assert "application/json" in missing.headers["content-type"]
+
+
+def test_dsa_schema_names_do_not_collide_in_openapi():
+    """Schema /dsa trùng tên schema khác làm OpenAPI đổi tên component (hợp đồng với iTrade bị lệch)."""
+    from api.app import create_app
+
+    names = create_app().openapi()["components"]["schemas"]
+    assert [name for name in names if "__" in name] == []
+    assert "SymbolAnalysisResponse" in names and "SymbolAnalysisReport" in names

@@ -106,9 +106,62 @@ class MarginResponse(BaseModel):
     sell_to_restore_amount: Optional[str] = None
 
 
+class Disclaimer(BaseModel):
+    text: str = Field(description="Câu miễn trừ trách nhiệm bắt buộc hiển thị cùng nội dung AI")
+    version: str = Field(description="Phiên bản nội dung; bắt đầu bằng draft- là bản nháp chờ Pháp chế duyệt")
+
+
+class AnalysisSummary(BaseModel):
+    analyzed_at: Optional[str] = Field(default=None, description="Thời điểm phân tích (ISO 8601)")
+    report_type: Optional[str] = None
+    sentiment_score: Optional[int] = Field(default=None, description="Điểm 0–100")
+    sentiment_label: Optional[str] = None
+    action: Optional[str] = None
+    action_label: Optional[str] = None
+    operation_advice: Optional[str] = None
+    trend_prediction: Optional[str] = None
+
+
+class PriceLevels(BaseModel):
+    ideal_buy: Optional[str] = None
+    secondary_buy: Optional[str] = None
+    stop_loss: Optional[str] = None
+    take_profit: Optional[str] = None
+
+
+class SymbolAnalysisReport(AnalysisSummary):
+    stock_name: Optional[str] = None
+    analysis_summary: Optional[str] = None
+    price_levels: PriceLevels = Field(description="Mức giá tham khảo của báo cáo (VND), không phải cam kết")
+    markdown: Optional[str] = Field(default=None, description="Báo cáo đầy đủ dạng Markdown")
+
+
+class PersonalView(BaseModel):
+    held_qty: str
+    available_qty: str
+    avg_cost: str
+    market_price: str
+    unrealized_pnl: Optional[str] = None
+    pnl_pct: Optional[str] = Field(default=None, description="(giá thị trường − giá vốn) / giá vốn × 100")
+    distance_to_stop_loss_pct: Optional[str] = Field(
+        default=None, description="(giá thị trường − giá cắt lỗ) / giá thị trường × 100; âm = đã dưới điểm cắt lỗ")
+
+
+class SymbolAnalysisResponse(BaseModel):
+    symbol: str
+    account_no: str
+    report: Optional[SymbolAnalysisReport] = Field(default=None, description="null nếu chưa có báo cáo trong khoảng ngày")
+    personal: Optional[PersonalView] = Field(
+        default=None, description="null nếu tiểu khoản trong header không nắm mã này")
+    disclaimer: Disclaimer
+    limitations: List[str] = Field(default_factory=list, description="Ví dụ personal_unavailable")
+
+
 class WatchlistSymbol(BaseModel):
     symbol: str
     analyzable: bool = Field(description="Là cổ phiếu nên DSA có báo cáo AI")
+    latest_analysis: Optional[AnalysisSummary] = Field(
+        default=None, description="Báo cáo mới nhất trong 30 ngày; null nếu chưa có hoặc không phải cổ phiếu")
 
 
 class WatchlistItem(BaseModel):
@@ -122,3 +175,5 @@ class WatchlistsResponse(BaseModel):
     user_id: str
     source: DataSource = "live"
     watchlists: List[WatchlistItem]
+    disclaimer: Disclaimer
+    limitations: List[str] = Field(default_factory=list, description="Ví dụ analysis_unavailable")
