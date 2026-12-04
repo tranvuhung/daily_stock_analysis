@@ -18,7 +18,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.customer_auth import get_customer_authenticator, require_customer_context
-from api.dsa.router import get_customer_analysis_service, get_customer_portfolio_service, router as dsa_router
+from api.dsa.router import (
+    get_customer_analysis_service,
+    get_customer_portfolio_service,
+    get_customer_registration_service,
+    require_registered_customer,
+    router as dsa_router,
+)
 from api.middlewares.error_handler import add_error_handlers
 from src.services.customer_portfolio_service import CustomerPortfolioService
 from tests.test_backoffice_client import FakeResponse, fixture_text, make_client, ok
@@ -103,8 +109,26 @@ def analysis():
     return FakeAnalysis()
 
 
+class FakeRegistration:
+    """Đăng ký giả: mặc định khách đã đồng ý (các test dữ liệu không cần DB)."""
+
+    def __init__(self, registered: bool = True) -> None:
+        self.registered = registered
+        self.fail = False
+
+    def is_registered(self, ctx):
+        if self.fail:
+            raise RuntimeError("db down")
+        return self.registered
+
+
 @pytest.fixture
-def client(session, clock, analysis):
+def registration():
+    return FakeRegistration()
+
+
+@pytest.fixture
+def client(session, clock, analysis, registration):
     app = FastAPI()
     add_error_handlers(app)
     app.include_router(dsa_router, prefix="/dsa/v1")
@@ -113,6 +137,7 @@ def client(session, clock, analysis):
     app.dependency_overrides[get_customer_authenticator] = lambda: authenticator
     app.dependency_overrides[get_customer_portfolio_service] = lambda: service
     app.dependency_overrides[get_customer_analysis_service] = lambda: analysis
+    app.dependency_overrides[get_customer_registration_service] = lambda: registration
     return TestClient(app)
 
 
@@ -359,6 +384,42 @@ def test_be_rejects_token_is_403_without_data_call(client, session):
     assert session.get_calls(POSITIONS) == [] and session.get_calls(BALANCE) == []
 
 
+DATA_PATHS = ["/dsa/v1/accounts", "/dsa/v1/portfolio", "/dsa/v1/margin", "/dsa/v1/watchlists",
+              "/dsa/v1/symbols/HPG/analysis"]
+
+
+@pytest.mark.parametrize("path", DATA_PATHS)
+def test_unregistered_customer_cannot_view_data(client, session, registration, path):
+    registration.registered = False
+    response = client.get(path, headers=headers(account_no="0000011"))
+    assert response.status_code == 403
+    assert response.json()["error"] == "registration_required"
+    assert session.get_calls(POSITIONS) == [] and session.get_calls(BALANCE) == []
+    assert session.get_calls(WATCHLISTS) == []
+
+
+def test_registration_check_failure_is_503_fail_closed(client, registration):
+    registration.fail = True
+    response = client.get("/dsa/v1/portfolio", headers=headers())
+    assert response.status_code == 503
+    assert response.json()["error"] == "registration_unavailable"
+
+
+def test_every_data_route_requires_registration():
+    """Route dữ liệu mới quên kiểm đăng ký → test đỏ. Chỉ /registration được miễn."""
+
+    def calls(dependant):
+        yield dependant.call
+        for sub in dependant.dependencies:
+            yield from calls(sub)
+
+    routes = [route for route in dsa_router.routes if hasattr(route, "dependant")]
+    data_routes = [route for route in routes if not route.path.startswith("/registration")]
+    assert len(data_routes) == 5
+    for route in data_routes:
+        assert require_registered_customer in set(calls(route.dependant)), route.path
+
+
 def test_every_dsa_route_requires_customer_context():
     """Route mới dưới /dsa quên xác thực khách → test đỏ."""
 
@@ -397,6 +458,7 @@ def test_dsa_bypasses_admin_login_but_admin_api_stays_blocked(session, clock):
         app = create_app(static_dir=static_dir)
         authenticator = make_authenticator(session, clock)
         app.dependency_overrides[get_customer_authenticator] = lambda: authenticator
+        app.dependency_overrides[get_customer_registration_service] = lambda: FakeRegistration()
         with patch("api.middlewares.auth.is_auth_enabled", return_value=True):
             client = TestClient(app)
             assert client.get("/dsa/v1/accounts", headers=headers()).status_code == 200

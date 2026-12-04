@@ -231,6 +231,8 @@ API chỉ đọc cho iTrade (App / Web iTrade tự dựng giao diện). Mọi re
 
 | Endpoint | Mục đích | Gọi BE |
 |---|---|---|
+| `GET /dsa/v1/registration` | Trạng thái đăng ký của khách và nội dung chấp thuận cho popup | Không |
+| `POST /dsa/v1/registration` | Khách đồng ý (`accept`) / từ chối hoặc huỷ (`decline`) | Không |
 | `GET /dsa/v1/accounts` | Danh sách tiểu khoản của khách: `account_no`, `type` (`normal` / `margin`), `active`, `is_current` | Không (dùng danh sách đã có khi xác thực) |
 | `GET /dsa/v1/portfolio` | Vị thế và tiền của tiểu khoản trong header | `Positions`, `Balance` |
 | `GET /dsa/v1/margin` | Tình trạng margin của tiểu khoản margin | `Margin` |
@@ -254,6 +256,16 @@ Báo cáo AI cho khách:
 - Không lấy được vị thế từ BE: vẫn trả báo cáo, `personal` là `null`, `limitations` có `personal_unavailable`. Kho báo cáo lỗi khi đọc watchlist: vẫn trả watchlist, `limitations` có `analysis_unavailable`.
 - Mọi response có nội dung AI kèm `disclaimer` (`text`, `version`). Nội dung hiện là **bản nháp** (`version` bắt đầu bằng `draft-`) chờ bộ phận Pháp chế duyệt; nằm ở `CUSTOMER_DISCLAIMER` trong `src/services/customer_analysis_service.py`. Khi có bản chính thức: thay nội dung và đổi `CUSTOMER_DISCLAIMER_VERSION`. Phía iTrade phải hiển thị câu này cùng nội dung AI.
 
+Đăng ký khách (popup đồng ý trên iTrade, chốt 03/12/2026):
+
+- Mọi endpoint dữ liệu yêu cầu khách **đã đăng ký**; chưa đăng ký, từ chối hoặc đã huỷ ⇒ 403 `registration_required`. Chỉ `/registration` được gọi khi chưa đăng ký.
+- "Đã đăng ký" = quyết định gần nhất trong nhật ký `backoffice_customer_consents` là `accept` **và** khách đang bật trong `backoffice_customers`. Khách đăng ký bằng lệnh `register` (vận hành, không có đồng ý) vẫn phải đồng ý qua popup mới xem được.
+- `accept` (đúng phiên bản nội dung hiện hành, sai ⇒ 409 `consent_version_mismatch`): ghi nhật ký và bật khách trong `backoffice_customers` (tiểu khoản dùng gọi `GetAccountList` là tiểu khoản thường), trong cùng một transaction. Khách được đồng bộ và mã của khách vào lượt phân tích hằng ngày khi bật `BACKOFFICE_DAILY_SYNC_ENABLED` / `BACKOFFICE_ANALYZE_CUSTOMER_SYMBOLS`.
+- `decline`: ghi nhật ký; khách đang đăng ký thì tắt đồng bộ. Dữ liệu đã đồng bộ **chưa bị xoá** (chờ Pháp chế chốt chính sách).
+- Nhật ký `backoffice_customer_consents` chỉ thêm, không sửa: `user_id`, `decision`, `consent_version`, `source` (`api`), `created_at`. Bảng tự tạo khi khởi động (DB cũ không cần migration).
+- Nội dung chấp thuận hiện là **bản nháp** (`draft-2026-12-03`), ở `CUSTOMER_CONSENT_TEXT` / `CUSTOMER_CONSENT_VERSION` trong `src/services/customer_registration_service.py`. Đổi phiên bản không bắt khách đã đồng ý phải đồng ý lại.
+- Lỗi đọc trạng thái đăng ký ⇒ 503 `registration_unavailable` (không bao giờ coi là đã đăng ký).
+
 Lỗi (ngoài lỗi xác thực ở bảng trên):
 
 | Tình huống | HTTP | `error` |
@@ -264,6 +276,9 @@ Lỗi (ngoài lỗi xác thực ở bảng trên):
 | Lỗi BE, mạng, service account bị từ chối | 503 | `backoffice_unavailable` |
 | Báo cáo AI cho mã không phải cổ phiếu (chứng quyền, CCQ, phái sinh) | 400 | `not_analyzable` |
 | Không đọc được kho báo cáo AI (`/symbols/{symbol}/analysis`) | 503 | `analysis_unavailable` |
+| Khách chưa đăng ký / từ chối / đã huỷ (mọi endpoint dữ liệu) | 403 | `registration_required` |
+| Đồng ý trên nội dung chấp thuận không còn hiện hành | 409 | `consent_version_mismatch` |
+| Không đọc / ghi được trạng thái đăng ký | 503 | `registration_unavailable` |
 
 Mỗi request ghi một dòng log `dsa.customer_access` (phương thức, đường dẫn, `UserId` / `AccountNo` đã che, HTTP status, thời gian) phục vụ audit. Mọi route dưới `/dsa` bắt buộc qua `require_customer_context` (gắn ở cấp router; test `tests/test_dsa_customer_api.py` quét router). Đường `/dsa/v1/...` không tồn tại trả 404 JSON, không trả trang Web.
 

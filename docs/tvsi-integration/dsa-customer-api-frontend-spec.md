@@ -23,10 +23,10 @@ Trong lúc chưa có môi trường UAT chính thức, DSA chạy API trên máy
 | Base URL | `<DSA_DEV_URL>/dsa/v1` |
 | Tài liệu API, gọi thử trên trình duyệt | `<DSA_DEV_URL>/docs` |
 | OpenAPI (sinh client / mock) | `<DSA_DEV_URL>/openapi.json` |
-| Endpoint có sẵn | `/accounts`, `/portfolio`, `/margin`, `/watchlists`, `/symbols/{symbol}/analysis` (mục 6) |
+| Endpoint có sẵn | `/registration` (GET, POST), `/accounts`, `/portfolio`, `/margin`, `/watchlists`, `/symbols/{symbol}/analysis` (mục 6) |
 | Dữ liệu | Hệ thống lõi **UAT** (gọi trực tiếp) và kho báo cáo AI của máy dev |
 | Mạng | Chỉ truy cập được trong mạng nội bộ TVSI, giao thức HTTP (chưa có HTTPS) |
-| CORS (gọi từ trình duyệt) | Cho phép origin `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:3000`, `http://127.0.0.1:3000`. Chỉ cho phép `GET`. Origin khác: gửi DSA để thêm |
+| CORS (gọi từ trình duyệt) | Cho phép origin `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:3000`, `http://127.0.0.1:3000`. Phương thức `GET`, `POST`. Origin khác: gửi DSA để thêm |
 
 **Token để thử:** đăng nhập iTrade **UAT** bằng tài khoản test do DSA cung cấp riêng (không dùng tài khoản khách thật), lấy access token rồi gửi kèm 3 header ở mục 3.1. Token UAT sống khoảng 1 giờ; hết hạn ⇒ HTTP 401, đăng nhập lại để lấy token mới.
 
@@ -64,7 +64,7 @@ Khách TVSI đã đăng nhập iTrade xem được **dữ liệu của chính m�
 4. Watchlist, kèm tóm tắt báo cáo AI mới nhất của từng mã.
 5. Báo cáo AI chi tiết của một mã, kèm lãi / lỗ của khách nếu đang nắm mã.
 
-**Chỉ đọc.** API không đặt lệnh, không sửa watchlist, không sửa danh mục. Nút "Mua / Bán" (nếu có) phải dẫn sang màn hình đặt lệnh sẵn có của iTrade, không đi qua DSA.
+**Chỉ đọc dữ liệu giao dịch.** API không đặt lệnh, không sửa watchlist, không sửa danh mục. Thao tác ghi duy nhất là khách **đồng ý / từ chối đăng ký** tính năng (mục 6.0). Nút "Mua / Bán" (nếu có) phải dẫn sang màn hình đặt lệnh sẵn có của iTrade, không đi qua DSA.
 
 ### 1.1 Chưa có trong `v1` — không thiết kế màn hình cho các mục này
 
@@ -150,7 +150,7 @@ Quy tắc:
 | Mục | Giá trị |
 |---|---|
 | Base URL | `<DSA_BASE_URL>/dsa/v1` — DSA cung cấp theo môi trường (UAT / Production). Giai đoạn tích hợp: máy dev, mục 0 |
-| Phương thức | Chỉ `GET` |
+| Phương thức | `GET`; riêng `POST /registration` (mục 6.0) |
 | Định dạng | JSON, UTF-8 |
 | Thời gian | ISO 8601 có múi giờ, ví dụ `2026-11-18T14:48:29.224640+07:00`. Hiển thị theo giờ Việt Nam |
 | Ngày (tham số) | `YYYY-MM-DD` |
@@ -226,6 +226,9 @@ Dạng chung của response lỗi:
 | 400 | `not_analyzable` | Gọi báo cáo AI cho mã không phải cổ phiếu (chứng chỉ quỹ, chứng quyền, phái sinh) | Không xảy ra nếu chỉ hiện nút phân tích khi `analyzable = true` |
 | 401 | `unauthorized` | Thiếu / sai / hết hạn token. Có header `WWW-Authenticate: Bearer` | Theo mục 3.2 |
 | 403 | `forbidden` | Token không thuộc khách này, hoặc tiểu khoản không thuộc khách | "Bạn không có quyền xem tài khoản này". Không thử lại |
+| 403 | `registration_required` | Khách chưa đăng ký hoặc đã từ chối / rút lại đồng ý. Áp dụng cho **mọi** endpoint dữ liệu | Hiện popup đăng ký (mục 6.0, 7.0). Không thử lại |
+| 409 | `consent_version_mismatch` | Khách đồng ý trên nội dung chấp thuận cũ (nội dung vừa được thay) | Gọi lại `GET /registration`, hiện popup với nội dung mới |
+| 503 | `registration_unavailable` | Tạm không kiểm tra / ghi được đăng ký | "Hệ thống đang bận" + "Thử lại" |
 | 403 | `account_inactive` | Tiểu khoản không hoạt động (`/portfolio`, `/margin`) | Không xảy ra nếu chặn chọn tiểu khoản `active = false` |
 | 404 | `margin_unavailable` | Hệ thống lõi chưa có dữ liệu margin cho tiểu khoản margin này | Tab Margin: "Chưa có dữ liệu margin cho tiểu khoản này" |
 | 404 | `not_found` (hoặc không có `error`) | Đường dẫn không tồn tại | Lỗi tích hợp |
@@ -248,6 +251,58 @@ curl -s "<DSA_BASE_URL>/dsa/v1/portfolio" \
   -H "X-TVSI-User-Id: 000001" \
   -H "X-TVSI-Account-No: 0000011"
 ```
+
+### 6.0 `GET` / `POST /dsa/v1/registration` — đăng ký sử dụng tính năng
+
+**Quy tắc (đã chốt 03/12/2026):**
+
+- **Mỗi lần** khách vào tính năng DSA, frontend gọi `GET /registration` **trước mọi endpoint khác**. `registered = false` ⇒ hiện popup đăng ký.
+- Popup hiển thị **nguyên văn** `consent.text` (không tự sửa, không viết cứng trong frontend) và hai nút **Đồng ý** / **Từ chối**.
+- **Đồng ý** ⇒ DSA lưu dữ liệu danh mục của khách (cập nhật định kỳ từ hệ thống lõi) **và** đưa các mã khách nắm / theo dõi vào phân tích AI hằng ngày. Khách xem được tính năng ngay.
+- **Từ chối** ⇒ khách **không xem được** tính năng: đóng popup, quay về màn hình trước (hoặc hiện "Quý khách cần đăng ký để sử dụng tính năng"). Lần vào sau hỏi lại.
+- Khách **rút lại đồng ý** bất cứ lúc nào: nút "Huỷ đăng ký" trong phần cài đặt của tính năng ⇒ `POST` với `decision = "decline"`. Sau đó khách không xem được tính năng; DSA ngừng cập nhật dữ liệu danh mục của khách.
+- Đăng ký theo **khách** (`UserId`), áp dụng cho mọi tiểu khoản. Header `X-TVSI-Account-No` là tiểu khoản bất kỳ của khách (thường hậu tố `1`).
+- Báo cáo AI cho mã của khách có từ **lượt phân tích hằng ngày kế tiếp** sau khi đồng ý (thường sau phiên), không có ngay.
+
+**`GET /dsa/v1/registration`**
+
+```json
+{
+  "user_id": "000001",
+  "registered": false,
+  "last_decision": null,
+  "decided_at": null,
+  "accepted_consent_version": null,
+  "consent": { "text": "Để sử dụng tính năng Trợ lý phân tích DSA, Quý khách đồng ý ...", "version": "draft-2026-12-03" }
+}
+```
+
+| Trường | Ý nghĩa |
+|---|---|
+| `registered` | `true` ⇒ dùng được tính năng, **không** hiện popup. `false` ⇒ hiện popup |
+| `last_decision` | Quyết định gần nhất: `accept` / `decline` / `null` (chưa từng trả lời). Chỉ để hiển thị / thống kê; frontend quyết định hiện popup theo `registered` |
+| `decided_at` | Thời điểm quyết định gần nhất |
+| `accepted_consent_version` | Phiên bản nội dung khách đã đồng ý (khi đang đăng ký) |
+| `consent.text`, `consent.version` | Nội dung chấp thuận hiện hành để hiển thị trong popup. `version` bắt đầu bằng `draft-` = bản nháp chờ Pháp chế duyệt |
+
+**`POST /dsa/v1/registration`**
+
+Header như mục 3.1, thêm `Content-Type: application/json`.
+
+```json
+{ "decision": "accept", "consent_version": "draft-2026-12-03" }
+```
+
+| Trường | Bắt buộc | Ý nghĩa |
+|---|---|---|
+| `decision` | Có | `accept` (Đồng ý) / `decline` (Từ chối hoặc Huỷ đăng ký) |
+| `consent_version` | Có | `consent.version` **đã hiển thị cho khách** trong popup. Với `accept`, phải trùng phiên bản hiện hành, nếu không ⇒ 409 `consent_version_mismatch` |
+
+Response: cùng dạng `GET`. Sau `accept`, `registered = true` ⇒ tải tính năng ngay.
+
+- Body **không** chứa định danh: DSA lấy khách từ token đã xác thực.
+- Mỗi lần bấm được DSA ghi nhật ký (khách, quyết định, phiên bản nội dung, thời điểm) để đối chiếu khi cần.
+- Bấm nhiều lần / gửi lặp: an toàn, trạng thái cuối theo lần gửi cuối.
 
 ### 6.1 `GET /dsa/v1/accounts` — danh sách tiểu khoản
 
@@ -547,6 +602,26 @@ Chọn ngày (`date`): tùy chọn ở giai đoạn đầu; nếu làm, chỉ ch
 
 Ưu tiên giao diện **điện thoại** (màn hình nằm trong App iTrade). Web dùng cùng bố cục, dãn rộng.
 
+### 7.0 Popup đăng ký
+
+```
+┌──────────────────────────────────────┐
+│ Đăng ký Trợ lý phân tích DSA         │
+├──────────────────────────────────────┤
+│ <consent.text – cuộn được>           │
+│                                      │
+├──────────────────────────────────────┤
+│   [ Từ chối ]          [ Đồng ý ]    │
+└──────────────────────────────────────┘
+```
+
+- Hiện mỗi lần vào tính năng khi `registered = false`. Không có nút "Không hỏi lại".
+- Không chọn sẵn "Đồng ý"; hai nút cùng mức nổi bật. Nút "Đồng ý" chỉ bật khi đã tải xong `consent`.
+- Nội dung dài: khung cuộn; không cắt bớt.
+- Đang gửi `POST`: khoá hai nút, tránh bấm lặp. Lỗi 409 ⇒ tải lại nội dung và hiện lại popup; 503 / mất mạng ⇒ "Thử lại".
+- Từ chối ⇒ thoát tính năng. Không gọi endpoint dữ liệu nào khi chưa đăng ký (sẽ nhận 403 `registration_required`).
+- Phần cài đặt của tính năng có nút **"Huỷ đăng ký"** (xác nhận trước khi gửi `decline`), hiển thị kèm `decided_at` của lần đồng ý.
+
 ### 7.1 Cấu trúc
 
 ```
@@ -564,7 +639,8 @@ Chọn ngày (`date`): tùy chọn ở giai đoạn đầu; nếu làm, chỉ ch
 
 Luồng tải:
 
-1. Vào màn hình ⇒ `GET /accounts` (header tiểu khoản hậu tố `1`).
+0. Vào màn hình ⇒ `GET /registration` (header tiểu khoản hậu tố `1`). `registered = false` ⇒ popup (mục 7.0); chỉ tiếp tục khi khách đồng ý.
+1. `GET /accounts` (header tiểu khoản hậu tố `1`).
 2. Chọn tiểu khoản mặc định: tiểu khoản `normal` đang `active`; không có ⇒ tiểu khoản `active` đầu tiên.
 3. Tải tab đang mở. Đổi tiểu khoản ⇒ tải lại tab Danh mục / Margin; Watchlist **không** cần tải lại.
 
@@ -719,7 +795,8 @@ Nội dung bản nháp hiện tại (tham khảo, luôn lấy từ API):
 - [ ] Log lỗi phía client che định danh (`00***11`), không chứa token, không chứa số tiền.
 - [ ] Markdown render đã tắt HTML thô.
 - [ ] `disclaimer` hiển thị nguyên văn trên mọi màn hình AI.
-- [ ] Không phát hành Production khi `disclaimer.version` còn `draft-`.
+- [ ] Không phát hành Production khi `disclaimer.version` hoặc `consent.version` còn `draft-`.
+- [ ] Popup đăng ký hiển thị nguyên văn `consent.text`, không chọn sẵn "Đồng ý"; gửi đúng `consent.version` đã hiển thị.
 - [ ] Không tự làm mới nhanh hơn 30 giây.
 
 ---
@@ -748,6 +825,11 @@ Thực hiện với **tài khoản test do DSA chỉ định** (không dùng tà
 | 16 | Tắt cờ hiển thị tổng tài sản (mục 4.6) | Thẻ tóm tắt không còn Tài sản ròng / Tổng tài sản, bố cục không vỡ |
 | 17 | Tiền / chứng khoán chờ về | Hiển thị theo đợt T1 / T2, không có ngày về |
 | 18 | Watchlist | Giá hiển thị lấy từ nguồn giá iTrade; mã chưa có báo cáo hiện "Chưa có phân tích" |
+| 19 | Khách chưa đăng ký vào tính năng | Popup hiện với nội dung từ `consent.text`; chưa gọi endpoint dữ liệu nào |
+| 20 | Khách bấm "Từ chối" | Thoát tính năng; lần vào sau popup hiện lại |
+| 21 | Khách bấm "Đồng ý" | `registered = true`, tính năng tải bình thường; lần vào sau không hiện popup |
+| 22 | Khách "Huỷ đăng ký" trong cài đặt | Có bước xác nhận; sau đó tính năng bị chặn, lần vào sau popup hiện lại |
+| 23 | Nội dung chấp thuận đổi phiên bản khi popup đang mở (mock 409) | Popup tải lại nội dung mới, không báo lỗi khó hiểu |
 
 ---
 
@@ -768,6 +850,8 @@ Các ví dụ JSON ở mục 6 dùng được trực tiếp làm mock. Cần th�
 | Chưa có báo cáo | `report: null`; watchlist `latest_analysis: null` |
 | Giá dưới điểm cắt lỗ | `personal.distance_to_stop_loss_pct: "-1.63"` |
 | Phiên hết hạn / hệ thống bận | HTTP 401 / 503 theo mục 5 |
+| Khách chưa đăng ký | `GET /registration` trả `registered: false`; endpoint dữ liệu trả 403 `registration_required` |
+| Nội dung chấp thuận đổi phiên bản | `POST /registration` trả 409 `consent_version_mismatch` |
 
 Đặc tả đầy đủ kiểu dữ liệu: `<DSA_BASE_URL>/openapi.json` (sinh mock tự động được từ file này).
 
@@ -777,7 +861,7 @@ Các ví dụ JSON ở mục 6 dùng được trực tiếp làm mock. Cần th�
 
 | # | Điều kiện | Bên chịu trách nhiệm |
 |---|---|---|
-| 1 | `disclaimer.version` không còn `draft-` (Pháp chế đã duyệt) | Pháp chế, DSA |
+| 1 | `disclaimer.version` và `consent.version` không còn `draft-` (Pháp chế đã duyệt) | Pháp chế, DSA |
 | 2 | Hệ thống lõi xác nhận công thức `total_asset`, `net_asset_value` — hoặc tắt hiển thị hai số này (mục 4.6) | Hệ thống lõi, iTrade |
 | 3 | Cơ chế làm mới token khi hết hạn đã chạy (mục 3.2) | Đội App iTrade |
 | 4 | Base URL Production, danh sách origin CORS (nếu gọi từ trình duyệt) | DSA, iTrade |
@@ -794,7 +878,7 @@ Các ví dụ JSON ở mục 6 dùng được trực tiếp làm mock. Cần th�
 | 1 | Đội App iTrade | Cơ chế làm mới token khi hết hạn; frontend lấy token mới thế nào | Mục 3.2 |
 | 2 | Đội App iTrade | Gọi DSA từ App native hay Web (origin nào) | CORS (mục 4.7) |
 | 3 | Đội App iTrade | Bảng màu / thư viện số và Markdown đang dùng | Mục 8, 9.2 |
-| 4 | Pháp chế | Nội dung chính thức của `disclaimer` | Phát hành Production |
+| 4 | Pháp chế | Nội dung chính thức của `disclaimer` và nội dung chấp thuận đăng ký (`consent`); chính sách dữ liệu khi khách huỷ đăng ký (giữ / xoá) | Phát hành Production |
 | 5 | DSA | Base URL UAT / Production; tài khoản test cho nghiệm thu | Mục 4.1, 11 |
 | 6 | Hệ thống lõi | Công thức `total_asset`, `net_asset_value` | Mục 4.6, điều kiện phát hành |
 | 7 | Hệ thống lõi | Đợt T1 / T2 (tiền và chứng khoán chờ về) ứng với ngày về nào | Hiển thị ngày về |

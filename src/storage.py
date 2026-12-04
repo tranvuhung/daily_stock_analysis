@@ -549,6 +549,30 @@ class BackofficeCustomer(Base):
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+class BackofficeCustomerConsent(Base):
+    """Nhật ký đồng ý / từ chối đăng ký tính năng DSA của khách (chỉ thêm, không sửa).
+
+    Append-only consent log. Mỗi lần khách bấm "Đồng ý" / "Từ chối" trên popup iTrade
+    ghi một dòng, kèm phiên bản nội dung chấp thuận đã hiển thị (phục vụ audit).
+    Trạng thái hiện tại = dòng mới nhất của khách.
+    """
+
+    __tablename__ = 'backoffice_customer_consents'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(16), nullable=False, index=True)
+    # accept / decline
+    decision = Column(String(16), nullable=False)
+    consent_version = Column(String(32), nullable=False)
+    # api (popup iTrade) / cli (vận hành)
+    source = Column(String(16), nullable=False, default='api')
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_backoffice_consent_user_time', 'user_id', 'created_at'),
+    )
+
+
 class Watchlist(Base):
     """Watchlist theo khách (mô hình Tính năng 1 của kế hoạch tổng).
 

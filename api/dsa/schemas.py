@@ -177,3 +177,24 @@ class WatchlistsResponse(BaseModel):
     watchlists: List[WatchlistItem]
     disclaimer: Disclaimer
     limitations: List[str] = Field(default_factory=list, description="Ví dụ analysis_unavailable")
+
+
+class ConsentContent(BaseModel):
+    text: str = Field(description="Nội dung chấp thuận hiển thị trong popup (nguyên văn)")
+    version: str = Field(description="Phiên bản nội dung; gửi lại khi khách đồng ý. draft- = bản nháp chờ Pháp chế")
+
+
+class RegistrationRequest(BaseModel):
+    decision: Literal["accept", "decline"] = Field(description="accept = đồng ý, decline = từ chối / rút lại")
+    consent_version: str = Field(min_length=1, max_length=32, description="consent.version đã hiển thị cho khách")
+
+
+class RegistrationResponse(BaseModel):
+    user_id: str
+    registered: bool = Field(description="true = đã đồng ý và đang dùng được tính năng; false ⇒ hiện popup")
+    last_decision: Optional[Literal["accept", "decline"]] = Field(
+        default=None, description="Quyết định gần nhất; null = chưa từng trả lời")
+    decided_at: Optional[str] = Field(default=None, description="Thời điểm quyết định gần nhất (ISO 8601)")
+    accepted_consent_version: Optional[str] = Field(
+        default=None, description="Phiên bản nội dung khách đã đồng ý (khi đang đăng ký)")
+    consent: ConsentContent

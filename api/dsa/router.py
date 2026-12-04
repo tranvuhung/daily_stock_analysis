@@ -18,6 +18,11 @@ Per-customer read-only API for iTrade. Kế hoạch: ``ke-hoach-api-web-theo-kha
 | Lỗi BE / mạng / service account bị từ chối | 503 | ``backoffice_unavailable`` |
 | Báo cáo AI cho mã không phải cổ phiếu | 400 | ``not_analyzable`` |
 | Không đọc được kho báo cáo AI | 503 | ``analysis_unavailable`` |
+| Khách chưa đăng ký / đã từ chối (mọi API dữ liệu) | 403 | ``registration_required`` |
+| Đồng ý trên nội dung chấp thuận cũ | 409 | ``consent_version_mismatch`` |
+
+Đăng ký (``/registration``): chỉ cần xác thực khách. Mọi API dữ liệu còn lại bắt buộc khách
+đã đồng ý qua popup (``require_registered_customer``).
 
 Nội dung AI (watchlist, báo cáo theo mã) luôn kèm ``disclaimer``. Khách xem báo cáo không
 kích hoạt phân tích mới, không gọi LLM.
@@ -30,7 +35,7 @@ import time
 from datetime import date
 from typing import Any, Callable, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
@@ -46,6 +51,8 @@ from api.dsa.schemas import (
     AccountsResponse,
     MarginResponse,
     PortfolioResponse,
+    RegistrationRequest,
+    RegistrationResponse,
     SymbolAnalysisResponse,
     WatchlistsResponse,
 )
@@ -59,12 +66,18 @@ from src.integrations.backoffice import (
 from src.integrations.backoffice.parsing import mask_identifier
 from src.services.customer_analysis_service import CustomerAnalysisService, disclaimer_payload, personal_view
 from src.services.customer_portfolio_service import CustomerPortfolioService, NotMarginAccountError
+from src.services.customer_registration_service import (
+    ConsentVersionMismatchError,
+    CustomerRegistrationService,
+    state_payload,
+)
 
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("dsa.customer_access")
 
 _SERVICE_STATE_ATTR = "customer_portfolio_service"
 _ANALYSIS_STATE_ATTR = "customer_analysis_service"
+_REGISTRATION_STATE_ATTR = "customer_registration_service"
 
 
 class _AccessLogRoute(APIRoute):
@@ -115,11 +128,62 @@ def get_customer_analysis_service(request: Request) -> CustomerAnalysisService:
     return app_singleton(request, _ANALYSIS_STATE_ATTR, CustomerAnalysisService)
 
 
+def get_customer_registration_service(request: Request) -> CustomerRegistrationService:
+    return app_singleton(request, _REGISTRATION_STATE_ATTR, CustomerRegistrationService)
+
+
+def require_registered_customer(
+    ctx: CustomerContext = Depends(require_customer_context),
+    registration: CustomerRegistrationService = Depends(get_customer_registration_service),
+) -> CustomerContext:
+    """Khách đã xác thực **và** đã đồng ý đăng ký; chưa đăng ký / đã từ chối ⇒ 403."""
+    try:
+        registered = registration.is_registered(ctx)
+    except Exception as exc:  # noqa: BLE001 - lỗi DB: fail-closed, không coi là đã đăng ký
+        logger.warning("[dsa] Không đọc được trạng thái đăng ký: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail=error_body("registration_unavailable", "Chưa kiểm tra được đăng ký, vui lòng thử lại sau"),
+        ) from None
+    if not registered:
+        raise HTTPException(
+            status_code=403,
+            detail=error_body("registration_required", "Quý khách chưa đăng ký sử dụng tính năng này"),
+        )
+    return ctx
+
+
 # ------------------------------------------------------------------ endpoint
 
 
+@router.get("/registration", response_model=RegistrationResponse, summary="Trạng thái đăng ký của khách")
+def get_registration(
+    ctx: CustomerContext = Depends(require_customer_context),
+    registration: CustomerRegistrationService = Depends(get_customer_registration_service),
+) -> Dict[str, Any]:
+    """Gọi mỗi lần khách vào tính năng; ``registered = false`` ⇒ hiện popup với ``consent.text``."""
+    return state_payload(_registration_call(lambda: registration.state(ctx)))
+
+
+@router.post("/registration", response_model=RegistrationResponse, summary="Khách đồng ý / từ chối đăng ký")
+def post_registration(
+    payload: RegistrationRequest = Body(...),
+    ctx: CustomerContext = Depends(require_customer_context),
+    registration: CustomerRegistrationService = Depends(get_customer_registration_service),
+) -> Dict[str, Any]:
+    """``accept`` ⇒ lưu dữ liệu danh mục và phân tích mã của khách; ``decline`` ⇒ không đăng ký / rút lại."""
+    try:
+        state = _registration_call(lambda: registration.decide(ctx, payload.decision, payload.consent_version))
+    except ConsentVersionMismatchError:
+        raise HTTPException(
+            status_code=409,
+            detail=error_body("consent_version_mismatch", "Nội dung chấp thuận đã thay đổi, vui lòng tải lại"),
+        ) from None
+    return state_payload(state)
+
+
 @router.get("/accounts", response_model=AccountsResponse, summary="Danh sách tiểu khoản của khách")
-def list_accounts(ctx: CustomerContext = Depends(require_customer_context)) -> Dict[str, Any]:
+def list_accounts(ctx: CustomerContext = Depends(require_registered_customer)) -> Dict[str, Any]:
     # Không gọi thêm BE: danh sách đã có trong CustomerContext (GetAccountList, cache 300 giây).
     return {
         "user_id": ctx.user_id,
@@ -137,7 +201,7 @@ def list_accounts(ctx: CustomerContext = Depends(require_customer_context)) -> D
 
 @router.get("/portfolio", response_model=PortfolioResponse, summary="Vị thế và tiền của tiểu khoản")
 def get_portfolio(
-    ctx: CustomerContext = Depends(require_customer_context),
+    ctx: CustomerContext = Depends(require_registered_customer),
     service: CustomerPortfolioService = Depends(get_customer_portfolio_service),
 ) -> Dict[str, Any]:
     _require_active(ctx)
@@ -166,7 +230,7 @@ def get_portfolio(
 
 @router.get("/margin", response_model=MarginResponse, summary="Tình trạng margin của tiểu khoản margin")
 def get_margin(
-    ctx: CustomerContext = Depends(require_customer_context),
+    ctx: CustomerContext = Depends(require_registered_customer),
     service: CustomerPortfolioService = Depends(get_customer_portfolio_service),
 ) -> Dict[str, Any]:
     _require_active(ctx)
@@ -185,7 +249,7 @@ def get_margin(
 
 @router.get("/watchlists", response_model=WatchlistsResponse, summary="Watchlist của khách, kèm tóm tắt báo cáo AI")
 def list_watchlists(
-    ctx: CustomerContext = Depends(require_customer_context),
+    ctx: CustomerContext = Depends(require_registered_customer),
     service: CustomerPortfolioService = Depends(get_customer_portfolio_service),
     analysis: CustomerAnalysisService = Depends(get_customer_analysis_service),
 ) -> Dict[str, Any]:
@@ -232,7 +296,7 @@ def list_watchlists(
 def get_symbol_analysis(
     symbol: str = Path(..., description="Mã cổ phiếu, ví dụ HPG"),
     on_date: Optional[date] = Query(default=None, alias="date", description="Xem báo cáo của ngày này (YYYY-MM-DD)"),
-    ctx: CustomerContext = Depends(require_customer_context),
+    ctx: CustomerContext = Depends(require_registered_customer),
     service: CustomerPortfolioService = Depends(get_customer_portfolio_service),
     analysis: CustomerAnalysisService = Depends(get_customer_analysis_service),
 ) -> Dict[str, Any]:
@@ -275,6 +339,20 @@ def get_symbol_analysis(
 
 
 # ------------------------------------------------------------------ nội bộ
+
+
+def _registration_call(load: Callable[[], Any]) -> Any:
+    """Đọc / ghi đăng ký; lỗi DB → 503 (không lộ chi tiết)."""
+    try:
+        return load()
+    except ConsentVersionMismatchError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dsa] Lỗi lưu trữ đăng ký: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail=error_body("registration_unavailable", "Chưa xử lý được đăng ký, vui lòng thử lại sau"),
+        ) from None
 
 
 def _require_active(ctx: CustomerContext) -> None:
