@@ -345,6 +345,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         allow_credentials=allow_credentials,
         allow_methods=["*"],
         allow_headers=["*"],
+        # Cho frontend đọc mã request của /dsa/v1 (lưu vết, báo lỗi).
+        expose_headers=["X-Request-Id"],
     )
 
     add_auth_middleware(app)

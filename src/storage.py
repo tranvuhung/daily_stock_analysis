@@ -573,6 +573,44 @@ class BackofficeCustomerConsent(Base):
     )
 
 
+class AiContentAudit(Base):
+    """Lưu vết nội dung AI đã giao cho khách (chỉ thêm, không sửa, không xoá).
+
+    Append-only audit of AI content delivered to customers (kế hoạch tổng mục 0.6).
+    Mỗi báo cáo / tóm tắt AI trả cho khách ghi một dòng. Không lưu toàn văn: lưu
+    ``content_ref`` (``analysis_history.id``) và ``content_hash`` (SHA-256 của phần nội
+    dung AI đúng như đã trả) để chứng minh khách đã thấy gì. Định danh đầy đủ chỉ nằm
+    trong DB, không đưa ra log.
+    """
+
+    __tablename__ = 'ai_content_audit'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    # Nối với log truy cập dsa.customer_access và header X-Request-Id.
+    request_id = Column(String(32), nullable=False, index=True)
+    user_id = Column(String(16), nullable=False)
+    account_no = Column(String(16))
+    # dsa_api_v1 (sau này: itrade_alert, chat)
+    channel = Column(String(32), nullable=False)
+    # symbol_analysis / watchlists
+    endpoint = Column(String(32), nullable=False)
+    # symbol_report (đầy đủ) / analysis_summary (tóm tắt)
+    content_type = Column(String(32), nullable=False)
+    symbol = Column(String(16))
+    # analysis_history.id
+    content_ref = Column(Integer, index=True)
+    analyzed_at = Column(DateTime)
+    model = Column(String(128))
+    input_hash = Column(String(64))
+    content_hash = Column(String(64), nullable=False)
+    disclaimer_version = Column(String(32), nullable=False)
+    delivered_at = Column(DateTime, default=datetime.now, nullable=False)
+
+    __table_args__ = (
+        Index('ix_ai_content_audit_user_time', 'user_id', 'delivered_at'),
+    )
+
+
 class Watchlist(Base):
     """Watchlist theo khách (mô hình Tính năng 1 của kế hoạch tổng).
 

@@ -13,8 +13,10 @@ Per-symbol AI reports for the per-customer API. Kế hoạch: ``ke-hoach-api-web
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -59,6 +61,21 @@ def disclaimer_payload() -> Dict[str, str]:
     return {"text": CUSTOMER_DISCLAIMER, "version": CUSTOMER_DISCLAIMER_VERSION}
 
 
+@dataclass(frozen=True)
+class ReportSource:
+    """Nguồn của một nội dung AI (dùng cho lưu vết, **không** trả cho khách).
+
+    Source metadata of a stored AI report, for the audit trail only.
+    """
+
+    record_id: int
+    symbol: str
+    analyzed_at: Optional[datetime]
+    model: Optional[str]
+    # SHA-256 của context_snapshot (đầu vào của AI); None nếu bản ghi không có.
+    input_hash: Optional[str]
+
+
 class CustomerAnalysisService:
     """Đọc báo cáo AI đã lưu và ghép phần cá nhân hóa theo vị thế của khách."""
 
@@ -77,11 +94,26 @@ class CustomerAnalysisService:
 
     def latest_summary(self, symbol: str) -> Optional[Dict[str, Any]]:
         """Tóm tắt báo cáo mới nhất (trong cửa sổ ngày), ``None`` nếu chưa có."""
-        found = self._detail(symbol, None)
-        return None if found is None else _summary(found[1])
+        found = self.find_summary(symbol)
+        return None if found is None else found[0]
 
     def report(self, symbol: str, on_date: Optional[date] = None) -> Optional[Dict[str, Any]]:
         """Báo cáo đầy đủ (mới nhất, hoặc mới nhất trong ngày ``on_date``); ``None`` nếu chưa có."""
+        found = self.find_report(symbol, on_date)
+        return None if found is None else found[0]
+
+    def find_summary(self, symbol: str) -> Optional[Tuple[Dict[str, Any], ReportSource]]:
+        """Như ``latest_summary`` nhưng kèm nguồn báo cáo để lưu vết."""
+        found = self._detail(symbol, None)
+        if found is None:
+            return None
+        record, detail = found
+        return _summary(detail), _source(record, detail)
+
+    def find_report(
+        self, symbol: str, on_date: Optional[date] = None
+    ) -> Optional[Tuple[Dict[str, Any], ReportSource]]:
+        """Như ``report`` nhưng kèm nguồn báo cáo để lưu vết."""
         found = self._detail(symbol, on_date)
         if found is None:
             return None
@@ -92,7 +124,7 @@ class CustomerAnalysisService:
         # Lấy cột số trong DB (VND), không lấy chuỗi hiển thị ("43.500", "25.000-25.500").
         result["price_levels"] = {field: _price_text(getattr(record, field, None)) for field in _PRICE_FIELDS}
         result["markdown"] = self._markdown(detail["id"])
-        return result
+        return result, _source(record, detail)
 
     # ------------------------------------------------------------ nội bộ
 
@@ -144,6 +176,18 @@ def personal_view(position: Optional[BackofficePosition], stop_loss: Any) -> Opt
         "pnl_pct": _pct(price - cost, cost),
         "distance_to_stop_loss_pct": None if stop is None else _pct(price - stop, price),
     }
+
+
+def _source(record: Any, detail: Dict[str, Any]) -> ReportSource:
+    snapshot = getattr(record, "context_snapshot", None)
+    created = getattr(record, "created_at", None)
+    return ReportSource(
+        record_id=int(getattr(record, "id", None) or detail["id"]),
+        symbol=(getattr(record, "code", None) or "").split(".")[0].upper(),
+        analyzed_at=created if isinstance(created, datetime) else None,
+        model=detail.get("model_used") or None,
+        input_hash=hashlib.sha256(snapshot.encode("utf-8")).hexdigest() if snapshot else None,
+    )
 
 
 def _summary(detail: Dict[str, Any]) -> Dict[str, Any]:

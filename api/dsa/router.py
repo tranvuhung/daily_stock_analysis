@@ -26,12 +26,18 @@ Per-customer read-only API for iTrade. Kế hoạch: ``ke-hoach-api-web-theo-kha
 
 Nội dung AI (watchlist, báo cáo theo mã) luôn kèm ``disclaimer``. Khách xem báo cáo không
 kích hoạt phân tích mới, không gọi LLM.
+
+Lưu vết (việc 4.3): mỗi request có ``request_id`` (header ``X-Request-Id``, ghi cả vào log truy
+cập). Mọi nội dung AI giao cho khách được ghi vào ``ai_content_audit`` **trước khi** trả về; ghi
+lỗi thì không giao nội dung AI (fail-closed): báo cáo theo mã trả 503 ``analysis_unavailable``,
+watchlist vẫn trả danh sách mã nhưng bỏ tóm tắt và thêm ``limitations: analysis_unavailable``.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+import uuid
 from datetime import date
 from typing import Any, Callable, Dict, Optional
 
@@ -64,7 +70,19 @@ from src.integrations.backoffice import (
     CustomerContext,
 )
 from src.integrations.backoffice.parsing import mask_identifier
-from src.services.customer_analysis_service import CustomerAnalysisService, disclaimer_payload, personal_view
+from src.services.ai_content_audit_service import (
+    CONTENT_ANALYSIS_SUMMARY,
+    CONTENT_SYMBOL_REPORT,
+    ENDPOINT_SYMBOL_ANALYSIS,
+    ENDPOINT_WATCHLISTS,
+    AiContentAuditService,
+)
+from src.services.customer_analysis_service import (
+    CUSTOMER_DISCLAIMER_VERSION,
+    CustomerAnalysisService,
+    disclaimer_payload,
+    personal_view,
+)
 from src.services.customer_portfolio_service import CustomerPortfolioService, NotMarginAccountError
 from src.services.customer_registration_service import (
     ConsentVersionMismatchError,
@@ -78,10 +96,16 @@ access_logger = logging.getLogger("dsa.customer_access")
 _SERVICE_STATE_ATTR = "customer_portfolio_service"
 _ANALYSIS_STATE_ATTR = "customer_analysis_service"
 _REGISTRATION_STATE_ATTR = "customer_registration_service"
+_AUDIT_STATE_ATTR = "ai_content_audit_service"
+REQUEST_ID_HEADER = "X-Request-Id"
 
 
 class _AccessLogRoute(APIRoute):
-    """Ghi log truy cập (định danh đã che, endpoint, HTTP status, thời gian) cho audit."""
+    """Sinh ``request_id`` và ghi log truy cập (định danh đã che, endpoint, status, thời gian).
+
+    ``request_id`` gắn vào ``request.state``, trả về header ``X-Request-Id`` (cả response lỗi
+    HTTP) và nối log truy cập với bảng ``ai_content_audit``.
+    """
 
     def get_route_handler(self) -> Callable[[Request], Any]:
         handler = super().get_route_handler()
@@ -89,18 +113,23 @@ class _AccessLogRoute(APIRoute):
         async def logged(request: Request) -> Response:
             started = time.monotonic()
             status = 500
+            request_id = uuid.uuid4().hex
+            request.state.request_id = request_id
             try:
                 response = await handler(request)
                 status = response.status_code
+                response.headers[REQUEST_ID_HEADER] = request_id
                 return response
             except StarletteHTTPException as exc:
                 status = exc.status_code
+                exc.headers = {**(exc.headers or {}), REQUEST_ID_HEADER: request_id}
                 raise
             finally:
                 access_logger.info(
-                    "[dsa] %s %s user=%s account=%s status=%d %.0fms",
+                    "[dsa] %s %s rid=%s user=%s account=%s status=%d %.0fms",
                     request.method,
                     request.url.path,
+                    request_id,
                     mask_identifier(request.headers.get(USER_ID_HEADER)),
                     mask_identifier(request.headers.get(ACCOUNT_NO_HEADER)),
                     status,
@@ -130,6 +159,10 @@ def get_customer_analysis_service(request: Request) -> CustomerAnalysisService:
 
 def get_customer_registration_service(request: Request) -> CustomerRegistrationService:
     return app_singleton(request, _REGISTRATION_STATE_ATTR, CustomerRegistrationService)
+
+
+def get_ai_content_audit_service(request: Request) -> AiContentAuditService:
+    return app_singleton(request, _AUDIT_STATE_ATTR, AiContentAuditService)
 
 
 def require_registered_customer(
@@ -249,20 +282,34 @@ def get_margin(
 
 @router.get("/watchlists", response_model=WatchlistsResponse, summary="Watchlist của khách, kèm tóm tắt báo cáo AI")
 def list_watchlists(
+    request: Request,
     ctx: CustomerContext = Depends(require_registered_customer),
     service: CustomerPortfolioService = Depends(get_customer_portfolio_service),
     analysis: CustomerAnalysisService = Depends(get_customer_analysis_service),
+    audit: AiContentAuditService = Depends(get_ai_content_audit_service),
 ) -> Dict[str, Any]:
     watchlists = _call_be(lambda: service.list_watchlists(ctx))
     summaries: Dict[str, Optional[Dict[str, Any]]] = {}
     limitations = []
     try:
+        found = {}
         for item in watchlists:
             for symbol in item.symbols:
-                if symbol not in summaries:
-                    summaries[symbol] = analysis.latest_summary(symbol) if is_vn_stock_code(symbol) else None
-    except Exception as exc:  # noqa: BLE001 - watchlist vẫn trả được khi kho báo cáo lỗi
-        logger.warning("[dsa] Không đọc được báo cáo AI cho watchlist: %s", type(exc).__name__)
+                if symbol not in found:
+                    found[symbol] = analysis.find_summary(symbol) if is_vn_stock_code(symbol) else None
+        delivered = [pair for pair in found.values() if pair is not None]
+        # Ghi lưu vết trước khi giao; lỗi ⇒ không giao tóm tắt nào (fail-closed).
+        audit.record(
+            ctx,
+            request_id=request.state.request_id,
+            endpoint=ENDPOINT_WATCHLISTS,
+            content_type=CONTENT_ANALYSIS_SUMMARY,
+            items=delivered,
+            disclaimer_version=CUSTOMER_DISCLAIMER_VERSION,
+        )
+        summaries = {symbol: (pair[0] if pair else None) for symbol, pair in found.items()}
+    except Exception as exc:  # noqa: BLE001 - watchlist vẫn trả được khi kho báo cáo / lưu vết lỗi
+        logger.warning("[dsa] Không đọc / lưu vết được báo cáo AI cho watchlist: %s", type(exc).__name__)
         summaries = {}
         limitations.append("analysis_unavailable")
     return {
@@ -294,11 +341,13 @@ def list_watchlists(
     summary="Báo cáo AI của một mã, kèm lãi / lỗ của khách nếu đang nắm mã",
 )
 def get_symbol_analysis(
+    request: Request,
     symbol: str = Path(..., description="Mã cổ phiếu, ví dụ HPG"),
     on_date: Optional[date] = Query(default=None, alias="date", description="Xem báo cáo của ngày này (YYYY-MM-DD)"),
     ctx: CustomerContext = Depends(require_registered_customer),
     service: CustomerPortfolioService = Depends(get_customer_portfolio_service),
     analysis: CustomerAnalysisService = Depends(get_customer_analysis_service),
+    audit: AiContentAuditService = Depends(get_ai_content_audit_service),
 ) -> Dict[str, Any]:
     code = symbol.strip().upper()
     if not is_vn_stock_code(code):
@@ -307,13 +356,11 @@ def get_symbol_analysis(
             detail=error_body("not_analyzable", "DSA chỉ có báo cáo AI cho mã cổ phiếu"),
         )
     try:
-        report = analysis.report(code, on_date)
+        found = analysis.find_report(code, on_date)
     except Exception as exc:  # noqa: BLE001 - lỗi kho báo cáo → 503, không lộ chi tiết
         logger.warning("[dsa] Không đọc được báo cáo AI: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=503,
-            detail=error_body("analysis_unavailable", "Chưa đọc được báo cáo AI, vui lòng thử lại sau"),
-        ) from None
+        raise _analysis_unavailable() from None
+    report = found[0] if found else None
 
     personal = None
     limitations = []
@@ -328,6 +375,20 @@ def get_symbol_analysis(
             held = next((item for item in positions.positions if item.symbol.upper() == code), None)
             stop_loss = (report or {}).get("price_levels", {}).get("stop_loss")
             personal = personal_view(held, stop_loss)
+    if found is not None:
+        # Ghi lưu vết sau khi dựng xong, trước khi trả; lỗi ⇒ 503, không giao báo cáo (fail-closed).
+        try:
+            audit.record(
+                ctx,
+                request_id=request.state.request_id,
+                endpoint=ENDPOINT_SYMBOL_ANALYSIS,
+                content_type=CONTENT_SYMBOL_REPORT,
+                items=[found],
+                disclaimer_version=CUSTOMER_DISCLAIMER_VERSION,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[dsa] Không ghi được lưu vết nội dung AI: %s", type(exc).__name__)
+            raise _analysis_unavailable() from None
     return {
         "symbol": code,
         "account_no": ctx.account_no,
@@ -339,6 +400,13 @@ def get_symbol_analysis(
 
 
 # ------------------------------------------------------------------ nội bộ
+
+
+def _analysis_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=error_body("analysis_unavailable", "Chưa đọc được báo cáo AI, vui lòng thử lại sau"),
+    )
 
 
 def _registration_call(load: Callable[[], Any]) -> Any:

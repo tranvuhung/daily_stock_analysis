@@ -280,9 +280,41 @@ Lỗi (ngoài lỗi xác thực ở bảng trên):
 | Đồng ý trên nội dung chấp thuận không còn hiện hành | 409 | `consent_version_mismatch` |
 | Không đọc / ghi được trạng thái đăng ký | 503 | `registration_unavailable` |
 
-Mỗi request ghi một dòng log `dsa.customer_access` (phương thức, đường dẫn, `UserId` / `AccountNo` đã che, HTTP status, thời gian) phục vụ audit. Mọi route dưới `/dsa` bắt buộc qua `require_customer_context` (gắn ở cấp router; test `tests/test_dsa_customer_api.py` quét router). Đường `/dsa/v1/...` không tồn tại trả 404 JSON, không trả trang Web.
+Mỗi request có `request_id` (trả về header `X-Request-Id`, CORS `expose_headers`) và ghi một dòng log `dsa.customer_access` (phương thức, đường dẫn, `rid`, `UserId` / `AccountNo` đã che, HTTP status, thời gian) phục vụ audit. Mọi route dưới `/dsa` bắt buộc qua `require_customer_context` (gắn ở cấp router; test `tests/test_dsa_customer_api.py` quét router). Đường `/dsa/v1/...` không tồn tại trả 404 JSON, không trả trang Web.
 
 Nếu iTrade gọi từ trình duyệt ở origin khác, thêm origin đó vào `CORS_ORIGINS`; không bật `CORS_ALLOW_ALL`.
+
+### Lưu vết nội dung AI giao cho khách
+
+Mọi nội dung AI trả cho khách được ghi vào bảng `ai_content_audit` (chỉ thêm, không sửa / xoá; tạo bằng `create_all`) **trước khi** trả về:
+
+| Endpoint | `content_type` | Số dòng |
+|---|---|---|
+| `/symbols/{symbol}/analysis` (có báo cáo) | `symbol_report` | 1 |
+| `/watchlists` | `analysis_summary` | 1 dòng cho mỗi mã có tóm tắt AI, cùng `request_id` |
+
+Không có báo cáo (`report = null`), lỗi 4xx và khách chưa đăng ký thì không ghi. Mỗi lần xem là một dòng mới.
+
+| Cột | Ý nghĩa |
+|---|---|
+| `request_id` | Trùng header `X-Request-Id` và `rid` trong log truy cập |
+| `user_id`, `account_no` | Định danh đầy đủ từ ngữ cảnh đã xác thực; chỉ nằm trong DB, không ra log |
+| `channel`, `endpoint`, `content_type`, `symbol` | `dsa_api_v1`; endpoint; loại nội dung; mã |
+| `content_ref`, `analyzed_at`, `model` | `analysis_history.id`, thời điểm phân tích, mô hình (`model_used`; bản ghi cũ có thể null) |
+| `input_hash` | SHA-256 của `context_snapshot` (đầu vào AI); null nếu bản ghi không có |
+| `content_hash` | SHA-256 của JSON chuẩn hoá (khoá sắp xếp, UTF-8, không khoảng trắng) của đúng phần nội dung AI đã trả (`report` hoặc `latest_analysis`) |
+| `disclaimer_version`, `delivered_at` | Phiên bản disclaimer đã kèm; thời điểm giao |
+
+Không lưu toàn văn: đối chiếu bằng `content_ref` + `content_hash` (băm lại JSON nội dung theo cùng quy tắc, ví dụ `src.services.ai_content_audit_service.content_hash`).
+
+**Fail-closed:** ghi lưu vết lỗi ⇒ `/symbols/{symbol}/analysis` trả 503 `analysis_unavailable`; `/watchlists` vẫn trả danh sách mã nhưng bỏ mọi tóm tắt, thêm `limitations: analysis_unavailable`. Chưa tự xoá dữ liệu cũ; thời hạn lưu chờ Pháp chế / Tuân thủ.
+
+Tra cứu (chỉ đọc, cần ít nhất một điều kiện):
+
+```bash
+python -m src.services.ai_content_audit_service list --user <UserId> [--symbol HPG] [--from 2026-12-01] [--to 2026-12-31]
+python -m src.services.ai_content_audit_service list --request-id <X-Request-Id> --csv out.csv
+```
 
 Đặc tả chi tiết cho đội Frontend iTrade (màn hình, quy tắc hiển thị, xử lý lỗi, nghiệm thu): `docs/tvsi-integration/dsa-customer-api-frontend-spec.md`.
 

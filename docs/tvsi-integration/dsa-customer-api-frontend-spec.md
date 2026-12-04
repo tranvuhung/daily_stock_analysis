@@ -206,6 +206,14 @@ Mảng mã giới hạn dữ liệu, để frontend hiển thị chú thích nh�
 
 Nếu Web iTrade gọi DSA trực tiếp từ trình duyệt ở domain khác, đội iTrade cung cấp danh sách origin để DSA thêm vào cấu hình. App native gọi trực tiếp không cần CORS.
 
+### 4.8 Mã request `X-Request-Id`
+
+Mọi response của `/dsa/v1` (kể cả lỗi 400 / 401 / 403 / 404 `margin_unavailable` / 409 / 503; trừ 422, 500 và đường dẫn không tồn tại) có header `X-Request-Id` (32 ký tự hex). DSA dùng mã này để nối log truy cập với bản lưu vết nội dung AI.
+
+- Khi ghi log lỗi phía client hoặc khi khách báo lỗi, ghi kèm `X-Request-Id` để DSA tra cứu.
+- Không hiển thị cho khách trên giao diện thường; có thể đưa vào màn hình "Chi tiết lỗi" / mã hỗ trợ.
+- Header đã được mở cho trình duyệt đọc (CORS `expose_headers`).
+
 ---
 
 ## 5. Lỗi
@@ -234,7 +242,7 @@ Dạng chung của response lỗi:
 | 404 | `not_found` (hoặc không có `error`) | Đường dẫn không tồn tại | Lỗi tích hợp |
 | 422 | `validation_error` | Tham số sai, ví dụ `date` không đúng `YYYY-MM-DD`. Có thêm `detail` | Lỗi tích hợp |
 | 503 | `backoffice_unavailable` | Hệ thống lõi lỗi / quá tải | "Hệ thống đang bận, vui lòng thử lại sau" + nút "Thử lại" |
-| 503 | `analysis_unavailable` | Không đọc được kho báo cáo AI | "Tạm thời chưa tải được phân tích AI" + nút "Thử lại" |
+| 503 | `analysis_unavailable` | Không đọc được kho báo cáo AI, hoặc DSA không ghi được lưu vết nội dung AI (khi đó DSA **không** giao báo cáo) | "Tạm thời chưa tải được phân tích AI" + nút "Thử lại" |
 | 500 | (khác) | Lỗi không lường trước | Như 503 |
 
 Gọi lại tự động: chỉ với 503 / 500 / lỗi mạng, tối đa 1 lần sau ≥ 2 giây. Không tự gọi lại với 400 / 401 / 403 / 404 / 422.
@@ -527,6 +535,8 @@ Mã không được cho vay ký quỹ: ở tab Danh mục của tiểu khoản m
 
 Watchlist rỗng ⇒ "Watchlist chưa có mã". Không có watchlist ⇒ "Bạn chưa tạo watchlist trên iTrade".
 
+Kho báo cáo AI lỗi hoặc DSA không ghi được lưu vết ⇒ vẫn trả danh sách mã nhưng mọi `latest_analysis = null` và `limitations` có `analysis_unavailable` (mục 4.4).
+
 ### 6.5 `GET /dsa/v1/symbols/{symbol}/analysis` — báo cáo AI của một mã
 
 **Dùng cho:** màn hình chi tiết khi khách bấm "Phân tích AI" ở Danh mục hoặc Watchlist.
@@ -798,6 +808,7 @@ Nội dung bản nháp hiện tại (tham khảo, luôn lấy từ API):
 - [ ] Không phát hành Production khi `disclaimer.version` hoặc `consent.version` còn `draft-`.
 - [ ] Popup đăng ký hiển thị nguyên văn `consent.text`, không chọn sẵn "Đồng ý"; gửi đúng `consent.version` đã hiển thị.
 - [ ] Không tự làm mới nhanh hơn 30 giây.
+- [ ] Log lỗi phía client ghi kèm `X-Request-Id` (mục 4.8).
 
 ---
 
@@ -866,7 +877,7 @@ Các ví dụ JSON ở mục 6 dùng được trực tiếp làm mock. Cần th�
 | 3 | Cơ chế làm mới token khi hết hạn đã chạy (mục 3.2) | Đội App iTrade |
 | 4 | Base URL Production, danh sách origin CORS (nếu gọi từ trình duyệt) | DSA, iTrade |
 | 5 | DSA bật phân tích hằng ngày cho mã của khách để có báo cáo AI | DSA |
-| 6 | DSA lưu vết nội dung AI đã cung cấp cho khách (yêu cầu audit mục 0.6 kế hoạch tổng; `v1` mới có log truy cập) | DSA |
+| 6 | ~~DSA lưu vết nội dung AI đã cung cấp cho khách~~ — ✅ đã có từ 04/12/2026 (bảng `ai_content_audit`, mục 4.8). Còn: Pháp chế / Tuân thủ chốt thời hạn lưu | DSA, Pháp chế |
 | 7 | Đạt toàn bộ tiêu chí nghiệm thu mục 11 | iTrade, DSA |
 
 ---
@@ -878,7 +889,7 @@ Các ví dụ JSON ở mục 6 dùng được trực tiếp làm mock. Cần th�
 | 1 | Đội App iTrade | Cơ chế làm mới token khi hết hạn; frontend lấy token mới thế nào | Mục 3.2 |
 | 2 | Đội App iTrade | Gọi DSA từ App native hay Web (origin nào) | CORS (mục 4.7) |
 | 3 | Đội App iTrade | Bảng màu / thư viện số và Markdown đang dùng | Mục 8, 9.2 |
-| 4 | Pháp chế | Nội dung chính thức của `disclaimer` và nội dung chấp thuận đăng ký (`consent`); chính sách dữ liệu khi khách huỷ đăng ký (giữ / xoá) | Phát hành Production |
+| 4 | Pháp chế | Nội dung chính thức của `disclaimer` và nội dung chấp thuận đăng ký (`consent`); chính sách dữ liệu khi khách huỷ đăng ký (giữ / xoá); thời hạn lưu vết nội dung AI | Phát hành Production |
 | 5 | DSA | Base URL UAT / Production; tài khoản test cho nghiệm thu | Mục 4.1, 11 |
 | 6 | Hệ thống lõi | Công thức `total_asset`, `net_asset_value` | Mục 4.6, điều kiện phát hành |
 | 7 | Hệ thống lõi | Đợt T1 / T2 (tiền và chứng khoán chờ về) ứng với ngày về nào | Hiển thị ngày về |

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from api.customer_auth import get_customer_authenticator, require_customer_context
 from api.dsa.router import (
+    get_ai_content_audit_service,
     get_customer_analysis_service,
     get_customer_portfolio_service,
     get_customer_registration_service,
@@ -26,6 +28,8 @@ from api.dsa.router import (
     router as dsa_router,
 )
 from api.middlewares.error_handler import add_error_handlers
+from src.services.ai_content_audit_service import content_hash
+from src.services.customer_analysis_service import ReportSource
 from src.services.customer_portfolio_service import CustomerPortfolioService
 from tests.test_backoffice_client import FakeResponse, fixture_text, make_client, ok
 from tests.test_backoffice_customer_auth import (
@@ -87,21 +91,48 @@ class FakeAnalysis:
         self.calls = []
         self.fail = False
 
-    def latest_summary(self, symbol):
+    def source(self, symbol):
+        return ReportSource(record_id=100 + len(symbol) + ord(symbol[0]), symbol=symbol,
+                            analyzed_at=datetime(2026, 12, 2, 15, 30), model="gemini/gemini-test",
+                            input_hash="a" * 64)
+
+    def find_summary(self, symbol):
         self.calls.append(("summary", symbol))
         if self.fail:
             raise RuntimeError("db down")
         report = self.reports.get(symbol)
         if report is None:
             return None
-        return {k: report[k] for k in ("analyzed_at", "report_type", "sentiment_score", "sentiment_label",
-                                       "action", "action_label", "operation_advice", "trend_prediction")}
+        return ({k: report[k] for k in ("analyzed_at", "report_type", "sentiment_score", "sentiment_label",
+                                        "action", "action_label", "operation_advice", "trend_prediction")},
+                self.source(symbol))
 
-    def report(self, symbol, on_date=None):
+    def find_report(self, symbol, on_date=None):
         self.calls.append(("report", symbol, on_date))
         if self.fail:
             raise RuntimeError("db down")
-        return self.reports.get(symbol)
+        report = self.reports.get(symbol)
+        return None if report is None else (report, self.source(symbol))
+
+
+class FakeAudit:
+    """Lưu vết giả: giữ các lần ghi trong bộ nhớ."""
+
+    def __init__(self) -> None:
+        self.records = []
+        self.fail = False
+
+    def record(self, ctx, **kwargs):
+        if self.fail:
+            raise RuntimeError("db down")
+        items = list(kwargs.pop("items"))
+        self.records.append(dict(kwargs, user_id=ctx.user_id, account_no=ctx.account_no, items=items))
+        return len(items)
+
+
+@pytest.fixture
+def audit():
+    return FakeAudit()
 
 
 @pytest.fixture
@@ -128,7 +159,7 @@ def registration():
 
 
 @pytest.fixture
-def client(session, clock, analysis, registration):
+def client(session, clock, analysis, registration, audit):
     app = FastAPI()
     add_error_handlers(app)
     app.include_router(dsa_router, prefix="/dsa/v1")
@@ -138,6 +169,7 @@ def client(session, clock, analysis, registration):
     app.dependency_overrides[get_customer_portfolio_service] = lambda: service
     app.dependency_overrides[get_customer_analysis_service] = lambda: analysis
     app.dependency_overrides[get_customer_registration_service] = lambda: registration
+    app.dependency_overrides[get_ai_content_audit_service] = lambda: audit
     return TestClient(app)
 
 
@@ -347,6 +379,102 @@ def test_symbol_analysis_inactive_account_skips_positions(client, session):
     assert response.status_code == 200
     assert response.json()["personal"] is None
     assert session.get_calls(POSITIONS) == []
+
+
+# ------------------------------------------------- lưu vết nội dung AI (4.3)
+
+
+def test_symbol_report_is_audited_with_exact_delivered_content(client, audit):
+    response = client.get("/dsa/v1/symbols/HPG/analysis", headers=headers())
+    assert response.status_code == 200
+    rid = response.headers["X-Request-Id"]
+    assert len(rid) == 32
+    [entry] = audit.records
+    assert entry["request_id"] == rid and entry["endpoint"] == "symbol_analysis"
+    assert entry["content_type"] == "symbol_report"
+    assert (entry["user_id"], entry["account_no"]) == ("000001", "0000011")
+    assert entry["disclaimer_version"] == response.json()["disclaimer"]["version"]
+    [(payload, source)] = entry["items"]
+    assert source.symbol == "HPG"
+    # Nội dung ghi vết đúng bằng phần "report" đã trả cho khách.
+    assert content_hash(payload) == content_hash(response.json()["report"])
+
+
+def test_symbol_without_report_is_not_audited(client, audit):
+    assert client.get("/dsa/v1/symbols/ACB/analysis", headers=headers()).json()["report"] is None
+    assert audit.records == []
+
+
+@pytest.mark.parametrize("path,kwargs", [
+    ("/dsa/v1/symbols/E1VFVN30/analysis", {}),
+    ("/dsa/v1/symbols/HPG/analysis", {"token": None}),
+])
+def test_errors_are_not_audited_but_carry_request_id(client, audit, path, kwargs):
+    response = client.get(path, headers=headers(**kwargs))
+    assert response.status_code in (400, 401)
+    assert len(response.headers["X-Request-Id"]) == 32
+    assert audit.records == []
+
+
+def test_unregistered_customer_is_not_audited(client, audit, registration):
+    registration.registered = False
+    assert client.get("/dsa/v1/symbols/HPG/analysis", headers=headers()).status_code == 403
+    assert audit.records == []
+
+
+def test_symbol_report_audit_failure_is_503_without_content(client, audit):
+    audit.fail = True
+    response = client.get("/dsa/v1/symbols/HPG/analysis", headers=headers())
+    assert response.status_code == 503
+    assert response.json()["error"] == "analysis_unavailable"
+    assert "report" not in response.json()
+
+
+def test_watchlists_audit_one_row_per_delivered_summary(client, analysis, audit):
+    analysis.reports["ACB"] = dict(analysis.reports["HPG"], sentiment_score=70)
+    response = client.get("/dsa/v1/watchlists", headers=headers())
+    body = response.json()
+    [entry] = audit.records
+    assert entry["request_id"] == response.headers["X-Request-Id"]
+    assert entry["endpoint"] == "watchlists" and entry["content_type"] == "analysis_summary"
+    delivered = {s["symbol"]: s["latest_analysis"] for w in body["watchlists"] for s in w["symbols"]
+                 if s["latest_analysis"] is not None}
+    assert [source.symbol for _, source in entry["items"]] == list(delivered)
+    for payload, source in entry["items"]:
+        assert content_hash(payload) == content_hash(delivered[source.symbol])
+
+
+def test_watchlists_audit_failure_drops_summaries(client, analysis, audit):
+    analysis.reports["ACB"] = dict(analysis.reports["HPG"])
+    audit.fail = True
+    response = client.get("/dsa/v1/watchlists", headers=headers())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["limitations"] == ["analysis_unavailable"]
+    assert all(s["latest_analysis"] is None for w in body["watchlists"] for s in w["symbols"])
+    assert body["watchlists"][0]["symbols"]
+
+
+def test_every_ai_route_uses_audit():
+    """Route trả nội dung AI (có disclaimer) phải phụ thuộc service lưu vết."""
+    def calls(dependant):
+        for dep in dependant.dependencies:
+            yield dep.call
+            yield from calls(dep)
+
+    ai_routes = [route for route in dsa_router.routes
+                 if hasattr(route, "dependant") and route.response_model is not None
+                 and "disclaimer" in route.response_model.model_fields]
+    assert {route.path for route in ai_routes} == {"/watchlists", "/symbols/{symbol}/analysis"}
+    for route in ai_routes:
+        assert get_ai_content_audit_service in set(calls(route.dependant)), route.path
+
+
+def test_access_log_carries_request_id(client, caplog):
+    with caplog.at_level(logging.INFO):
+        response = client.get("/dsa/v1/portfolio", headers=headers())
+    [line] = [r.getMessage() for r in caplog.records if r.name == "dsa.customer_access"]
+    assert f"rid={response.headers['X-Request-Id']}" in line
 
 
 # ------------------------------------------------------- xác thực chung
